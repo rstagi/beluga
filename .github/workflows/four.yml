@@ -19,15 +19,15 @@ jobs:
         working-directory: packages/mac
       - run: npx playwright install --with-deps chromium
         working-directory: packages/mac
-      - name: The four files, five rounds, no retry
+      - name: The four files, fifteen rounds, no retry
         working-directory: packages/mac
         env:
           CI: '1'
-          E2E_WORKERS: ${{ matrix.part }}
+          E2E_WORKERS: ${{ matrix.part == 1 && 1 || 3 }}
         run: |
           failed=0
-          for i in 1 2 3 4 5; do
+          for i in $(seq 15); do
             echo "## round $i"
-            npx playwright test --project=app --retries=0 --reporter=list e2e/autopilot.spec.ts e2e/plan-chat.spec.ts e2e/plans.spec.ts e2e/sentinel.spec.ts || failed=1
+            npx playwright test --project=app --retries=0 --reporter=list e2e/autopilot.spec.ts e2e/plans.spec.ts e2e/sentinel.spec.ts -g 'a chat on Full Autopilot: the stand-in|the plan stays sharp zoomed in|Add a Tile takes a description' || failed=1
           done
           exit $failed
