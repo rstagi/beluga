@@ -1,0 +1,33 @@
+name: Four specs
+on:
+  push:
+    branches: ['ci/four-*']
+jobs:
+  four:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm ci
+        working-directory: packages/mac
+      - run: npx playwright install --with-deps chromium
+        working-directory: packages/mac
+      - name: The four files, five rounds, no retry
+        working-directory: packages/mac
+        env:
+          CI: '1'
+          E2E_WORKERS: ${{ matrix.part }}
+        run: |
+          failed=0
+          for i in 1 2 3 4 5; do
+            echo "## round $i"
+            npx playwright test --project=app --retries=0 --reporter=list e2e/autopilot.spec.ts e2e/plan-chat.spec.ts e2e/plans.spec.ts e2e/sentinel.spec.ts || failed=1
+          done
+          exit $failed
