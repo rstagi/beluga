@@ -7,7 +7,7 @@ import { pretendSystem } from '../src/core/gateway/demo-system.js';
 import { ALWAYS_ASK_YOU } from '../src/agent/policy.js';
 import { SentinelChats } from '../src/core/sentinel/chat.js';
 import { CLAUDE_CHANGED, type RunSummary, type Sentinel, keepsChat, sentinelChatChannel } from '../src/core/sentinel/model.js';
-import { needsALook, sidebarSentinels } from '../packages/mac/src/sentinel/sentinel-model.js';
+import { sidebarSentinels } from '../packages/mac/src/sentinel/sentinel-model.js';
 import type { SentinelPlaces } from '../src/core/sentinel/runner.js';
 import { ToolDraftSchema, ToolPatchSchema } from '../src/core/sentinel/tool-draft.js';
 import { fromToolDraft } from '../src/core/sentinel/sentinels.js';
@@ -232,7 +232,7 @@ describe('a deleted chat takes its agent’s record with it', () => {
   });
 });
 
-/** BLG-570: the sentinels that are on, under the sidebar's Sentinel row, each with its runs' kept chats. */
+/** BLG-570: the sentinels that the sidebar's Sentinel mark is about (tests/mac-sidebar-places.test.ts has the mark). */
 describe('the sidebar’s sentinels', () => {
   const item = (id: string, name: string, paused = false) => ({ id, name, paused }) as unknown as Sentinel;
   const run = (id: string, sentinelId: string, startedAt: number, state: RunSummary['state'], extra: Partial<RunSummary> = {}) =>
@@ -247,32 +247,14 @@ describe('the sidebar’s sentinels', () => {
     expect(side.find((x) => x.sentinel.id === 'w')?.needs).toBe(true);
   });
 
-  it('folded, only those that need a look: running, waiting for you, or the last run failed', () => {
-    const items = [item('a', 'Quiet'), item('b', 'Broke'), item('c', 'Going'), item('w', 'Waits', true)];
-    const runs = [run('r1', 'a', 10, 'done'), run('r2', 'b', 20, 'failed'), run('r3', 'c', 30, 'running'), run('r4', 'w', 5, 'needs-you')];
-    expect(sidebarSentinels({ items, runs }).filter(needsALook).map((x) => x.sentinel.id)).toEqual(['c', 'b', 'w']);
-  });
-
-  it('one that stopped on its own stays under the row, folded, so the problem mark has its cause', () => {
+  it('keeps one that stopped on its own, so the problem mark has its cause', () => {
     const stuck = { ...item('f', 'Flaky', true), pausedWhy: 'Paused after 3 failures in a row' } as Sentinel;
     const changed = { ...item('c', 'Changed', true), pausedWhy: CLAUDE_CHANGED } as Sentinel;
     const items = [item('a', 'Quiet'), stuck, changed, item('h', 'By hand', true)];
     const runs = [run('r1', 'a', 30, 'done'), run('r2', 'f', 20, 'failed'), run('r3', 'c', 10, 'done'), run('r4', 'h', 5, 'done')];
     const side = sidebarSentinels({ items, runs });
     expect(side.map((x) => x.sentinel.id)).toEqual(['a', 'f']);
-    expect(side.filter(needsALook).map((x) => x.sentinel.id)).toEqual(['f']);
     expect(side[1]!.broken).toBe('Paused after 3 failures in a row');
-  });
-
-  it('its runs (BLG-576): every one, newest first, scripts-only too, each with its chat while it’s kept', () => {
-    const runs = [run('r1', 'a', 10, 'done', { putAway: true }), run('r2', 'a', 20, 'failed'), run('r3', 'a', 30, 'done', { channel: 'mac:assistant:abc12', steps: [] }), run('r4', 'a', 40, 'skipped', { steps: [] })];
-    const [a] = sidebarSentinels({ items: [item('a', 'Alpha')], runs });
-    expect(a!.runs.map((r) => [r.runId, r.chat])).toEqual([
-      ['r4', undefined],
-      ['r3', 'mac:assistant:abc12'],
-      ['r2', 'ws:r2'],
-      ['r1', undefined],
-    ]);
   });
 });
 

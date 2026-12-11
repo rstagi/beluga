@@ -11,6 +11,7 @@ import { IDLE_SIGNAL, type Signal, type UnreadEntry, planSignal, workspaceSignal
 import { SignalMark, nameClass, signalClass } from './signal-marks.js';
 import { hereOf, openEntry } from './entry-open.js';
 import { ExtrasName, Row, type RowExtras } from './sidebar-parts.js';
+import { entryLine } from './second-line.js';
 import { WorkspaceRow } from './workspace-row.js';
 import { PlanRow } from './plan-row.js';
 import m from './signal.module.css';
@@ -142,6 +143,7 @@ const sameProject = (a: unknown, b: unknown): boolean => {
 
 /** The row of a conversation that has no row of its own elsewhere. It passes its ref on, so a right-click menu wrapped around it can attach. */
 const PlainEntryRow = forwardRef<HTMLDivElement, { e: PlainEntry; selected: boolean; extras: RowExtras }>(function PlainEntryRow({ e, selected, extras, ...rest }, ref) {
+  const line = useApp((state) => entryLine(state, e));
   return (
     <Row
       ref={ref}
@@ -157,6 +159,7 @@ const PlainEntryRow = forwardRef<HTMLDivElement, { e: PlainEntry; selected: bool
         </span>
       }
       label={<ExtrasName name={e.name} extras={extras} className={nameClass(e.signal)} />}
+      second={{ where: extras.where, line }}
       detail={`${extras.where} › ${e.name}${e.signal.tip ? `: ${e.signal.tip}` : ''}`}
       onClick={extras.open}
       trailing={

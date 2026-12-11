@@ -40,7 +40,14 @@ export type RowProps = Omit<HTMLAttributes<HTMLDivElement>, 'onClick'> & {
   className?: string;
   /** A colour you gave it (lib/row-colors.ts): a soft stripe at its edge and its icon in that colour. Unset: plain, as ever. */
   color?: RowColor | undefined;
+  /** Two lines (a conversation in a list): where it lives and what was last said or done there, quietly under its name. */
+  second?: SecondLine | undefined;
 };
+
+export interface SecondLine {
+  readonly where?: string | undefined;
+  readonly line?: string | undefined;
+}
 
 /**
  * What a list of conversations (the categories, Unread) adds to a chat's or plan's own row. The row
@@ -49,7 +56,7 @@ export type RowProps = Omit<HTMLAttributes<HTMLDivElement>, 'onClick'> & {
 export interface RowExtras {
   /** Its name with what waits ("add-auth · Needs you"): apart from the same row further down. */
   readonly label: string;
-  /** Where it lives, quietly after its name: the project, "Chats". */
+  /** Where it lives, on its second line: the project, "Chats". */
   readonly where: string;
   /** Before the row's own marks at its right edge: the list's tools and words. */
   readonly trailing?: ReactNode;
@@ -65,14 +72,20 @@ export interface RowExtras {
  * A sidebar row. It passes its ref and other props through, so a right-click menu (or a
  * tooltip) wrapped around it can attach.
  */
-export const Row = forwardRef<HTMLDivElement, RowProps>(function Row({ icon, label, selected, onClick, trailing, detail, tone, indent = 0, className, onDoubleClick, style, onKeyDown, color, ...rest }, ref) {
+export const Row = forwardRef<HTMLDivElement, RowProps>(function Row({ icon, label, selected, onClick, trailing, detail, tone, indent = 0, className, onDoubleClick, style, onKeyDown, color, second, ...rest }, ref) {
+  const first = (
+    <>
+      <span className={s.rowLabel}>{label}</span>
+      {trailing ? <span className={s.trailing}>{trailing}</span> : null}
+    </>
+  );
   return (
     <div
       ref={ref}
       role="button"
       tabIndex={0}
       {...rest}
-      className={cx(s.row, selected && s.selected, className)}
+      className={cx(s.row, second && s.tall, selected && s.selected, className)}
       data-row-color={color}
       style={{ paddingLeft: 8 + indent * 14, ...(color ? (colorVars(color) as CSSProperties) : {}), ...style }}
       onClick={onClick}
@@ -89,18 +102,20 @@ export const Row = forwardRef<HTMLDivElement, RowProps>(function Row({ icon, lab
     >
       {color ? <span className={s.colorStripe} aria-hidden="true" /> : null}
       {icon ? <span className={cx(s.rowIcon, tone)}>{icon}</span> : null}
-      <span className={s.rowLabel}>{label}</span>
-      {trailing ? <span className={s.trailing}>{trailing}</span> : null}
+      {second ? (
+        <span className={s.rowLines}>
+          <span className={s.rowFirst}>{first}</span>
+          {/* As wide as the row. Drawn from the attribute: a hint for the eye (the row's name and tooltip say it). */}
+          <span className={s.rowSecond} data-second={[second.where, second.line].filter(Boolean).join(' · ')} aria-hidden="true" />
+        </span>
+      ) : (
+        first
+      )}
     </div>
   );
 });
 
-/** A row's name, and what a list adds to it: bold when the list says so, and where it lives after it (drawn from the attribute: a hint for the eye, the tooltip says it). */
+/** A row's name, bold when the list that shows it says so. */
 export function ExtrasName({ name, extras, className }: { name: ReactNode; extras: RowExtras | undefined; className?: string | undefined }) {
-  return (
-    <>
-      <span className={cx(className, extras?.bold && m.unreadName)}>{name}</span>
-      {extras ? <span className={m.where} data-where={extras.where} aria-hidden="true" /> : null}
-    </>
-  );
+  return <span className={cx(className, extras?.bold && m.unreadName)}>{name}</span>;
 }

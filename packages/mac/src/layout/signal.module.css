@@ -95,16 +95,8 @@
   margin-left: 2px;
 }
 
-/* The Unread section: each conversation with where it lives, quietly, after its name. */
 .section {
   margin-top: 10px;
-}
-.where::after {
-  content: attr(data-where);
-  margin-left: 5px;
-  color: var(--text-3);
-  font-size: 0.88rem;
-  font-weight: 400;
 }
 /* A category row's status and pull request, at its right edge. */
 .status {

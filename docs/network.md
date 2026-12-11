@@ -1079,7 +1079,7 @@ needed: a `folder` message, again when you change it, `active: false` when you s
 and checked as the room checks them (`ShareService`: inside the folder, links followed, `isDenied` secrets never),
 read-only unless you shared it read and write; a share you give the whole room never answers a friend this way. The
 "Shared with me" sidebar section is gone: shared projects are in Projects (a room's shared worktrees too, grouped by
-their project), folders in Files, which has a row of its own at the top of the sidebar. Room shares still work for the
+their project), folders in Files, one of the places in the sidebar's bottom card. Room shares still work for the
 room's people, in the same places.
 
 **Never dropped** (`courier.ts`). Messages, requests to an agent, its questions and answers, the project's state and the

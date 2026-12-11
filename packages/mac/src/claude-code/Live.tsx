@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { t } from '../i18n/index.js';
 import { type CcSession, outsideSessions, runningAgents, sessionsIn } from '@beluga/core/claude-code/model.js';
 import { useNow } from '../chat/Items.js';
 import { Icon } from '../components/Icon.js';
@@ -167,18 +168,22 @@ export function ClaudeCodeInspector() {
   );
 }
 
+/** Whether Activity has a row in the sidebar: only while a session runs outside Beluga, or you're looking at it. */
+export const useActivityShown = (): boolean => useApp((st) => st.view.kind === 'claude_code' || outsideSessions(st.claudeCode.sessions).length > 0);
+
 /** The sidebar's Activity row: how many agents are running outside Beluga right now. */
-/** `whenLive`: only while a session runs outside Beluga (or you're looking at Activity). */
-export function ActivityRow({ whenLive }: { whenLive?: boolean } = {}) {
+export function ActivityRow() {
   const { client } = useBeluga();
+  const shown = useActivityShown();
   const running = useApp((st) => runningAgents(outsideSessions(st.claudeCode.sessions)));
   const live = useApp((st) => outsideSessions(st.claudeCode.sessions).length > 0);
   const selected = useApp((st) => st.view.kind === 'claude_code');
-  if (whenLive && !live && !selected) return null;
+  if (!shown) return null;
   return (
     <Row
       icon={<Icon name="pulse" size={14} />}
       label="Activity"
+      second={{ line: t(running ? `${plural(running, 'agent')} running outside Beluga` : 'Claude Code outside Beluga') }}
       detail={running ? `${plural(running, 'Claude Code agent')} running outside Beluga` : 'Claude Code sessions running outside Beluga (a terminal, another app), live'}
       selected={selected}
       onClick={() => openActivity(client)}

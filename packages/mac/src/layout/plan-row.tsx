@@ -3,6 +3,7 @@ import { planOfPlace } from '@beluga/core/plans/owner.js';
 import { Icon } from '../components/Icon.js';
 import { ActionsContext, type ActionItem } from '../components/SpecMenu.js';
 import { Badge } from '../components/ui.js';
+import { t } from '../i18n/index.js';
 import { useActions } from '../lib/actions.js';
 import { useApp, useBeluga } from '../lib/beluga.js';
 import { chatLinkItems } from '../lib/chat-links.js';
@@ -27,8 +28,9 @@ import m from './signal.module.css';
  * (never its tasks' added up: news there is a quiet dot), as a chat row has.
  * It stays marked while you're in its conversation or in one of its tasks.
  * `extras`: what a list of conversations (the categories, Unread) adds to it; it stays this row.
+ * `tall`: in two lines without them, as in Chats.
  */
-export function PlanRow({ plan, indent, extras }: { plan: Plan; indent: number; extras?: RowExtras }) {
+export function PlanRow({ plan, indent, extras, tall }: { plan: Plan; indent: number; extras?: RowExtras; tall?: boolean }) {
   const view = usePlanView(plan)!;
   const { open, openList, openWorktree } = usePlanActions();
   // The way you last chose to see it (Open the Whole Plan or Open the Whole Conversation): its page, or its whole conversation.
@@ -75,6 +77,7 @@ export function PlanRow({ plan, indent, extras }: { plan: Plan; indent: number; 
         icon={<Icon name="flag" size={14} />}
         label={<ExtrasName name={title} extras={extras} className={nameClass(signal)} />}
         detail={extras ? `${extras.where} › ${tip}` : tip}
+        second={extras || tall ? { where: extras?.where, line: t(needs ? why : view.total ? `${view.done} of ${view.total} tasks done` : status.label) } : undefined}
         onClick={() => (extras ? extras.open() : reopen())}
         trailing={
           <>

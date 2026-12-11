@@ -26,6 +26,8 @@
   --space-5: 16px;
   --space-6: 24px;
   --row: 28px;
+  /* A row of two lines: a conversation in the sidebar's lists. */
+  --row-tall: 44px;
 
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   /* A soft spring: a touch past, then settles (damping 0.72). For a size that follows its content. */
@@ -44,6 +46,7 @@
 
 :root[data-density='compact'] {
   --row: 24px;
+  --row-tall: 38px;
   --space-4: 10px;
   --space-5: 13px;
 }

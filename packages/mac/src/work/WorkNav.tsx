@@ -3,15 +3,12 @@ import { Segmented } from '../components/ui.js';
 import { useActions } from '../lib/actions.js';
 import { useApp } from '../lib/beluga.js';
 import type { View } from '@beluga/core/store.js';
-import { Row } from '../layout/sidebar-parts.js';
-import { PlanSideRows } from '../plans/PlansNav.js';
 import { projectOfView } from '../tasks/use-tasks.js';
 import w from './work.module.css';
 
 /**
- * Work: Tasks, Issues, Pull Requests, Actions and Plans behind one sidebar row (BLG-197), so the sidebar stays short.
- * The row opens the one you used last; a switch over each list moves between them. Running plans
- * still show under the row.
+ * Work: Tasks, Issues, Pull Requests, Actions and Plans behind one place of the sidebar (BLG-197).
+ * It opens the one you used last; a switch over each list moves between them.
  */
 
 export type WorkPage = 'tasks' | 'issues' | 'pulls' | 'actions' | 'plans';
@@ -49,29 +46,23 @@ function useOpenWork(): (page: WorkPage) => void {
   };
 }
 
-export function WorkNav() {
+/** Work as a place of the sidebar (layout/PlacesBar.tsx), or nothing while tasks and plans are both off. */
+export function useWorkPlace(): { readonly hint: string; readonly selected: boolean; readonly open: () => void } | undefined {
   const open = useOpenWork();
   const board = useApp((s) => s.board.enabled);
   const plans = useApp((s) => s.plans.enabled);
   const page = useApp((s) => workPageOf(s.view));
-  const running = useApp((s) => s.plans.plans.filter((x) => x.status === 'active' && !x.closedAt).length);
-  if (!board && !plans) return null;
+  const running = useApp((s) => s.plans.plans.filter((x) => x.status === 'active').length);
+  if (!board && !plans) return undefined;
   const pick = (): WorkPage => {
     const last = lastPage();
     return (last === 'plans' ? plans : board) ? last : board ? 'tasks' : 'plans';
   };
-  return (
-    <>
-      <Row
-        icon={<Icon name="task" size={14} />}
-        label="Work"
-        detail={running ? `Tasks, issues, pull requests, actions and plans · ${running} plan${running === 1 ? '' : 's'} running` : 'Tasks, issues, pull requests, actions and plans'}
-        selected={page !== undefined}
-        onClick={() => open(pick())}
-      />
-      {plans ? <PlanSideRows /> : null}
-    </>
-  );
+  return {
+    hint: running ? `Tasks, issues, pull requests, actions and plans · ${running} plan${running === 1 ? '' : 's'} running` : 'Tasks, issues, pull requests, actions and plans',
+    selected: page !== undefined,
+    open: () => open(pick()),
+  };
 }
 
 /** The switch over Tasks, Issues, Pull Requests, Actions and Plans: the lists of Work. */

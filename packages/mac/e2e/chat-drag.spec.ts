@@ -351,7 +351,8 @@ test('on the way down to a chat the sidebar stays put; near the list’s own bot
   const box = boxIn(page, a);
   await expect(box).toBeVisible();
   const row = rowOf(page, b);
-  await row.scrollIntoViewIfNeeded();
+  // Clear of the list's edges, where picking it up would scroll at once.
+  await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   const list = await row.evaluateHandle((el) => {
     for (let p = el.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY)) return p;
     throw new Error('no scrolling list');

@@ -254,6 +254,33 @@
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   font-weight: 600;
 }
+/* A conversation in a list (Inbox and the other categories, Unread, Chats): its name, and a quiet second line. */
+.tall {
+  height: var(--row-tall);
+}
+.rowLines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.rowFirst {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 18px;
+}
+.rowSecond {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 0.88rem;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rowSecond::before {
+  content: attr(data-second);
+}
 .rowLabel {
   flex: 1;
   min-width: 0;
@@ -306,10 +333,6 @@
 .projectRow .rowIcon {
   width: auto;
   color: var(--text-3);
-}
-/* A row with a disclosure before its icon (a sentinel under Sentinel, BLG-570): the icon slot widens for both. */
-.foldRow .rowIcon {
-  width: auto;
 }
 /* The disclosure triangle, then the project's icon (like Finder's sidebar and Xcode's navigator). */
 .projectIcon {
@@ -397,19 +420,21 @@
   margin-left: auto;
   display: inline-flex;
 }
-/* The bottom card, one row: you on the left, the room and Usage on the right. */
+/* The bottom card: the places (PlacesBar.tsx), then you on the left, the room and Usage on the right. */
 .dock {
   flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 52px;
   margin: 6px 8px 8px;
-  padding-right: 8px;
   border: 0.5px solid var(--hairline);
   border-radius: 12px;
   background: var(--bg-raised);
   overflow: hidden;
+}
+.dockRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 52px;
+  padding-right: 8px;
 }
 .dockTools {
   flex: none;

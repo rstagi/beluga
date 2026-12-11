@@ -7,12 +7,14 @@ import { heldIn, rowHolders } from '@beluga/core/threads/holder.js';
 import { Icon, type IconName } from '../components/Icon.js';
 import { ActionsContext, type ActionItem } from '../components/SpecMenu.js';
 import { cx } from '../components/ui.js';
+import { t } from '../i18n/index.js';
 import { useActions } from '../lib/actions.js';
 import { openSheet } from '../lib/sheets.js';
 import { type ReactNode, memo, useEffect, useRef, useState } from 'react';
 import { toast, useApp, useBeluga } from '../lib/beluga.js';
 import { sameDeep } from '../lib/stable.js';
-import { workspaceSignal } from './attention-model.js';
+import { type Signal, workspaceSignal } from './attention-model.js';
+import { secondLine } from './second-line.js';
 import { DotMark, LaterMark, ScheduledMark, SignalMark, nameClass, signalClass } from './signal-marks.js';
 import { chatSchedules } from '@beluga/core/sentinel/model.js';
 import { scheduleMark } from '../chat/schedule-model.js';
@@ -110,18 +112,20 @@ export interface WorkspaceFold {
  * Its threads have no row of their own elsewhere: what they need shows here, and it's the selected row while
  * you're in one, unless that thread's row is open under it.
  * `extras`: what a list of conversations (the categories, Unread) adds to it; it stays this row.
+ * `tall`: in two lines without them, as in Chats.
  */
-export const WorkspaceRow = memo(function WorkspaceRow({ ws, indent, fold, extras }: { ws: Workspace; indent: number; fold?: WorkspaceFold; extras?: RowExtras }) {
+export const WorkspaceRow = memo(function WorkspaceRow({ ws, indent, fold, extras, tall }: { ws: Workspace; indent: number; fold?: WorkspaceFold; extras?: RowExtras; tall?: boolean | undefined }) {
   const actions = useActions();
   const { client } = useBeluga();
   const row = useWorkspaceRowActions(ws);
   // Only what the row shows: another conversation streaming doesn't draw it again (KLD-48).
-  const { selected, threads, st, signal, where, archiving, gap, scheduled } = useApp(
+  const twoLines = Boolean(extras || tall);
+  const { selected, threads, st, signal, line, where, archiving, gap, scheduled } = useApp(
     (state) => ({
       selected: state.view.kind === 'workspace' && (state.view.id === ws.id || (rowHolders(state).get(state.view.id) === ws.id && !(fold?.open && fold.shows?.includes(state.view.id)))),
       threads: heldIn(state, ws.id).filter((id) => findWorkspace(state.projects, id)?.thread).length,
       st: stateOf(state, ws, 0),
-      signal: workspaceSignal(state, ws),
+      ...signalAndLine(state, ws, twoLines),
       // Made outside Beluga: where it is, quietly after its name (the full path in the tooltip).
       where: outsideLocation(state, ws),
       // Being archived: how far along (it leaves the sidebar when done).
@@ -139,6 +143,8 @@ export const WorkspaceRow = memo(function WorkspaceRow({ ws, indent, fold, extra
   const icon: IconName = ws.kind === 'chat' && !ws.turn ? 'chat' : ws.kind === 'main' ? 'folder' : 'branch';
   const mark = <HarnessMark ws={ws} />;
   const kindIcon = <SharedIcon icon={icon} people={shared} />;
+  // Nothing said yet: how it stands ("New chat", "Up to date").
+  const second = twoLines ? { where: extras?.where, line: line || t(st.label) } : undefined;
   // Being made: its page opens here (the core has nothing to open yet), with nothing to do on it until it's there.
   if (ws.pending) {
     return (
@@ -151,6 +157,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({ ws, indent, fold, extra
         aria-busy
         icon={<Icon name={icon} size={14} />}
         label={ws.name}
+        second={twoLines ? { where: extras?.where, line: t('Being made') } : undefined}
         detail={ws.forkedFrom ? `${ws.name}: forking ${findWorkspace(client.store.getState().projects, ws.forkedFrom)?.name ?? 'its parent'}…` : isInstant(makingAs(ws)) ? `${ws.name}: copying the main folder instantly, from ${ws.base ?? 'the latest origin'}…` : makingAs(ws) === 'lean' ? `${ws.name}: making a code-only worktree from ${ws.base ?? 'the latest origin'}…` : `${ws.name}: making the worktree from ${ws.base ?? 'the latest origin'}…`}
         onClick={() => client.store.dispatch({ type: 'view', view: { kind: 'workspace', id: ws.id, tab: 'chat' } })}
         trailing={
@@ -212,6 +219,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({ ws, indent, fold, extra
             {where ? <span className={o.where}>{where.folder}</span> : null}
           </>,
         )}
+        second={second}
         detail={`${extras ? `${extras.where} › ` : ''}${archiving ? `${ws.name}: ${ARCHIVING[archiving]}` : `${ws.name}: ${signal.tip || st.label}${fold ? ` · ${fold.summary}` : ''}${threads ? ` · ${threads} thread${threads === 1 ? '' : 's'}` : ''}${where ? `\n${where.path}` : ''}`}`}
         onClick={(event) => {
           if (row.pick(event)) return;
@@ -255,6 +263,12 @@ export const WorkspaceRow = memo(function WorkspaceRow({ ws, indent, fold, extra
     </ActionsContext>
   );
 });
+
+/** What it waits on, and (in a row of two lines) what was last said or done there. */
+function signalAndLine(state: AppState, ws: Workspace, twoLines: boolean): { readonly signal: Signal; readonly line: string } {
+  const signal = workspaceSignal(state, ws);
+  return { signal, line: twoLines ? secondLine(state, `ws:${ws.id}`, signal.need) : '' };
+}
 
 /** A row's kind icon, with a small green dot at its corner when it's shared with someone (who, on hover). */
 function SharedIcon({ icon, people }: { readonly icon: IconName; readonly people: readonly SharedWithPerson[] }) {

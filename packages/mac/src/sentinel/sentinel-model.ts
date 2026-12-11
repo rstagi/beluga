@@ -971,53 +971,20 @@ export function latestOf(state: Pick<SentinelState, 'items' | 'runs'>, scope: st
 
 // ---------------------------------------------------------------- in the sidebar (BLG-570)
 
-/**
- * A run as a row under its sentinel in the sidebar (BLG-576): the whole pipeline, its agent one step
- * of it. It opens the run's page (every step, its output, the agent's session). `chat`: its agent's
- * conversation while it's kept.
- */
-export interface SideRun {
-  readonly runId: string;
-  readonly state: RunSummary['state'];
-  readonly startedAt: number;
-  readonly headline: string;
-  readonly chat?: string;
-}
-
-/** A sentinel under the Sentinel row: how it's doing, and its runs, newest first. */
+/** How a sentinel is doing, for Sentinel's mark in the sidebar (layout/places-model.ts). */
 export interface SideSentinel {
   readonly sentinel: Sentinel;
   readonly live: boolean;
   readonly needs: boolean;
   readonly failed: boolean;
-  /** Why it stopped on its own ("Paused after 3 failures in a row"): the Sentinel row's problem mark is about it. */
+  /** Why it stopped on its own ("Paused after 3 failures in a row"). */
   readonly broken?: string;
-  readonly runs: readonly SideRun[];
-}
-
-/** Folded, the Sentinel row keeps these under it: running, waiting for you, its last run failed, or it stopped on its own. */
-export const needsALook = (x: Pick<SideSentinel, 'live' | 'needs' | 'failed' | 'broken'>): boolean => x.live || x.needs || x.failed || x.broken !== undefined;
-
-/** The runs a sentinel row unfolds to at most; the rest are on its page. */
-export const SIDE_RUNS = 5;
-
-/** A run's agent conversation: the last agent step's (its worktree's too), unless it was put away. */
-export function runChatOf(run: Pick<RunSummary, 'putAway' | 'channel' | 'steps'>): string | undefined {
-  if (run.putAway) return undefined;
-  const steps = run.steps.map((st) => st.channel).filter((c): c is string => chatPlaceOf(c) !== undefined);
-  return chatPlaceOf(run.channel) ? run.channel! : steps.at(-1);
-}
-
-function sideRunOf(run: RunSummary): SideRun {
-  const chat = runChatOf(run);
-  return { runId: run.id, state: run.state, startedAt: run.startedAt, headline: headlineOf(run), ...(chat ? { chat } : {}) };
 }
 
 /**
- * The sentinels the sidebar lists under its Sentinel row (BLG-570): every one that's on, a paused
- * one while a run of it still goes or waits for you, and one that stopped on its own (the row's
- * problem mark is about it). The one that ran last first; one that never ran last, by name. Each
- * with its runs, newest first (every one the index keeps).
+ * The sentinels the sidebar's mark is about (BLG-570): every one that's on, a paused one while a run
+ * of it still goes or waits for you, and one that stopped on its own. The one that ran last first;
+ * one that never ran last, by name.
  */
 export function sidebarSentinels(state: Pick<SentinelState, 'items' | 'runs'>): SideSentinel[] {
   const out: Array<SideSentinel & { readonly last: number }> = [];
@@ -1028,7 +995,7 @@ export function sidebarSentinels(state: Pick<SentinelState, 'items' | 'runs'>): 
     const broken = brokenWords(sentinel);
     if (sentinel.paused && !live && !needs && !broken) continue;
     const ended = runs.find((r) => r.state !== 'running' && r.state !== 'queued');
-    out.push({ sentinel, live, needs, failed: ended?.state === 'failed', ...(broken ? { broken } : {}), runs: runs.map(sideRunOf), last: runs[0]?.startedAt ?? 0 });
+    out.push({ sentinel, live, needs, failed: ended?.state === 'failed', ...(broken ? { broken } : {}), last: runs[0]?.startedAt ?? 0 });
   }
   return out.sort((a, b) => b.last - a.last || a.sentinel.name.localeCompare(b.sentinel.name)).map(({ last: _l, ...rest }) => rest);
 }

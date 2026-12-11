@@ -169,7 +169,7 @@ export function tally(signals: readonly Signal[]): Tally {
 
 /**
  * A conversation a sentinel's run made (its Claude step's chat or worktree): the sentinel's, not
- * yours. It stays out of Unread, the tallies and the Dock (the Sentinel row's live dot says
+ * yours. It stays out of Unread, the tallies and the Dock (Sentinel's live mark in the sidebar says
  * something ran), except while it needs you: then it's one entry, the sentinel's (sentinelEntries).
  */
 export const isSentinelOwned = (state: Pick<Source, 'sentinel'>, channel: string | undefined): boolean => sentinelOfChannel(state.sentinel, channel) !== undefined;

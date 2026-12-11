@@ -41,7 +41,7 @@ export const notLater = (later: Later, w: Workspace): boolean => !later.has(w.id
  * folded "Later" row with how many, each back in its place once it reminds you. The one you're in
  * still shows under it while folded.
  */
-export function LaterRows({ list, indent, foldKey }: { list: readonly Workspace[]; indent: number; foldKey: string }) {
+export function LaterRows({ list, indent, foldKey, tall }: { list: readonly Workspace[]; indent: number; foldKey: string; tall?: boolean }) {
   const actions = useActions();
   const here = useApp((st) => (st.view.kind === 'workspace' ? st.view.id : undefined));
   const open = useUi((u) => u.collapsed.includes(foldKey));
@@ -71,7 +71,7 @@ export function LaterRows({ list, indent, foldKey }: { list: readonly Workspace[
         onClick={() => actions.run({ type: 'toggle_fold', key: foldKey })}
       />
       {shown.map((w) => (
-        <WorkspaceWithAgents key={w.id} ws={w} indent={indent + 1} />
+        <WorkspaceWithAgents key={w.id} ws={w} indent={indent + 1} tall={tall} />
       ))}
     </>
   );

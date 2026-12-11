@@ -1,6 +1,9 @@
 import type { Plan } from '@beluga/core/plans/model.js';
+import { plansWithoutRow } from '../layout/places-model.js';
 import { cx } from '../components/ui.js';
+import { t } from '../i18n/index.js';
 import { useApp } from '../lib/beluga.js';
+import { sameDeep } from '../lib/stable.js';
 import { Row } from '../layout/sidebar-parts.js';
 import { DotMark } from '../layout/signal-marks.js';
 import { nextWords, planStatus, titleOf } from './plans-model.js';
@@ -8,16 +11,15 @@ import { usePlanActions, usePlanView } from './use-plans.js';
 import n from './PlansNav.module.css';
 
 /**
- * Each running plan as a row under Work (BLG-197): how far it got, a pulse while Claude works on
+ * Each running plan as a row under Your Mac (with the categories on, only one they can't list): how far it got, a pulse while Claude works on
  * its tasks, a dot when it waits for you.
  */
-export function PlanSideRows() {
-  const plans = useApp((s) => s.plans.plans);
-  const running = plans.filter((x) => x.status === 'active' && !x.movedTo && !x.closedAt).sort((a, b) => (b.approvedAt ?? b.createdAt) - (a.approvedAt ?? a.createdAt));
+export function PlanSideRows({ categories }: { categories: boolean }) {
+  const running = useApp((s) => (s.plans.enabled ? plansWithoutRow(s, categories) : []), sameDeep);
   return (
     <>
       {running.map((plan) => (
-        <PlanSideRow key={plan.id} plan={plan} indent={1} />
+        <PlanSideRow key={plan.id} plan={plan} />
       ))}
     </>
   );
@@ -37,9 +39,9 @@ export function ProgressRing({ share, live }: { share: number; live?: boolean })
 
 /**
  * One plan as a sidebar row: its name, a progress ring (in the plan color while tasks run), and a dot when it
- * needs you (why, in the tooltip). Clicking opens the plan. Used under Plans, and under a project.
+ * needs you (why, in the tooltip). Clicking opens the plan.
  */
-function PlanSideRow({ plan, indent = 0 }: { plan: Plan; indent?: number }) {
+function PlanSideRow({ plan }: { plan: Plan }) {
   const view = usePlanView(plan)!;
   const { open } = usePlanActions();
   const selected = useApp((s) => s.view.kind === 'plan' && s.view.id === plan.id);
@@ -52,7 +54,6 @@ function PlanSideRow({ plan, indent = 0 }: { plan: Plan; indent?: number }) {
   const tip = `${title}: ${needs ? why : status.label} · ${view.done} of ${view.total} tasks done`;
   return (
     <Row
-      indent={indent}
       selected={selected}
       aria-label={title}
       data-plan-row={plan.id}
@@ -60,6 +61,7 @@ function PlanSideRow({ plan, indent = 0 }: { plan: Plan; indent?: number }) {
       data-working={working || undefined}
       icon={<ProgressRing share={view.total ? view.done / view.total : 0} live={working} />}
       label={title}
+      second={{ line: `${t(`${view.done} of ${view.total} tasks done`)} · ${t(needs ? next.title : status.label)}` }}
       detail={tip}
       onClick={() => open(plan.id)}
       trailing={needs ? <DotMark tone={status.tone === 'error' ? 'error' : 'warn'} signal="needs" /> : working ? <DotMark tone="plan" live signal="working" /> : null}

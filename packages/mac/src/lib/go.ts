@@ -3,8 +3,8 @@ import { type TopTab, topTabs } from '@beluga/ui/workspace-models.js';
 import { shortcutKeys } from './shortcuts.js';
 
 /**
- * The Mac app's places: Overview and Tasks (the sidebar's top), then Search, Usage, Terminal and
- * Shared files (the toolbar, the sidebar's top icons, the right panel). ⌘1…7, the Go menu, ⌃Tab
+ * The Mac app's places: Overview and Tasks (the sidebar's bar of places, and Work there), then Search, Usage, Terminal and
+ * Shared files (the toolbar, the sidebar's bottom card, the right panel). ⌘1…7, the Go menu, ⌃Tab
  * and the palette follow this order; each keeps its key even when it's absent. The room's chat is
  * no place of its own (BLG-871): it's a channel in the sidebar while someone else is in the room,
  * so ⌘3 is free.

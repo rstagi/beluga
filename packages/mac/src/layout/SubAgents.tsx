@@ -136,28 +136,29 @@ const FINISHED_IN_SIDEBAR = 2;
  * folds them (and ← → do too), so there's no extra row saying how many there are. With threads on,
  * its threads are here too, with its sub-agents, drawn as the Threads panel draws them: working and
  * waiting ones first, then the last few finished. A thread has no row of its own anywhere else.
+ * `tall`: its own row in two lines, as in Chats.
  */
-export function WorkspaceWithAgents({ ws, indent }: { ws: Workspace; indent: number }) {
+export function WorkspaceWithAgents({ ws, indent, tall }: { ws: Workspace; indent: number; tall?: boolean }) {
   const { list, folded, toggle } = useSubAgentFold(ws);
   const family = useApp((st) => threadFamilyView(st, ws, list)?.rows, sameDeep);
   // Two components, so the hooks of each stay the same while a chat gets its first thread.
-  if (family?.length) return <WorkspaceWithFamily ws={ws} indent={indent} rows={family} list={list} folded={folded} toggle={toggle} />;
-  return <WorkspaceWithSubAgents ws={ws} indent={indent} list={list} folded={folded} toggle={toggle} />;
+  if (family?.length) return <WorkspaceWithFamily ws={ws} indent={indent} tall={tall} rows={family} list={list} folded={folded} toggle={toggle} />;
+  return <WorkspaceWithSubAgents ws={ws} indent={indent} tall={tall} list={list} folded={folded} toggle={toggle} />;
 }
 
-function WorkspaceWithSubAgents({ ws, indent, list, folded, toggle }: { ws: Workspace; indent: number; list: SubAgent[]; folded: boolean; toggle: () => void }) {
+function WorkspaceWithSubAgents({ ws, indent, tall, list, folded, toggle }: { ws: Workspace; indent: number; tall: boolean | undefined; list: SubAgent[]; folded: boolean; toggle: () => void }) {
   const count = list.length;
   const running = list.filter((a) => a.agent.status === 'running').length;
   const fold = useMemo<WorkspaceFold | undefined>(() => (count ? { open: !folded, count, running, summary: subAgentsSummary(list), toggle } : undefined), [count, folded, running, list, toggle]);
   return (
     <>
-      <WorkspaceRow ws={ws} indent={indent} {...(fold ? { fold } : {})} />
+      <WorkspaceRow ws={ws} indent={indent} tall={tall} {...(fold ? { fold } : {})} />
       {count && !folded ? <FoldedRows ws={ws} list={list} indent={indent + 1} /> : null}
     </>
   );
 }
 
-function WorkspaceWithFamily({ ws, indent, rows, list, folded, toggle }: { ws: Workspace; indent: number; rows: readonly ThreadFamilyRow[]; list: readonly SubAgent[]; folded: boolean; toggle: () => void }) {
+function WorkspaceWithFamily({ ws, indent, tall, rows, list, folded, toggle }: { ws: Workspace; indent: number; tall: boolean | undefined; rows: readonly ThreadFamilyRow[]; list: readonly SubAgent[]; folded: boolean; toggle: () => void }) {
   const { client } = useBeluga();
   const actions = useActions();
   const selected = useSelectedAgent();
@@ -175,7 +176,7 @@ function WorkspaceWithFamily({ ws, indent, rows, list, folded, toggle }: { ws: W
   };
   return (
     <>
-      <WorkspaceRow ws={ws} indent={indent} fold={fold} />
+      <WorkspaceRow ws={ws} indent={indent} tall={tall} fold={fold} />
       {folded ? null : (
         <div role="group" aria-label={`Threads of ${ws.name}`}>
           {shown.map((row) => (
