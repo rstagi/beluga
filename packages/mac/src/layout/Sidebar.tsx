@@ -32,6 +32,7 @@ import { FriendsSection, GroupsSection } from '../network/NetworkSidebar.js';
 import { RequestsNav } from '../gateway/RequestsNav.js';
 import { PlanSideRows } from '../plans/PlansNav.js';
 import { PlacesBar } from './PlacesBar.js';
+import { NoMatchRow, useFilterView } from './ChatFilter.js';
 import { AssistantNav } from './AssistantNav.js';
 import { LaterRows, laterOf, notLater, useLater } from './later-rows.js';
 import { footerStatus } from '../views/room/connection-model.js';
@@ -109,6 +110,10 @@ export function Sidebar() {
     };
   }, sameDeep);
   const later = useLater();
+  // The chat filter (ChatFilter.tsx): the rows of Chats and the Projects tree that don't pass go too.
+  const filter = useFilterView();
+  const chatsShown = liveChats.filter((w) => filter.shows(`ws:${w.id}`));
+  const plansShown = chatPlans.filter((x) => filter.shows(`plan:${x.id}`));
   return (
     <SidebarChatSelection>
     {chatDrag}
@@ -139,6 +144,7 @@ export function Sidebar() {
               <RequestsNav />
             </>
           )}
+          {filter.none ? <NoMatchRow /> : null}
         </section>
 
         {categories ? (
@@ -147,6 +153,7 @@ export function Sidebar() {
           <>
             <UnreadSection />
 
+            {filter.on && !chatsShown.length && !plansShown.length ? null : (
             <Section
               id="chats"
               title="Chats"
@@ -157,15 +164,16 @@ export function Sidebar() {
                 </>
               }
             >
-              {chatPlans.map((plan) => <PlanRow key={plan.id} plan={plan} indent={0} tall />)}
+              {plansShown.map((plan) => <PlanRow key={plan.id} plan={plan} indent={0} tall />)}
               {/* A chat's threads and sub-agents fold under it, as in a project. */}
-              {liveChats.filter((w) => notLater(later, w)).map((w) => (
+              {chatsShown.filter((w) => notLater(later, w)).map((w) => (
                 <WorkspaceWithAgents key={w.id} ws={w} indent={0} tall />
               ))}
               {/* Put off till later (Remind Me Later): folded at the bottom. */}
-              <LaterRows list={laterOf(later, liveChats)} indent={0} foldKey="later:chats" tall />
-              {liveChats.length || chatPlans.length ? null : <Row className={s.hintRow} icon={<Icon name="plus" size={13} />} label="Talk to your agent about anything" onClick={() => actions.run({ type: 'new_chat', projectId: 'chats' })} />}
+              <LaterRows list={laterOf(later, chatsShown)} indent={0} foldKey="later:chats" tall />
+              {liveChats.length || chatPlans.length || filter.on ? null : <Row className={s.hintRow} icon={<Icon name="plus" size={13} />} label="Talk to your agent about anything" onClick={() => actions.run({ type: 'new_chat', projectId: 'chats' })} />}
             </Section>
+            )}
           </>
         )}
 

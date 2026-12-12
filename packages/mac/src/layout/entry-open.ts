@@ -1,5 +1,3 @@
-import { type AppState, shownChannel } from '@beluga/core/store.js';
-import { planOf } from '@beluga/core/plans/owner.js';
 import type { useActions } from '../lib/actions.js';
 import type { useBeluga } from '../lib/beluga.js';
 import { openDm, openGroup } from '../network/use-net.js';
@@ -8,11 +6,7 @@ import type { UnreadEntry } from './attention-model.js';
 
 /** Opening a conversation from a sidebar list, and where you are as one: apart from the rows, so a row's menu can use them. */
 
-/** Where you are, as a channel: a plan counts as one place (its page, its conversation and its tasks' worktrees). */
-export function hereOf(state: AppState): string | undefined {
-  const inPlan = state.view.kind === 'plan' ? state.view.id : state.view.kind === 'workspace' ? planOf(state, state.view.id)?.id : undefined;
-  return inPlan ? `plan:${inPlan}` : shownChannel(state.view);
-}
+export { hereOf } from './here.js';
 
 export function openEntry(e: UnreadEntry, run: ReturnType<typeof useActions>['run'], client: ReturnType<typeof useBeluga>['client']): void {
   if (e.kind === 'workspace') run({ type: 'open_ws', id: e.ws.id });

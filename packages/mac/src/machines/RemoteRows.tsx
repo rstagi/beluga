@@ -1,3 +1,4 @@
+import { useFilterView } from '../layout/ChatFilter.js';
 import { useMemo } from 'react';
 import type { MachineView } from '@beluga/machines/machines.js';
 import { Icon } from '../components/Icon.js';
@@ -87,7 +88,10 @@ export function RemoteWorkRows({ name, indent, onlyHere = false }: { name: strin
     const { machine, view } = paneOf(st.view);
     return machine && view.kind === 'workspace' ? `${machine}/${view.id}` : undefined;
   });
-  const rows = useMemo(() => remoteWorkIn(name, sources).filter((t) => !onlyHere || `${t.machine.id}/${t.item.id}` === here), [name, sources, onlyHere, here]);
+  // The chat filter can't read another computer's rows: while it's on, only the one you're in shows.
+  const filter = useFilterView();
+  const only = onlyHere || filter.on;
+  const rows = useMemo(() => remoteWorkIn(name, sources).filter((t) => !only || `${t.machine.id}/${t.item.id}` === here), [name, sources, only, here]);
   return (
     <>
       {rows.map((t) => (

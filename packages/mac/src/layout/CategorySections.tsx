@@ -11,6 +11,7 @@ import { type EntryList, EntryRow, useEntryList } from './EntryRow.js';
 import { openEntry } from './entry-open.js';
 import { RowTriageTools, triageItems } from './row-triage-actions.js';
 import { ChatsMenu } from './ChatsMenu.js';
+import { useFilterView } from './ChatFilter.js';
 import { ActivityRow, useActivityShown } from '../claude-code/Live.js';
 import { RequestsNav, useRequestsShown, useRequestsWaiting } from '../gateway/RequestsNav.js';
 import { Row, Section } from './sidebar-parts.js';
@@ -39,15 +40,18 @@ export function CategorySections() {
   // In the place it had, so nothing moves under the pointer.
   const rows = list.kept ? [...list.entries.slice(0, list.kept.at), list.kept.entry, ...list.entries.slice(list.kept.at)] : list.entries;
   const placed = rows.map((e, at) => ({ e, at }));
-  const inCategory = (c: ChatCategory) => placed.filter((x) => x.e.category === c);
+  // The chat filter hides the rows that don't pass (the one you're in always passes); the counts are of what shows.
+  const filter = useFilterView();
+  const inCategory = (c: ChatCategory) => placed.filter((x) => x.e.category === c && filter.shows(x.e.channel));
   const row = ({ e, at }: { e: CategoryEntry; at: number }) => <CategoryRow key={e.channel} e={e} at={at} list={list} now={now} />;
   // The two rows that aren't conversations, and whether they show while their list is folded: where you are, or what waits for you.
   const requests = useRequestsShown();
   const activity = useActivityShown();
   const keepRequests = useRequestsWaiting() > 0;
   const view = useApp((st) => st.view.kind);
-  const first = requests ? { row: <RequestsNav key="requests" />, keep: keepRequests || view === 'requests' } : undefined;
-  const last = activity ? { row: <ActivityRow key="activity" />, keep: view === 'claude_code' } : undefined;
+  // Not conversations: a filter on leaves them out.
+  const first = requests && !filter.on ? { row: <RequestsNav key="requests" />, keep: keepRequests || view === 'requests' } : undefined;
+  const last = activity && !filter.on ? { row: <ActivityRow key="activity" />, keep: view === 'claude_code' } : undefined;
   return (
     <>
       {CATEGORY_ORDER.map((c) => {
@@ -65,7 +69,7 @@ export function CategorySections() {
               {before?.row}
               {limited.map(row)}
               {after?.row}
-              {inbox && inboxOffersNewChat(shown.map((x) => x.e)) ? <Row className={s.hintRow} icon={<Icon name="plus" size={13} />} label="Talk to your agent about anything" onClick={newChat} /> : null}
+              {inbox && !filter.on && inboxOffersNewChat(shown.map((x) => x.e)) ? <Row className={s.hintRow} icon={<Icon name="plus" size={13} />} label="Talk to your agent about anything" onClick={newChat} /> : null}
               {limited.length < shown.length ? <Row className={s.hintRow} label="Show more" onClick={() => setSettledShown(settledShown + SETTLED_PAGE)} /> : null}
             </Section>
           </div>

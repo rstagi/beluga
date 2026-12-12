@@ -41,6 +41,8 @@ const PATHS = {
   spark: 'M3 4.5L6.7 8 3 11.5 M9.15 10.8h3.9',
   check: 'M3.5 8.5l3 3 6-7',
   x: 'M4 4l8 8 M12 4l-8 8',
+  /** The sidebar's chat filter: a funnel. */
+  filter: 'M2.5 3.5h11L9.25 8.6v3.9l-2.5 1.25V8.6z',
   alert: 'M8 2.5l6 10.5H2z M8 6.5v3 M8 11.3v.01',
   play: 'M5 3.5l7 4.5-7 4.5z',
   stop: 'M4.5 4.5h7v7h-7z',

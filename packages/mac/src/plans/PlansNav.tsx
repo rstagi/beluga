@@ -1,5 +1,6 @@
 import type { Plan } from '@beluga/core/plans/model.js';
 import { plansWithoutRow } from '../layout/places-model.js';
+import { useFilterView } from '../layout/ChatFilter.js';
 import { cx } from '../components/ui.js';
 import { t } from '../i18n/index.js';
 import { useApp } from '../lib/beluga.js';
@@ -16,9 +17,10 @@ import n from './PlansNav.module.css';
  */
 export function PlanSideRows({ categories }: { categories: boolean }) {
   const running = useApp((s) => (s.plans.enabled ? plansWithoutRow(s, categories) : []), sameDeep);
+  const filter = useFilterView();
   return (
     <>
-      {running.map((plan) => (
+      {running.filter((plan) => filter.shows(`plan:${plan.id}`)).map((plan) => (
         <PlanSideRow key={plan.id} plan={plan} />
       ))}
     </>

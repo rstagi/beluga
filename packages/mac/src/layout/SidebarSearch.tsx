@@ -11,6 +11,7 @@ import { onMachine } from '../machines/pane-model.js';
 import { machineClientOf } from '../machines/pane-clients.js';
 import type { RemoteSource } from '../machines/remote-work.js';
 import { useRemoteSources } from '../machines/use-remote.js';
+import { FilterButton, FilterChips, useFilterView } from './ChatFilter.js';
 import s from './SidebarSearch.module.css';
 
 /**
@@ -35,6 +36,9 @@ export function SidebarSearch({ children }: { children: React.ReactNode }) {
   const remoteMessages = useRemoteMessages(q, remote);
   const results = useMemo(() => (sources && search ? sidebarResults(q, matchChats(q, sources), search, { chats: remoteChats, messages: remoteMessages }) : []), [q, sources, search, remoteChats, remoteMessages]);
   const looking = searchesMessages(q) && search?.query !== q;
+  // The chat filter narrows the results too: chats and messages in conversations it hides go.
+  const view = useFilterView();
+  const shown = useMemo(() => (view.on ? results.filter((r) => (r.type === 'chat' ? view.shows(targetChannel(r.chat.target)) : r.type === 'message' && /^(ws|plan):/.test(r.hit.channel) ? view.shows(r.hit.channel) : true)) : results), [results, view]);
 
   useEffect(() => {
     const focus = (): void => input.current?.select();
@@ -73,6 +77,7 @@ export function SidebarSearch({ children }: { children: React.ReactNode }) {
 
   return (
     <>
+      <div className={s.top}>
       <div className={s.field}>
         <Icon name="search" size={13} className={s.fieldIcon} />
         <input
@@ -86,10 +91,10 @@ export function SidebarSearch({ children }: { children: React.ReactNode }) {
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
               e.preventDefault();
-              setSelected((at) => moveSelection(at, results.length, e.key === 'ArrowDown' ? 1 : -1));
+              setSelected((at) => moveSelection(at, shown.length, e.key === 'ArrowDown' ? 1 : -1));
             } else if (e.key === 'Enter') {
               e.preventDefault();
-              const result = results[selected];
+              const result = shown[selected];
               if (result) open(result);
             } else if (e.key === 'Escape') {
               e.preventDefault();
@@ -100,7 +105,10 @@ export function SidebarSearch({ children }: { children: React.ReactNode }) {
         />
         {query ? <IconButton icon="x" label="Clear search" className={s.clear} onClick={clear} /> : null}
       </div>
-      {q ? <Results list={list} results={results} selected={selected} looking={looking} open={open} /> : null}
+        <FilterButton />
+      </div>
+      <FilterChips />
+      {q ? <Results list={list} results={shown} selected={selected} looking={looking} open={open} /> : null}
       <div className={q ? s.kept : s.shown}>{children}</div>
     </>
   );
@@ -211,4 +219,9 @@ function useRemoteMessages(q: string, sources: readonly RemoteSource[]): readonl
     };
   }, [q, live]);
   return found;
+}
+
+/** The channel a chat result is (the filter's word for it). */
+function targetChannel(target: ChatTarget): string {
+  return target.kind === 'plan' ? `plan:${target.id}` : `ws:${target.id}`;
 }

@@ -14,6 +14,7 @@ import { Icon } from '../components/Icon.js';
 import type { SelectEntry } from '../components/Select.js';
 import { cx } from '../components/ui.js';
 import { ModelList } from './ModelList.js';
+import { myModel, myRuntime } from './my-agent.js';
 import { useApi, useApp } from '../lib/beluga.js';
 import s from './picker.module.css';
 import { knownOr } from '@beluga/shared/known-or.js';
@@ -23,15 +24,7 @@ import { hasSubscriptions, projectSubscription, subscriptionIn } from '@beluga/s
 type Api = ReturnType<typeof useApi>;
 type Prefs = AppState['prefs'];
 
-/** Your agent's runtime: it runs every conversation that picked none of its own, and answers @you (Claude until you pick another). */
-export const myRuntime = (prefs: Prefs): string => prefs.defaultAgent?.runtime ?? CLAUDE_AGENT.runtime;
-
-/** Your agent's model ('' its runtime's default): Claude's is the model setting, another runtime's comes with the agent. */
-export function myModel(prefs: Prefs): string {
-  const agent = prefs.defaultAgent;
-  if (agent && agent.runtime !== CLAUDE_AGENT.runtime) return agent.model ?? '';
-  return agent?.model ?? prefs.model ?? '';
-}
+export { myModel, myRuntime };
 
 /**
  * Makes `runtime` (with `model`) your agent. Claude's model stays in the model setting, where the

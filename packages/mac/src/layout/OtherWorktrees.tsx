@@ -1,3 +1,4 @@
+import { useFilterView } from './ChatFilter.js';
 import { rowHolders } from '@beluga/core/threads/holder.js';
 import type { Project } from '@beluga/workspaces/types.js';
 import { Icon } from '../components/Icon.js';
@@ -26,7 +27,8 @@ export function OutsideWorktrees({ p, indent }: { p: Project; indent: number }) 
   // Sub-agents' own worktrees aren't yours: they show as the agent (see SubAgents.tsx). Ones put off till later are under Later.
   const later = useLater();
   const holders = useApp(rowHolders);
-  const list = outsideOf(p).filter((w) => !isAgentWorktree(w) && !holders.has(w.id) && notLater(later, w));
+  const filter = useFilterView();
+  const list = outsideOf(p).filter((w) => !isAgentWorktree(w) && !holders.has(w.id) && notLater(later, w) && filter.shows(`ws:${w.id}`));
   const activity = useOtherActivity(
     p.id,
     list.map((w) => w.id),

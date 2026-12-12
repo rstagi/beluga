@@ -38,6 +38,7 @@ import { RemoteProjects, RemoteWorkRows } from '../machines/RemoteRows.js';
 import { useRemoteSources } from '../machines/use-remote.js';
 import { remoteWorkIn } from '../machines/remote-work.js';
 import { PlanRow } from './plan-row.js';
+import { useFilterView } from './ChatFilter.js';
 import { LaterRows, laterOf, notLater, useLater } from './later-rows.js';
 import { useGitHubMenuItems } from '../views/project/GitHubRow.js';
 import { TeamBadge, useTeamMenuItems } from '../team/Team.js';
@@ -185,14 +186,15 @@ const ProjectBlock = memo(function ProjectBlock({ p, depth, entries, arrange }: 
   // Not the main checkout (work happens in worktrees); questions asked in its folder stay, as chats.
   // A plan is one row: its conversation and its tasks' worktrees stay off the tree (they're reached
   // from the plan). A finished plan's conversation shows only while you're in it.
-  const plans = projectPlans(state, p);
+  const filter = useFilterView();
+  const plans = projectPlans(state, p).filter((x) => filter.shows(`plan:${x.id}`));
   const planHomes = new Set(plansState.plans.map((x) => x.home));
   // A plan you asked to show its tasks' chats: they sit under its row (its home is the plan's page).
   const showTasks = usePrefs().planTaskChats;
   const taskChats = (planId: string) => (showTasks.includes(planId) ? live.filter((w) => !planHomes.has(`ws:${w.id}`) && planConversations(state, planId).includes(w.id)) : []);
-  const mine = live.filter((w) => w.kind !== 'main' && worktreeOrigin(w) === 'beluga' && !isPlanOwned(state, w.id) && (!planHomes.has(`ws:${w.id}`) || w.id === here) && notLater(putOff, w));
+  const mine = live.filter((w) => w.kind !== 'main' && worktreeOrigin(w) === 'beluga' && !isPlanOwned(state, w.id) && (!planHomes.has(`ws:${w.id}`) || w.id === here) && notLater(putOff, w) && filter.shows(`ws:${w.id}`));
   // Put off till later (Remind Me Later): folded at the bottom, back in place once it reminds you.
-  const later = laterOf(putOff, live.filter((w) => w.kind !== 'main' && !isPlanOwned(state, w.id) && !planHomes.has(`ws:${w.id}`)));
+  const later = laterOf(putOff, live.filter((w) => w.kind !== 'main' && !isPlanOwned(state, w.id) && !planHomes.has(`ws:${w.id}`) && filter.shows(`ws:${w.id}`)));
   const inPlan = planOfPlace(plansState, board, view);
   // You're in this project: on its home page, in one of its worktrees or chats, or in one of its plans.
   const current = onHome || (here !== undefined && p.workspaces.some((w) => w.id === here)) || plans.some((x) => x.id === inPlan);
@@ -441,6 +443,7 @@ export function Projects() {
   // Each group's pulse and counts, not the whole state: the tree isn't drawn again on every streamed event (KLD-48).
   const groups = useApp((st) => Object.fromEntries(entries.flatMap((e) => (e.kind === 'group' ? [[e.name, { busy: groupWorking(st, e.projects), tally: groupTally(st, e.projects) }]] : []))), sameDeep);
   const { creating } = useGroupEdit();
+  const filter = useFilterView();
   // Before the first scan is done, no projects means "not known yet": never "Add a project…" then.
   const known = useProjectsState();
   const { dragging, onPointerDown } = useArrangeDrag(tree, entries, arrange, s.ghost ?? '');
@@ -470,6 +473,8 @@ export function Projects() {
         <div ref={tree} className={cx(s.tree, dragging && s.dragging)} onPointerDown={onPointerDown} data-arrange-tree>
           {entries.map((e, i) => {
             const key = keyOfEntry(e);
+            // The chat filter on: a project with no row that passes goes, and a group with none.
+            if (filter.on && (e.kind === 'project' ? !filter.hasProject(e.project.id) : !e.projects.some((p) => filter.hasProject(p.id)))) return null;
             return (
               <Fragment key={key}>
                 {newAt === i ? <NewGroupRow /> : null}
@@ -495,7 +500,7 @@ export function Projects() {
                     />
                     {collapsed.includes(`group:${e.name}`)
                       ? null
-                      : e.projects.map((p) => (
+                      : e.projects.filter((p) => filter.hasProject(p.id)).map((p) => (
                           <div key={p.id} data-slot={`project:${p.id}`} className={cx(s.block, lifted === `project:${p.id}` && s.lifted)}>
                             <ProjectBlock p={p} depth={1} entries={entries} arrange={arrange} />
                           </div>
