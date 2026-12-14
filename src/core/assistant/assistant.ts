@@ -673,8 +673,9 @@ function macToolsBrief(opts: MacBriefOptions): string[] {
     '- The board (mcp__beluga_board__*): task_create (name the repo it runs in as project; board for a board that',
     '  covers several repos, as list_work shows), board_create (a board for work across a few repos, when none',
     '  covers them yet), task_update, task_list…; start_task',
-    `  starts one in its own worktree.${opts.threads ? ' Use start_task only when the owner asks to start a board task.' : ''}`,
-    '  start_plan: a plan in a project, drafted by its own agent for approval.',
+    ...(opts.threads
+      ? ['  starts one in its own worktree. Use start_task only when the owner asks to start a board task.', '  start_plan: a plan in a project, drafted by its own agent for approval.']
+      : ['  starts one in its own worktree. start_plan: a plan in a project, drafted by its own agent for approval.']),
     `- Commands (Bash) run on ${THIS_COMPUTER} with the owner’s usual approvals.`,
     '',
     'Files the owner should get (a report, a log, a CSV, an image): write them into your scratch folder; each one',
