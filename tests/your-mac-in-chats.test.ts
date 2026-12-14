@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AgentBackend, AgentRunInput } from '../src/agent/types.js';
 import { AgentHost } from '../src/core/agent-host.js';
-import { MacAssistant, type MovedChat } from '../src/core/assistant/assistant.js';
+import { MacAssistant, type MovedChat, assistantBrief, plainChatBrief } from '../src/core/assistant/assistant.js';
 import { pretendSystem } from '../src/core/gateway/demo-system.js';
 import { viewFor } from '../src/client/screen.js';
 import { RefTable } from '../src/companion/files.js';
@@ -92,6 +92,61 @@ describe('the tools in a plain chat', () => {
     expect(runs[0]!.macTools?.screenshot).toBeTypeOf('function');
     expect(runs[0]!.macBrief).toMatch(/chat with no project/);
     a.stop();
+  });
+
+  it('with threads, project work goes to a thread of the chat; without, to a worktree', async () => {
+    const { a, store } = make();
+    const ws = chat('chat-a1');
+    store.dispatch({ type: 'projects', projects: [chatsProject([ws])] });
+    const runs: AgentRunInput[] = [];
+    const agent: AgentBackend = {
+      async run(input) {
+        runs.push(input);
+        return 'done';
+      },
+    };
+    const h = new AgentHost({
+      store,
+      selfId: () => ME,
+      send: () => true,
+      agent: () => agent,
+      shares: {} as never,
+      sharing: { recipients: () => [], sharedFor: () => undefined, canPost: () => false } as never,
+      people: {} as never,
+      questions: { track: () => undefined, ask: async () => ({ kind: 'skip' }), cancelAll: () => undefined, cancelChannel: () => undefined } as never,
+      toast: () => undefined,
+      system: () => undefined,
+      approvalTimeoutMs: () => 60_000,
+      refreshUsage: async () => undefined,
+      workspaces: { place: () => ({ cwd: ws.path, additionalDirectories: [], autoEdit: false, onSession: () => undefined }), refreshWorkspace: async () => undefined, manager: { list: [] } } as never,
+      assistant: (channel, from) => a.forRun(channel, from),
+      plainChatMac: (channel, from) => a.forPlainChat(channel, from),
+      threads: () => ({}) as never,
+    });
+    await h.onAgentRequest(ME, { kind: 'agent_request', requestId: 'r1', prompt: 'hi', viaAgent: false, channel: 'ws:chat-a1', urgent: false, plan: false });
+    await waitFor(() => runs.length === 1);
+    expect(runs[0]!.threadTools).toBeUndefined();
+    expect(runs[0]!.macBrief).toMatch(/Do not do project work yourself here: start a worktree for it\./);
+    store.dispatch({ type: 'prefs', prefs: { agentThreads: true } });
+    await h.onAgentRequest(ME, { kind: 'agent_request', requestId: 'r2', prompt: 'hi', viaAgent: false, channel: 'ws:chat-a1', urgent: false, plan: false });
+    await waitFor(() => runs.length === 2);
+    expect(runs[1]!.threadTools).toBeDefined();
+    expect(runs[1]!.macBrief).toMatch(/thread_start/);
+    expect(runs[1]!.macBrief).not.toMatch(/start a worktree for it/);
+    a.stop();
+  });
+
+  it('the brief with threads sends project work to a thread, and keeps start_worktree and start_task for when the owner asks', () => {
+    for (const brief of [plainChatBrief, assistantBrief]) {
+      const off = brief();
+      expect(off).toMatch(/Do not do project work yourself here: start a worktree for it\./);
+      expect(off).not.toMatch(/thread_start/);
+      const on = brief({ threads: true });
+      expect(on).toMatch(/For project work, start a thread of this chat with mcp__beluga_threads__thread_start/);
+      expect(on).toMatch(/start_worktree: .*Use it only when the owner asks\s+for a separate worktree/);
+      expect(on).toMatch(/Use start_task only when the owner asks to start a board task/);
+      expect(on).not.toMatch(/start a worktree for it/);
+    }
   });
 
   it('only your own runs, only plain chats, and only with the proposal on', () => {

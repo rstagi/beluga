@@ -154,10 +154,13 @@ export interface AgentHostDeps {
   readonly threadChoice?: (way: 'thread' | 'move') => void;
   /** MCP Apps (Settings › Experimental): what apps in this conversation told the model since its last turn, taken by this one. */
   readonly appContext?: (channel: string) => ReadonlyArray<{ readonly app: string; readonly text: string }>;
-  /** "Your Mac" (core/assistant), your own runs in its conversation: where it runs, its tools, what Claude is told. */
-  readonly assistant?: (channel: string, from: string) => { readonly place: AgentPlace; readonly tools: MacTools; readonly brief: string } | undefined;
+  /**
+   * "Your Mac" (core/assistant), your own runs in its conversation: where it runs, its tools, what Claude is told.
+   * `threadsBrief`: what Claude is told in a run with the thread tools (project work goes to a thread), when it differs.
+   */
+  readonly assistant?: (channel: string, from: string) => { readonly place: AgentPlace; readonly tools: MacTools; readonly brief: string; readonly threadsBrief?: string } | undefined;
   /** A chat with no project, with `yourMacInChats` on: Your Mac's tools and brief, in its own place (core/assistant). */
-  readonly plainChatMac?: (channel: string, from: string) => { readonly tools: MacTools; readonly brief: string } | undefined;
+  readonly plainChatMac?: (channel: string, from: string) => { readonly tools: MacTools; readonly brief: string; readonly threadsBrief?: string } | undefined;
   /** Your own agent asked in a friend's worktree (your "@claude" there): where it runs here, and what it's told about theirs. */
   readonly guestRun?: (channel: string, from: string) => { readonly place: AgentPlace; readonly brief: string } | undefined;
   /** Open a web page on your screen: an MCP sign-in your own run starts (core/mcp-sign-in.ts). */
@@ -1788,7 +1791,8 @@ export class AgentHost {
         ...(plans?.tools ? { planTools: plans.tools } : {}),
         ...(plans?.brief ? { planBrief: plans.brief } : {}),
         ...(threads ? { threadTools: threads } : {}),
-        ...(mac ? { macTools: mac.tools, macBrief: mac.brief } : macHere ? { macTools: macHere.tools, macBrief: macHere.brief } : {}),
+        // With threads, the Mac brief sends project work to a thread of this chat, not to a worktree of its own.
+        ...(mac ? { macTools: mac.tools, macBrief: (threads && mac.threadsBrief) || mac.brief } : macHere ? { macTools: macHere.tools, macBrief: (threads && macHere.threadsBrief) || macHere.brief } : {}),
         ...(guest ? { sharedBrief: guest.brief } : {}),
         ...(phone ? { phoneTools: phone.tools, phoneBrief: phone.brief } : {}),
         ...(callNotes ? { callNotesTools: callNotes } : {}),

@@ -465,7 +465,7 @@ export class MacAssistant {
    * message to the first chat after it was deleted (an older phone's Ask your Mac) brings it back
    * as the first tab rather than going nowhere.
    */
-  forRun(channel: string, from: string): { readonly place: AgentPlace; readonly tools: MacTools; readonly brief: string } | undefined {
+  forRun(channel: string, from: string): { readonly place: AgentPlace; readonly tools: MacTools; readonly brief: string; readonly threadsBrief: string } | undefined {
     const id = assistantChatOf(channel);
     if (!id || from !== this.deps.selfId()) return undefined;
     if (!this.has(id)) {
@@ -473,7 +473,7 @@ export class MacAssistant {
       this.fresh(id);
       this.save({ ...this.list, chats: [{ id, createdAt: this.now }, ...this.list.chats] });
     }
-    return { place: this.place(channel), tools: this.tools(channel), brief: assistantBrief() };
+    return { place: this.place(channel), tools: this.tools(channel), brief: assistantBrief(), threadsBrief: assistantBrief({ threads: true }) };
   }
 
   /**
@@ -491,12 +491,12 @@ export class MacAssistant {
    * project's folder) gets this one's tools and brief. It keeps its own place: its folder, its
    * session, your usual approvals. What its tools save goes in its own folder.
    */
-  forPlainChat(channel: string, from: string): { readonly tools: MacTools; readonly brief: string } | undefined {
+  forPlainChat(channel: string, from: string): { readonly tools: MacTools; readonly brief: string; readonly threadsBrief: string } | undefined {
     if (!this.on || from !== this.deps.selfId() || !channel.startsWith('ws:')) return undefined;
     const id = channel.slice('ws:'.length);
     const ws = this.deps.store.getState().projects.find((p) => p.id === 'chats' && !p.root)?.workspaces.find((w) => w.id === id);
     if (!ws || ws.kind !== 'chat' || ws.askOnly || ws.thread || ws.archived) return undefined;
-    return { tools: this.tools(channel, ws.path), brief: plainChatBrief() };
+    return { tools: this.tools(channel, ws.path), brief: plainChatBrief(), threadsBrief: plainChatBrief({ threads: true }) };
   }
 
   private tidySoon(when: AssistantDeps['tidy'], next: 'first' | 'again'): void {
@@ -613,32 +613,41 @@ export class MacAssistant {
   }
 }
 
+/** What the Mac briefs know about the run: `threads` when it has the thread tools (mcp__beluga_threads__*). */
+export interface MacBriefOptions {
+  readonly threads?: boolean;
+}
+
 /** What Claude is told it is, here. */
-export function assistantBrief(): string {
+export function assistantBrief(opts: MacBriefOptions = {}): string {
   return [
     '',
     '',
     `You are "${ASSISTANT_TITLE}": the owner's assistant for ${THIS_COMPUTER} as a whole, not one project. They talk to you`,
     `from their phone or from ${THE_COMPUTER} (this conversation is the same on both), often away from ${THE_COMPUTER}, so answer`,
     'short and in plain words, and send back what they asked for rather than describing it.',
-    ...macToolsBrief(),
+    ...macToolsBrief(opts),
   ].join('\n');
 }
 
 /** What the agent in a chat with no project is told, with `yourMacInChats` on: Your Mac's brief, in its own words. */
-export function plainChatBrief(): string {
+export function plainChatBrief(opts: MacBriefOptions = {}): string {
   return [
     '',
     '',
     `This is a chat with no project, on ${THIS_COMPUTER}. The owner uses it for anything: questions, and ${THIS_COMPUTER} as a whole.`,
     `They may write from their phone, away from ${THE_COMPUTER}: answer short and in plain words, and send back what they asked for`,
     'rather than describing it.',
-    ...macToolsBrief(),
+    ...macToolsBrief(opts),
   ].join('\n');
 }
 
-/** The tools of Your Mac and of a chat with no project, and how to use them. */
-function macToolsBrief(): string[] {
+/**
+ * The tools of Your Mac and of a chat with no project, and how to use them. With threads, project
+ * work goes to a thread of this chat (its result comes back here), and start_worktree and start_task
+ * are only for when the owner asks for them; the threads brief (agent/prompt.ts) says the rest.
+ */
+function macToolsBrief(opts: MacBriefOptions): string[] {
   return [
     '',
     'Your tools (mcp__beluga_mac__*):',
@@ -648,15 +657,24 @@ function macToolsBrief(): string[] {
     '  memory right now, run a read-only command (`ps -Ao pid,pcpu,pmem,comm -r | head -15`, `top -l 1 -n 10`).',
     '- list_work: the projects (and what each is about), their worktrees and chats (ids), what agents are working on,',
     '  the plans. Check it before starting anything or writing a task, and to answer "what\'s running?".',
-    '- start_worktree: a new worktree in a project with its own agent on a first message you write as a complete,',
-    '  self-contained task. Do not do project work yourself here: start a worktree for it.',
+    ...(opts.threads
+      ? [
+          '- start_worktree: a new worktree in a project with its own agent, in a separate chat. Use it only when the owner asks',
+          '  for a separate worktree. For project work, start a thread of this chat with mcp__beluga_threads__thread_start',
+          '  (set `project`). Do not do project work yourself here. The thread result comes back to this chat.',
+        ]
+      : [
+          '- start_worktree: a new worktree in a project with its own agent on a first message you write as a complete,',
+          '  self-contained task. Do not do project work yourself here: start a worktree for it.',
+        ]),
     '- archive_worktree: archive a worktree the owner asked you to (its id from list_work). Nothing is lost and it',
     '  can be restored. If its Claude is still working, ask the owner before you call it again with confirmed: true.',
     '  Never archive with git or rm yourself: only this keeps it restorable.',
     '- The board (mcp__beluga_board__*): task_create (name the repo it runs in as project; board for a board that',
     '  covers several repos, as list_work shows), board_create (a board for work across a few repos, when none',
     '  covers them yet), task_update, task_list…; start_task',
-    '  starts one in its own worktree. start_plan: a plan in a project, drafted by its own agent for approval.',
+    `  starts one in its own worktree.${opts.threads ? ' Use start_task only when the owner asks to start a board task.' : ''}`,
+    '  start_plan: a plan in a project, drafted by its own agent for approval.',
     `- Commands (Bash) run on ${THIS_COMPUTER} with the owner’s usual approvals.`,
     '',
     'Files the owner should get (a report, a log, a CSV, an image): write them into your scratch folder; each one',
