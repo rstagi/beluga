@@ -23,6 +23,7 @@ import { launchTriage } from '../src/core/triage/launch.js';
 
 const NOW = new Date(2026, 10, 7, 11, 0).getTime(); // a Saturday, 11:00 local
 const HOUR = 3_600_000;
+const MINUTE = 60_000;
 
 const ws = (over: Partial<Workspace>): Workspace => ({
   id: 'w', projectRoot: '/p', name: 'w', path: '/wt/w', kind: 'worktree', branch: 'beluga/w', base: 'origin/main',
@@ -61,7 +62,9 @@ describe('failing checks or a conflict while your agent works on them', () => {
 });
 
 describe('Remind Me Later choices', () => {
-  it('reminds you an hour or three on, tomorrow morning, or next Monday morning', () => {
+  it('reminds you 5 or 15 minutes on, an hour or three on, tomorrow morning, or next Monday morning', () => {
+    expect(remindTime('minutes5', NOW)).toBe(NOW + 5 * MINUTE);
+    expect(remindTime('minutes15', NOW)).toBe(NOW + 15 * MINUTE);
     expect(remindTime('hour', NOW)).toBe(NOW + HOUR);
     expect(remindTime('hours', NOW)).toBe(NOW + 3 * HOUR);
     expect(remindTime('tomorrow', NOW)).toBe(new Date(2026, 10, 8, 8, 0).getTime());
@@ -78,6 +81,8 @@ describe('Remind Me Later choices', () => {
 
   it('one list for every menu, the Mac and the phone, in order', () => {
     expect(remindPresets(NOW)).toEqual([
+      { label: 'In 5 Minutes', at: NOW + 5 * MINUTE },
+      { label: 'In 15 Minutes', at: NOW + 15 * MINUTE },
       { label: 'In 1 Hour', at: NOW + HOUR },
       { label: 'In 3 Hours', at: NOW + 3 * HOUR },
       { label: 'Tomorrow Morning', at: remindTime('tomorrow', NOW) },

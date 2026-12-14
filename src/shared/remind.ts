@@ -4,9 +4,11 @@ import { hhmm } from './clock.js';
 // Beluga reminds you once. The core keeps the time (core/triage) and reminds; the screens offer it
 // and show it. The Mac's menus and the phone's sheet offer these same times.
 
-export type RemindChoice = 'hour' | 'hours' | 'tomorrow' | 'week';
+export type RemindChoice = 'minutes5' | 'minutes15' | 'hour' | 'hours' | 'tomorrow' | 'week';
 
 export const REMIND_CHOICES: ReadonlyArray<{ readonly value: RemindChoice; readonly label: string }> = [
+  { value: 'minutes5', label: 'In 5 Minutes' },
+  { value: 'minutes15', label: 'In 15 Minutes' },
   { value: 'hour', label: 'In 1 Hour' },
   { value: 'hours', label: 'In 3 Hours' },
   { value: 'tomorrow', label: 'Tomorrow Morning' },
@@ -15,10 +17,13 @@ export const REMIND_CHOICES: ReadonlyArray<{ readonly value: RemindChoice; reado
 
 /** The hour a day starts (8 in the morning, local time), as Do Not Disturb's "tomorrow" (quiet.ts). */
 const MORNING = 8;
-const HOUR = 3_600_000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 
 /** When to remind you, for a choice made at `now`: tomorrow and next week (Monday) in the morning. */
 export function remindTime(choice: RemindChoice, now = Date.now()): number {
+  if (choice === 'minutes5') return now + 5 * MINUTE;
+  if (choice === 'minutes15') return now + 15 * MINUTE;
   if (choice === 'hour') return now + HOUR;
   if (choice === 'hours') return now + 3 * HOUR;
   const d = new Date(now);
