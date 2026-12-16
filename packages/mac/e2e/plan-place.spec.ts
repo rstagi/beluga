@@ -1,4 +1,4 @@
-import { openWork } from './helpers.js';
+import { openWork, showChats } from './helpers.js';
 import { expect, test, type Page } from './fixtures.js';
 
 /**
@@ -18,6 +18,7 @@ const bobApi = (page: Page) => sidebar(page).getByRole('button', { name: 'bob-ap
 
 /** Another chat (a worktree of bob-api), where the panel is shown or hidden for the window. */
 async function elsewhere(page: Page): Promise<void> {
+  await showChats(page);
   const row = sidebar(page).getByRole('button', { name: 'add-auth', exact: true });
   if (!(await row.isVisible())) await bobApi(page).click({ position: { x: 60, y: 10 } });
   await row.click();

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './fixtures.js';
-import { expectPicked, optionLabels, pick } from './helpers.js';
+import { expectPicked, optionLabels, pick, showChats } from './helpers.js';
 
 /**
  * Approvals and rules (the gateway, receiving side) against the demo with the network on: mia's
@@ -37,6 +37,7 @@ async function nudgeMia(page: Page, text: string): Promise<void> {
 
 async function openReceived(page: Page): Promise<void> {
   // The row comes with the first request (mia's, a moment after you wrote to her).
+  await showChats(page);
   await sidebar(page).getByRole('button', { name: /^Requests/ }).click({ timeout: 30_000 });
   await page.getByRole('radio', { name: /^Received/ }).or(page.getByRole('tab', { name: /^Received/ })).first().click();
 }

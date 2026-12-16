@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from './fixtures.js';
+import { places } from './helpers.js';
 
 /**
  * The app in a phone's browser (BLG-6): one column, the sidebar a drawer, the panel a sheet, and
@@ -130,7 +131,9 @@ for (const size of SIZES) {
       await expect(page.getByRole('region', { name: 'Goal' })).toBeVisible();
       await shot('08-task');
 
-      // The room's chat.
+      // The room's chat, in the sidebar's Chats.
+      await page.getByRole('button', { name: 'Show sidebar' }).tap();
+      await places(page).getByRole('button', { name: /^Chats/ }).tap();
       await page.getByRole('button', { name: 'Show sidebar' }).tap();
       await sidebar(page).locator('[data-room-chat]').tap();
       await expect(page.getByText('hey! just pushed my API notes')).toBeVisible();
@@ -166,6 +169,8 @@ for (const size of SIZES) {
       await sidebar(page).getByRole('button', { name: 'Usage', exact: true }).tap();
       await expect(sidebar(page)).not.toBeInViewport();
       await check('11-usage');
+      // A plan's row is in the sidebar's Chats.
+      await fromDrawer(/^Chats/);
       await fromDrawer(/^Card checkout for launch/);
       await check('12-plan');
       await fromDrawer(/^Files/);

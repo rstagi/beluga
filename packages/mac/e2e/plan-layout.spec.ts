@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './fixtures.js';
-import { openWork } from './helpers.js';
+import { openWork, showChats } from './helpers.js';
 
 /** A plan's page is two parts, the plan and its chat (KLD-54): no right panel, a chat toggle in the header (⌥⌘0), a chat as wide as you leave it, and no modes in the plan's own conversation. */
 
@@ -53,6 +53,7 @@ test('the plan and its chat share the page: no panel, a toggle that stays, a wid
   await main(page).getByRole('button', { name: 'Open Orchestrator' }).click();
   expect(Math.abs((await chat(page).boundingBox())!.width - 428)).toBeLessThanOrEqual(1);
   // Elsewhere (the group chat), the panel is as you left it.
+  await showChats(page);
   await sidebar(page).getByRole('button', { name: /^Group chat/ }).click();
   await expect(page.getByRole('button', { name: /^(Show|Hide) the panel/ })).toBeEnabled();
 });

@@ -8,12 +8,25 @@ import { expect, type Locator, type Page } from '@playwright/test';
 type Scope = Page | Locator;
 const pageOf = (scope: Scope): Page => ('goto' in scope ? scope : scope.page());
 
+/** The sidebar's bar of places: Chats, Work, Sentinel and Files. */
+export const places = (page: Page): Locator => page.getByRole('navigation', { name: 'Sidebar' }).getByRole('group', { name: 'Places' });
+
 /**
- * One of Work's pages (BLG-197: Tasks, Issues, Actions and Plans are one sidebar row, Work, with a
- * switch over its lists): the Work row, then its tab.
+ * The sidebar in Chats mode (its chats, projects, friends and channels): the Chats tile when another
+ * place's tile put its own list there. The tile opens the Overview.
+ */
+export async function showChats(page: Page): Promise<void> {
+  const sidebar = page.getByRole('navigation', { name: 'Sidebar' });
+  if ((await sidebar.getAttribute('data-sidebar-mode')) !== 'chats') await places(page).getByRole('button', { name: /^Chats/ }).click();
+  await expect(sidebar).toHaveAttribute('data-sidebar-mode', 'chats');
+}
+
+/**
+ * One of Work's pages (BLG-197: Tasks, Issues, Actions and Plans are one tile, Work, with a switch
+ * over its lists): the Work tile, then its tab.
  */
 export async function openWork(page: Page, tab: 'Tasks' | 'Issues' | 'Actions' | 'Plans'): Promise<void> {
-  await page.getByRole('navigation', { name: 'Sidebar' }).getByRole('button', { name: 'Work', exact: true }).click();
+  await places(page).getByRole('button', { name: 'Work', exact: true }).click();
   await page.getByRole('tablist', { name: 'Work' }).getByRole('tab', { name: tab }).click();
 }
 
@@ -66,9 +79,9 @@ export async function optionLabels(button: Locator): Promise<string[]> {
   return labels;
 }
 
-/** Plans: the sidebar's Work row (Tasks, Issues, Actions and Plans, BLG-197), then its Plans tab. */
+/** Plans: the Work tile (Tasks, Issues, Actions and Plans, BLG-197), then its Plans tab. */
 export async function openPlans(page: Page): Promise<void> {
-  await page.getByRole('navigation', { name: 'Sidebar' }).getByRole('button', { name: /^Work/ }).first().click();
+  await places(page).getByRole('button', { name: 'Work', exact: true }).click();
   await page.getByRole('tablist', { name: 'Work' }).getByRole('tab', { name: /^Plans/ }).click();
 }
 
@@ -80,9 +93,9 @@ export async function openSharedWorkspace(page: Page, project: string, friend: s
   await row.click();
 }
 
-/** Tasks: the sidebar's Work row, then its Tasks tab. */
+/** Tasks: the Work tile, then its Tasks tab. */
 export async function openTasks(page: Page): Promise<void> {
-  await page.getByRole('navigation', { name: 'Sidebar' }).getByRole('button', { name: /^Work/ }).first().click();
+  await places(page).getByRole('button', { name: 'Work', exact: true }).click();
   await page.getByRole('tablist', { name: 'Work' }).getByRole('tab', { name: /^Tasks/ }).click();
 }
 

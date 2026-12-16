@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './fixtures.js';
+import { showChats } from './helpers.js';
 
 /**
  * Never change main: clicking a project opens its home, work starts in a new worktree, and a
@@ -9,7 +10,8 @@ const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Sidebar' }
 const home = (page: Page) => page.getByRole('main');
 
 async function openHome(page: Page, project = 'bob-api'): Promise<void> {
-  // The label itself (the row also holds the earnings pill and hover buttons).
+  // The label itself (the row also holds the earnings pill and hover buttons), in the sidebar's Chats.
+  await showChats(page);
   await sidebar(page).getByText(project, { exact: true }).first().click();
   await expect(page.getByRole('heading', { level: 1, name: project })).toBeVisible();
 }

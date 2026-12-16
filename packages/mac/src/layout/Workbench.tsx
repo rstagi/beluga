@@ -9,6 +9,7 @@ import { PhoneFrame } from './PhoneFrame.js';
 import { CenterPane, PanelPane } from '../machines/MachinePane.js';
 import { DOCK_THEME } from './RightPanel.js';
 import { Sidebar } from './Sidebar.js';
+import { useModeFollowsPage } from './PlacesBar.js';
 import { ResizeHandle, useWindowWidth } from './panel/ResizeHandle.js';
 import s from './Shell.module.css';
 
@@ -74,6 +75,8 @@ const regionApi = (frame: GridviewApi, id: keyof typeof REGIONS): GridviewPanelA
 
 /** The window's frame: the desktop's three regions, or one column on a phone-wide window (BLG-6). */
 export function Workbench() {
+  // The sidebar's mode follows the page you open, the sidebar shown or not (PlacesBar.tsx).
+  useModeFollowsPage();
   return usePhoneLayout() ? <PhoneFrame /> : <DesktopFrame />;
 }
 

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from './fixtures.js';
+import { showChats } from './helpers.js';
 
 /**
  * Files and folders a message names (BLG-752) are links: in the words or in backticks, a click
@@ -42,6 +43,7 @@ test('paths in a message open the file or the folder', async ({ page }) => {
   await page.screenshot({ path: '../../.beluga/scratch/03-chat-path-opened.png' });
 
   // The folder opens in Files, at that folder.
+  await showChats(page);
   await sidebar(page).getByRole('button', { name: 'Group chat' }).click();
   await page.getByRole('link', { name: `${dir}/scratch/` }).last().click();
   await expect(page.getByText('stays words.')).toBeHidden();

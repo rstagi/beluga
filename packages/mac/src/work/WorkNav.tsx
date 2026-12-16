@@ -26,16 +26,6 @@ const remember = (p: WorkPage): void => {
   }
 };
 
-/** Which of Work's pages a view belongs to (a task, an issue or a plan counts as its list). */
-export function workPageOf(view: View): WorkPage | undefined {
-  if (view.kind === 'tasks' || view.kind === 'task') return 'tasks';
-  if (view.kind === 'issues' || view.kind === 'gh_issue') return 'issues';
-  if (view.kind === 'pulls') return 'pulls';
-  if (view.kind === 'actions' || view.kind === 'gh_run') return 'actions';
-  if (view.kind === 'plans' || view.kind === 'plan') return 'plans';
-  return undefined;
-}
-
 function useOpenWork(): (page: WorkPage) => void {
   const actions = useActions();
   const here = useApp(projectOfView);
@@ -47,11 +37,10 @@ function useOpenWork(): (page: WorkPage) => void {
 }
 
 /** Work as a place of the sidebar (layout/PlacesBar.tsx), or nothing while tasks and plans are both off. */
-export function useWorkPlace(): { readonly hint: string; readonly selected: boolean; readonly open: () => void } | undefined {
+export function useWorkPlace(): { readonly hint: string; readonly open: () => void } | undefined {
   const open = useOpenWork();
   const board = useApp((s) => s.board.enabled);
   const plans = useApp((s) => s.plans.enabled);
-  const page = useApp((s) => workPageOf(s.view));
   const running = useApp((s) => s.plans.plans.filter((x) => x.status === 'active').length);
   if (!board && !plans) return undefined;
   const pick = (): WorkPage => {
@@ -60,7 +49,6 @@ export function useWorkPlace(): { readonly hint: string; readonly selected: bool
   };
   return {
     hint: running ? `Tasks, issues, pull requests, actions and plans · ${running} plan${running === 1 ? '' : 's'} running` : 'Tasks, issues, pull requests, actions and plans',
-    selected: page !== undefined,
     open: () => open(pick()),
   };
 }

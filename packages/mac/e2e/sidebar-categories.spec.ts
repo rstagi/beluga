@@ -36,7 +36,7 @@ test.beforeEach(async ({ page }) => {
 
 test('the setting swaps Unread and Chats for the categories, folds Projects, and gives your folds back', async ({ page }) => {
   await setCategories(page, false);
-  const chatsHead = sidebar(page).getByRole('button', { name: 'Chats', exact: true });
+  const chatsHead = sidebar(page).locator('section').getByRole('button', { name: 'Chats', exact: true });
   await chatsHead.click();
   await expect(chatsHead).toHaveAttribute('aria-expanded', 'false');
   const projects = sidebar(page).getByRole('button', { name: 'Projects', exact: true });

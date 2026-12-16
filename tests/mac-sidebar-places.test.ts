@@ -4,7 +4,7 @@ import { NO_SENTINEL, type RunSummary, type Sentinel } from '../src/core/sentine
 import type { Plan } from '../src/core/plans/model.js';
 import { initialAppState, reduceApp } from '../src/client/screen.js';
 import type { Project, Workspace } from '../src/workspaces/types.js';
-import { plansWithoutRow, sentinelPlace } from '../packages/mac/src/layout/places-model.js';
+import { modeOfView, planShare, plansWithoutRow, runChatOf, sentinelPlace, sentinelRunGroups, sidebarModeOf } from '../packages/mac/src/layout/places-model.js';
 import { secondLine } from '../packages/mac/src/layout/second-line.js';
 
 /** The sidebar's bar of places and its rows' second line (packages/mac/src/layout/places-model.ts, second-line.ts). */
@@ -39,6 +39,46 @@ describe('the Sentinel place says what the rows under it said', () => {
     const s = watching([brief], [run('r1', 'a', 'running', 3, { channel: 'ws:brief' })]);
     const asked = apply(s, { type: 'question_add', question: { qid: 'q', requestId: 'r', owner: 'me', channel: 'ws:brief', picked: {}, question: { kind: 'question', questions: [{ question: 'Send it?', header: '', options: [], multiSelect: false }] } } });
     expect(sentinelPlace(asked).mark).toBe('needs');
+  });
+});
+
+describe('the sidebar shows what the picked tile is for', () => {
+  it('follows a place’s pages and the chats, and stays put for the Overview', () => {
+    expect(modeOfView({ kind: 'tasks', projectId: 'p1' }, 'chats')).toBe('work');
+    expect(modeOfView({ kind: 'sentinel_run', runId: 'r' }, 'work')).toBe('sentinel');
+    expect(modeOfView({ kind: 'files' }, 'chats')).toBe('files');
+    expect(modeOfView({ kind: 'workspace', id: 'w', tab: 'chat' }, 'work')).toBe('chats');
+    expect(modeOfView({ kind: 'overview' }, 'files')).toBe('files');
+  });
+  it('keeps Chats for a plan opened from its row there, and Sentinel for a run’s own chat', () => {
+    expect(modeOfView({ kind: 'plan', id: 'p' }, 'chats')).toBe('chats');
+    expect(modeOfView({ kind: 'plan', id: 'p' }, 'sentinel')).toBe('work');
+    const runChat = (channel: string) => channel === 'ws:brief';
+    expect(modeOfView({ kind: 'workspace', id: 'brief', tab: 'chat' }, 'sentinel', runChat)).toBe('sentinel');
+    expect(modeOfView({ kind: 'workspace', id: 'other', tab: 'chat' }, 'sentinel', runChat)).toBe('chats');
+  });
+  it('reads a saved mode back, and falls back to Chats for anything else', () => {
+    expect(sidebarModeOf('sentinel')).toBe('sentinel');
+    expect(sidebarModeOf('overview')).toBe('chats');
+    expect(sidebarModeOf(undefined)).toBe('chats');
+  });
+});
+
+describe('Sentinel’s sidebar: its runs under each sentinel', () => {
+  it('lists every sentinel by name, its runs newest first, and drops runs of a sentinel that is gone', () => {
+    const groups = sentinelRunGroups({ items: [item('b', 'Update deps'), item('a', 'Morning brief')], runs: [run('r1', 'a', 'done', 1), run('r2', 'a', 'done', 5), run('x', 'gone', 'done', 3)] });
+    expect(groups.map((g) => [g.sentinel.name, g.runs.map((r) => r.id)])).toEqual([['Morning brief', ['r2', 'r1']], ['Update deps', []]]);
+  });
+  it('opens a run’s chat, but not one that was put away', () => {
+    expect(runChatOf(run('r', 'a', 'done', 1, { channel: 'ws:brief' }))).toBe('ws:brief');
+    expect(runChatOf(run('r', 'a', 'done', 1, { channel: 'ws:brief', putAway: true }))).toBeUndefined();
+  });
+});
+
+describe('a plan’s progress bar', () => {
+  it('is the share of its tasks done, and empty for a plan with no tasks', () => {
+    expect(planShare(3, 4)).toBe(0.75);
+    expect(planShare(0, 0)).toBe(0);
   });
 });
 

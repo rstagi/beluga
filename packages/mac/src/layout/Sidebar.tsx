@@ -31,7 +31,10 @@ import { ActivityRow } from '../claude-code/Live.js';
 import { FriendsSection, GroupsSection } from '../network/NetworkSidebar.js';
 import { RequestsNav } from '../gateway/RequestsNav.js';
 import { PlanSideRows } from '../plans/PlansNav.js';
-import { PlacesBar } from './PlacesBar.js';
+import { OverviewRow, PlacesBar, useSidebarMode } from './PlacesBar.js';
+import { WorkSidebar } from '../work/WorkSidebar.js';
+import { SentinelSidebar } from '../sentinel/SentinelSidebar.js';
+import { FilesSidebar } from '../views/files-page/FilesSidebar.js';
 import { ForOtherDevices } from '../machines/AskedBy.js';
 import { NoMatchRow, useFilterView } from './ChatFilter.js';
 import { AssistantNav } from './AssistantNav.js';
@@ -46,8 +49,9 @@ import { CallPill } from '../call/CallLayer.js';
 import { AppMenu, hasAppMenuButton } from './AppMenu.js';
 
 /**
- * The sidebar lists conversations: Your Mac, pinned at the top, then yours. Its places (Overview, Work,
- * Sentinel and Files) are a bar in the card at the bottom (PlacesBar.tsx). The rest are a click away:
+ * The sidebar lists what the tile picked in its bar of places (PlacesBar.tsx) is for: Chats (the
+ * conversations: Your Mac, pinned at the top, then yours, then the Overview), Work's plans and boards,
+ * Sentinel's runs, or Files' folders. The rest are a click away:
  * Search in the toolbar (⇧⌘F), Usage as an icon in the same card, the terminal in the right panel (⌘J),
  * folders friends share under Files (projects they share are in Projects); Activity and Requests show up only while there's something
  * in them, in the categories (Working, Inbox) when those are on. Everything is also in ⌘K and the Go menu (⌘1…7). The room's group chat is no place
@@ -96,10 +100,53 @@ function useFolderDrop(): { ref: React.RefObject<HTMLElement | null>; over: bool
 }
 
 export function Sidebar() {
-  const actions = useActions();
   const drop = useFolderDrop();
   // A chat's row picked up: what's carried, and the chat that would take it.
   const chatDrag = useChatDrag();
+  // What the sidebar lists: the tile picked in the bar of places, or the place whose page is open (Workbench.tsx).
+  const mode = useSidebarMode();
+  return (
+    <SidebarChatSelection>
+    {chatDrag}
+    <nav ref={drop.ref} className={cx(s.sidebar, drop.over && s.dropping)} aria-label="Sidebar" data-sidebar-mode={mode}>
+      <div className={s.titlebar} data-tauri-drag-region>
+        {/* The traffic lights' place; in a browser and on Windows, which show no menu bar, the menu bar's button (Settings and the rest). */}
+        {!hasAppMenuButton() ? (
+          <span className={s.trafficSpace} data-tauri-drag-region />
+        ) : (
+          <span className={s.appMenu}>
+            <AppMenu />
+          </span>
+        )}
+        {/* Only the sidebar's own toggle up here: Usage and Settings are in the card at the bottom. */}
+        <span className={s.titleEnd}>
+          <IconButton size="large" icon="sidebar" label="Hide sidebar" keys={shortcutKeys('toggle-sidebar')} onClick={() => setPrefs({ sidebar: false })} />
+        </span>
+      </div>
+      {mode === 'chats' ? (
+        <ChatsSidebar />
+      ) : mode === 'files' ? (
+        <FilesSidebar />
+      ) : (
+        <div className={s.scroll}>{mode === 'work' ? <WorkSidebar /> : <SentinelSidebar />}</div>
+      )}
+      {/* Remind Me Later ▸ Custom…, from any row's menu, with the categories on or off. */}
+      <SnoozeCustomSheet />
+      {/* Below the lists, so the rows being Shift-clicked stay where they are as it opens. */}
+      <ChatSelectionCount />
+      {/* The call you're in, while you look at something else (BLG-706). */}
+      <CallPill />
+      <UpdatePill />
+      {/* One card at the bottom: the places, then you (and the room, in your card) and Usage. Settings is ⌘, and the menu bar's. */}
+      <Dock />
+    </nav>
+    </SidebarChatSelection>
+  );
+}
+
+/** The sidebar in Chats mode: the conversations, projects, friends and channels, then the Overview. */
+function ChatsSidebar() {
+  const actions = useActions();
   // Only what the sidebar itself shows: drawn again when that changes, not on every streamed event (KLD-48).
   // With `yourMacInChats` on (#831), Your Mac's chats are plain chats in the lists: no row of its own.
   const macInChats = useApp((state) => state.prefs.yourMacInChats);
@@ -118,23 +165,6 @@ export function Sidebar() {
   const chatsShown = liveChats.filter((w) => filter.shows(`ws:${w.id}`));
   const plansShown = chatPlans.filter((x) => filter.shows(`plan:${x.id}`));
   return (
-    <SidebarChatSelection>
-    {chatDrag}
-    <nav ref={drop.ref} className={cx(s.sidebar, drop.over && s.dropping)} aria-label="Sidebar">
-      <div className={s.titlebar} data-tauri-drag-region>
-        {/* The traffic lights' place; in a browser and on Windows, which show no menu bar, the menu bar's button (Settings and the rest). */}
-        {!hasAppMenuButton() ? (
-          <span className={s.trafficSpace} data-tauri-drag-region />
-        ) : (
-          <span className={s.appMenu}>
-            <AppMenu />
-          </span>
-        )}
-        {/* Only the sidebar's own toggle up here: Usage and Settings are in the card at the bottom. */}
-        <span className={s.titleEnd}>
-          <IconButton size="large" icon="sidebar" label="Hide sidebar" keys={shortcutKeys('toggle-sidebar')} onClick={() => setPrefs({ sidebar: false })} />
-        </span>
-      </div>
       <SidebarSearch>
       <div className={s.scroll}>
         <section className={s.section}>
@@ -195,19 +225,13 @@ export function Sidebar() {
 
         <FriendsSection />
         <GroupsSection />
+
+        {/* The Overview, out of the places bar: under Channels. */}
+        <section className={s.section}>
+          <OverviewRow />
+        </section>
       </div>
       </SidebarSearch>
-      {/* Remind Me Later ▸ Custom…, from any row's menu, with the categories on or off. */}
-      <SnoozeCustomSheet />
-      {/* Below the lists, so the rows being Shift-clicked stay where they are as it opens. */}
-      <ChatSelectionCount />
-      {/* The call you're in, while you look at something else (BLG-706). */}
-      <CallPill />
-      <UpdatePill />
-      {/* One card at the bottom: the places, then you (and the room, in your card) and Usage. Settings is ⌘, and the menu bar's. */}
-      <Dock />
-    </nav>
-    </SidebarChatSelection>
   );
 }
 

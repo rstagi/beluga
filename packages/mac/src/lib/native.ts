@@ -100,8 +100,8 @@ export function runMenuItem(id: string, client: SocketClient, ui: UiStore, actio
     case 'nav-forward':
       return void navForward();
     case 'sidebar-search':
-      // A hidden sidebar comes back first: the field is there a moment later.
-      setPrefs({ sidebar: true });
+      // A hidden sidebar comes back first, in Chats (the field is Chats'): the field is there a moment later.
+      setPrefs({ sidebar: true, sidebarMode: 'chats' });
       return void setTimeout(() => document.dispatchEvent(new CustomEvent(FOCUS_SIDEBAR_SEARCH)), 40);
     case 'toggle-dock':
       // ⌘J: the terminal, where you keep it (the drawer under the chat or the right panel).
