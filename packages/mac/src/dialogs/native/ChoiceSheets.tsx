@@ -135,7 +135,7 @@ export function ArchivedSheet({ menu, close }: NativeMenuProps<'archived'>) {
     <FormSheet
       title={`“${ws.name}” is archived`}
       icon="archive"
-      intro={worktree ? <>Its branch <code>{ws.branch ?? ''}</code> and conversation are kept. Restoring makes the worktree again from the branch.</> : 'Its conversation is kept. Restoring shows it in the sidebar again.'}
+      intro={worktree && ws.branchRemoved ? <>Its conversation is kept. Its empty branch <code>{ws.branch ?? ''}</code> was removed. Restoring makes the branch and the worktree again.</> : worktree ? <>Its branch <code>{ws.branch ?? ''}</code> and conversation are kept. Restoring makes the worktree again from the branch.</> : 'Its conversation is kept. Restoring shows it in the sidebar again.'}
       submitLabel="Restore"
       onSubmit={() => void pick('a-restore')}
       onCancel={close}

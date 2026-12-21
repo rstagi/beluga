@@ -10,10 +10,11 @@ import type { Effort } from '../../shared/settings-schema.js';
 import { type RunsFor, subscribedModels } from '../../shared/subscriptions.js';
 import { type ThreadRecord, type ThreadState } from '../../shared/threads.js';
 import { CHATS_PROJECT } from '../../workspaces/manager.js';
-import type { Project, Workspace } from '../../workspaces/types.js';
+import type { DeleteLoss, Project, Workspace } from '../../workspaces/types.js';
+import { familyIds } from './family.js';
 import { type Action, type Store, isRunning } from '../store.js';
 import { ThreadDelivery, type ParentPlace } from './delivery.js';
-import { type ThreadLive, type ThreadNode, capSummary, deriveThreadState, isDescendant, isReportable, stopOrder, subtree, threadAsks, threadEndOf, threadLimitProblem, threadMessagePrompt, threadTaskPrompt } from './model.js';
+import { type ThreadLive, type ThreadNode, capSummary, deriveThreadState, isDescendant, isReportable, requestEnd, settleStale, stopOrder, subtree, threadAsks, threadEndOf, threadLimitProblem, threadMessagePrompt, threadTaskPrompt } from './model.js';
 
 /**
  * Child threads: what the thread tools do, with limits, scope and harness choice enforced here.
@@ -57,6 +58,14 @@ export interface ThreadServiceDeps {
   readonly leaving?: (id: string) => boolean;
   /** A thread just made, whose chat may have gone meanwhile: it goes where the chat went. → whether it did (false: the chat is here). */
   readonly goWith?: (child: string, parent: string) => Promise<boolean>;
+  /** Archive a chat as the app does, its threads with it (family.ts). → whether it went. */
+  readonly archive?: (id: string) => Promise<boolean>;
+  /** Delete a chat as the app does, its threads with it; `told`: the threads whose work may go. → whether it went. */
+  readonly remove?: (id: string, told: readonly string[]) => Promise<boolean>;
+  /** What deleting a worktree would lose (uncommitted files, commits pushed nowhere); rejects when Beluga cannot tell. */
+  readonly deleteLoss?: (id: string) => Promise<DeleteLoss>;
+  /** Bring an archived chat back for a message; throws why when it stays archived. */
+  readonly restore?: (id: string) => Promise<void>;
   readonly wakeMs?: number;
 }
 
@@ -112,6 +121,8 @@ export class ThreadService {
         return this.message(channel, input);
       },
       stop: (input) => this.stopThreads(channel, input),
+      archive: (input) => this.archiveThread(channel, input),
+      remove: (input) => this.removeThread(channel, input),
     };
   }
 
@@ -194,6 +205,8 @@ export class ThreadService {
     const agent = input.agent ? this.resolveAgent({ channel: parent, project: where.projectId }, input.agent.runtime, input.agent.model, input.agent.effort) : undefined;
     this.checkLimits(from.root, from.depth + 1);
     const requestId = randomUUID();
+    // On its way from now: the record that owes it is saved before its first message goes.
+    this.sent.add(requestId);
     const thread: ThreadRecord = {
       parent,
       parentTitle: from.title,
@@ -214,6 +227,7 @@ export class ThreadService {
       child = where.kind === 'read' ? await this.deps.newChat(where.projectId, title, { ...(where.dir ? { dir: where.dir } : {}), ...(given ? {} : { titleFrom: input.task }), thread }) : await this.deps.newWorktree(where.projectId, title, { ...(input.base ? { base: input.base } : {}), ...(agent ? { agent } : {}), thread });
     } finally {
       this.reserved.set(from.root, (this.reserved.get(from.root) ?? 1) - 1);
+      if (!child) this.sent.delete(requestId);
     }
     if (!child) throw new Error(where.kind === 'read' ? 'Beluga could not make the chat. Try again.' : `Beluga could not make the worktree. Check that ${input.base ? `base "${input.base}"` : 'the project'} is correct, then try again.`);
     // A person's Stop landed while the chat was being made: the chat stays, with no work in it.
@@ -310,6 +324,7 @@ export class ThreadService {
 
   private async status(caller: string, input: { readonly id?: string; readonly waitSec?: number }): Promise<string> {
     const target = input.id ? this.need(caller, input.id) : undefined;
+    this.settleStale();
     let waited: 'ended' | 'timeout' | undefined;
     if (input.waitSec) waited = await this.waitFor(input.waitSec * 1000, () => (input.id ? this.waitOver(this.node(input.id)) : this.anyWaitOver(caller)));
     const claimed = new Set<string>();
@@ -384,10 +399,11 @@ export class ThreadService {
 
   // ------------------------------------------------------------------ thread_message
 
-  private message(caller: string, input: { readonly id: string; readonly text: string; readonly mode?: 'queue' | 'steer' }): string {
+  private message(caller: string, input: { readonly id: string; readonly text: string; readonly mode?: 'queue' | 'steer' }): string | Promise<string> {
     const n = this.need(caller, input.id);
     const ws = this.deps.find(n.id);
-    if (ws?.archived) throw new Error(`Thread "${n.id}" is archived. A person must restore it before it can take a message.`);
+    // Archived: Beluga restores it first (with the threads that went with it), as the app's Restore does.
+    if (ws?.archived) return this.restoreThen(n.id, () => this.message(caller, input));
     const steer = input.mode === 'steer';
     if (steer && !this.deps.canSteer(ws?.agent?.runtime)) throw new Error(`${ws?.agent?.label ?? 'This agent'} cannot steer. Use mode "queue": it reads the message when its turn ends.`);
     const requestId = randomUUID();
@@ -395,6 +411,51 @@ export class ThreadService {
     this.deps.setThread(n.id, { ...thread, owed: [...n.thread.owed, requestId] });
     this.send(threadMessagePrompt(n.thread.parentTitle, input.text, steer), n.channel, requestId, steer, input.text);
     return steer ? `Steered into thread "${n.id}": its agent gets the message now.` : `Queued for thread "${n.id}": its agent reads the message when its current turn ends. The result comes back to this chat.`;
+  }
+
+  private async restoreThen(id: string, then: () => string | Promise<string>): Promise<string> {
+    const restore = this.deps.restore;
+    if (!restore) throw new Error(`Thread "${id}" is archived, and Beluga cannot restore it here. A person must restore it before it can take a message.`);
+    try {
+      await restore(id);
+    } catch (err) {
+      throw new Error(`Thread "${id}" is archived, and Beluga could not restore it: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (this.deps.find(id)?.archived) throw new Error(`Thread "${id}" is still archived. Beluga could not restore it.`);
+    return then();
+  }
+
+  // ------------------------------------------------------------------ thread_archive, thread_delete
+
+  /** Archive a thread under `caller`, with the threads under it: nothing is lost, and thread_message brings it back. */
+  private async archiveThread(caller: string, input: { readonly id: string }): Promise<string> {
+    const n = this.need(caller, input.id);
+    if (!this.deps.archive) throw new Error('Archiving a thread needs the Beluga app.');
+    if (this.deps.find(n.id)?.archived) return `Thread "${n.id}" is archived already.`;
+    if (!(await this.deps.archive(n.id))) throw new Error(`Beluga could not archive thread "${n.id}". Call thread_status to see its state.`);
+    return `Archived thread "${n.id}" and the threads under it. Its branch, chat and uncommitted work are kept. thread_message restores it.`;
+  }
+
+  /**
+   * Delete a thread under `caller` for good, with the threads under it. Work a delete would lose (its
+   * uncommitted files, commits pushed nowhere, its threads' too) stops it, unless `discard`.
+   */
+  private async removeThread(caller: string, input: { readonly id: string; readonly discard?: boolean }): Promise<string> {
+    const n = this.need(caller, input.id);
+    if (!this.deps.remove) throw new Error('Deleting a thread needs the Beluga app.');
+    const under = familyIds(this.deps.projects().flatMap((p) => p.workspaces), n.id);
+    if (!input.discard) await this.checkLoss(n.id);
+    if (!(await this.deps.remove(n.id, input.discard ? under : []))) throw new Error(`Beluga did not delete thread "${n.id}": a thread under it has work that would be lost, or it could not go. Archive it instead, or call again with discard: true.`);
+    return `Deleted thread "${n.id}"${under.length ? ` and the ${under.length} thread${under.length === 1 ? '' : 's'} under it` : ''} for good.`;
+  }
+
+  /** Refuses a delete of a worktree thread that would lose work, or whose work Beluga cannot check. */
+  private async checkLoss(id: string): Promise<void> {
+    if (this.deps.find(id)?.kind !== 'worktree' || !this.deps.deleteLoss) return;
+    const loss = await this.deps.deleteLoss(id).catch(() => undefined);
+    if (loss && !loss.files && !loss.unpushed) return;
+    const what = loss ? [loss.files ? `${loss.files} uncommitted file${loss.files === 1 ? '' : 's'}` : '', loss.unpushed ? `${loss.unpushed} commit${loss.unpushed === 1 ? '' : 's'} pushed nowhere` : ''].filter(Boolean).join(' and ') : 'work Beluga could not check';
+    throw new Error(`Thread "${id}" has ${what}, which a delete would lose. Beluga deleted nothing. Archive it instead (nothing is lost), merge it first, or call again with discard: true.`);
   }
 
   // ------------------------------------------------------------------ thread_stop
@@ -498,6 +559,7 @@ export class ThreadService {
 
   private onAction(action: Action): void {
     if (action.type === 'agent_event') this.settle(action);
+    if (action.type === 'agent_event' && isFinal(action.event)) this.settleStale();
     this.delivery.onAction(action);
     // agentThreads turned on: the results held while it was off go to their parents, in one wake each.
     if (action.type === 'prefs' && action.prefs.agentThreads) this.delivery.recover();
@@ -511,17 +573,21 @@ export class ThreadService {
     if (action.owner !== this.deps.selfId() || !action.channel?.startsWith(WS)) return;
     const end = threadEndOf(action.event, action.text);
     if (!end) return;
-    this.sent.delete(action.requestId);
     const id = action.channel.slice(WS.length);
     const thread = this.deps.find(id)?.thread;
+    // Messages read mid-turn end with this turn: their owed entries settle now, with its answer. So does
+    // any other owed request whose card here ended already: nothing comes for it any more.
+    const log = this.deps.store.getState().log;
+    const ending = new Set([action.requestId, ...(thread?.owed ?? []).filter((r) => requestEnd(log, action.channel!, r) !== undefined)]);
+    for (const r of ending) this.sent.delete(r);
     if (!thread) return;
     // A thread waiting on the limit still owes its parent a result, whatever turn ends there next.
-    const owedTurn = thread.owed.includes(action.requestId) || thread.limit !== undefined;
+    const owedTurn = thread.owed.some((r) => ending.has(r)) || thread.limit !== undefined;
     const by = thread.stopped?.by;
     const { limit: _limit, ...open } = thread;
     const resumeAt = owedTurn && !by ? this.limitResume(action.channel, action.text, action.ts) : undefined;
     if (resumeAt !== undefined) {
-      this.deps.setThread(id, { ...open, owed: thread.owed.filter((r) => r !== action.requestId), limit: { at: resumeAt, summary: end.summary } });
+      this.deps.setThread(id, { ...open, owed: thread.owed.filter((r) => !ending.has(r)), limit: { at: resumeAt, summary: end.summary } });
       return;
     }
     // Owed: the parent gets it, unless its side stopped it, or a person's Stop on the tree did (written before the final event, also when the turn just ended by itself). A person's turn: nothing new is owed, and a result on its way stays on its way.
@@ -530,12 +596,31 @@ export class ThreadService {
     const { stopped: _stopped, ...rest } = open;
     const next: ThreadRecord = {
       ...(end.state === 'stopped' ? open : rest),
-      owed: thread.owed.filter((r) => r !== action.requestId),
+      owed: thread.owed.filter((r) => !ending.has(r)),
       outcome: { state: end.state, summary: end.summary, at: action.ts, delivered },
       ...(end.state === 'stopped' && !by ? { stopped: { by: 'person' as const, at: action.ts } } : {}),
     };
     this.deps.setThread(id, next);
     if (isReportable(next)) this.delivery.resultSaved(next.parent);
+  }
+
+  /**
+   * Owed turns that no run works on and no request carries any more (a final event that never came, a
+   * restart's leftovers): settled now, so the record, thread_status and the screens agree. Else the
+   * daemon says interrupted while the Mac, which can't see what is on its way, says Queued for good.
+   */
+  private settleStale(): void {
+    const owing = this.nodes().filter((n) => n.thread.owed.length);
+    if (!owing.length) return;
+    const live = this.liveMap();
+    const log = this.deps.store.getState().log;
+    const now = Date.now();
+    for (const n of owing) {
+      if (live.has(n.channel)) continue;
+      const next = settleStale(n.thread, (id) => requestEnd(log, n.channel, id), now);
+      this.deps.setThread(n.id, next);
+      if (isReportable(next)) this.delivery.resultSaved(next.parent);
+    }
   }
 
   /** When a turn that stopped on your usage limit is sent on by the auto-continue: only with a known reset and the auto-continue on for that chat. */
@@ -560,3 +645,5 @@ export class ThreadService {
     }
   }
 }
+
+const isFinal = (event: string): boolean => event === 'done' || event === 'error' || event === 'denied';

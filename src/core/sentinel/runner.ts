@@ -137,7 +137,14 @@ export interface PrPlace {
 export interface PrRef {
   readonly number: number;
   readonly url: string;
+  /** What the run's words call it when it isn't "#52" ("review 22"). */
+  readonly label?: string;
+  /** Where it lives when it isn't GitHub ("Plastic"): its words name it, and it has no checks. */
+  readonly on?: string;
 }
+
+/** A pull request (or a Plastic review) in a run's words. */
+export const prName = (pr: PrRef): string => pr.label ?? `#${pr.number}`;
 
 /** GitHub for the pull request and merge steps (the workbench and gh; fakes in the tests). Each answers why not in words. */
 export interface SentinelGitHub {
@@ -453,7 +460,7 @@ export class SentinelRunner {
     const headline =
       end?.headline ??
       (active.merged !== undefined
-        ? `Merged #${active.merged}`
+        ? `Merged ${active.run.pr?.number === active.merged ? prName(active.run.pr) : `#${active.merged}`}`
         : report !== undefined && firstLine(report)
         ? firstLine(report)
         : keptLine
@@ -613,7 +620,7 @@ export class SentinelRunner {
     const worktree = active.run.worktreeId;
     if (!worktree) return { kind: 'failed', why: 'there’s no worktree to open a pull request from: an “Ask your agent” step in a new worktree comes first' };
     const open = active.run.pr;
-    if (open) return { kind: 'done', output: `#${open.number} is open already: ${open.url}` };
+    if (open) return { kind: 'done', output: `${prName(open)} is open already${open.url ? `: ${open.url}` : ''}` };
     const gh = this.deps.github;
     if (!gh) return { kind: 'failed', why: 'pull requests need the Beluga app' };
     const got = await race(gh.openPr(worktree, { draft: Boolean(step.draft) }).catch((err: unknown) => (err instanceof Error ? err.message : String(err))), this.remaining(active), active.abort.signal);
@@ -622,7 +629,7 @@ export class SentinelRunner {
     const pr = got.value;
     if (typeof pr === 'string') return { kind: 'failed', why: pr };
     live.run({ pr });
-    return { kind: 'done', output: `Opened #${pr.number}${step.draft ? ' as a draft' : ''}: ${pr.url}` };
+    return { kind: 'done', output: `Opened ${prName(pr)}${step.draft && !pr.on ? ' as a draft' : ''}${pr.url ? `: ${pr.url}` : ''}` };
   }
 
   // ---------------------------------------------------------------- Merge if acceptable (§5)
@@ -639,7 +646,8 @@ export class SentinelRunner {
     if (!gh) return { kind: 'failed', why: 'merging needs the Beluga app' };
     const where: PrPlace = { ...(active.run.worktreeId ? { workspaceId: active.run.worktreeId } : {}), ...(active.sentinel.projectId ? { projectId: active.sentinel.projectId } : {}) };
     const signal = active.abort.signal;
-    const n = `#${pr.number}`;
+    const n = prName(pr);
+    const server = pr.on ?? 'GitHub';
     // 2. The checks: every one passed; pending ones are waited for (up to the run's time limit).
     let look: PrLook | undefined;
     let sawNone = false;
@@ -649,7 +657,7 @@ export class SentinelRunner {
       if (got.kind === 'timeout') return { kind: 'timeout' };
       if (got.kind === 'aborted') return { kind: 'stopped' };
       const now = got.value;
-      if (typeof now === 'string') return { kind: 'failed', why: `GitHub couldn’t say how ${n} is doing: ${now}` };
+      if (typeof now === 'string') return { kind: 'failed', why: `${server} couldn’t say how ${n} is doing: ${now}` };
       if (now.state === 'MERGED') {
         active.merged = pr.number;
         return { kind: 'done', output: `${n} is merged already` };
@@ -658,8 +666,8 @@ export class SentinelRunner {
       if (now.draft) return { kind: 'failed', why: `${n} is a draft: a draft can’t merge (untick Draft on the pull request step)` };
       if (now.conflicts) return { kind: 'failed', why: `${n} conflicts with its base branch` };
       if (now.checks === 'failing') return { kind: 'failed', why: `the check “${now.failed[0] ?? 'a check'}” failed on ${n}` };
-      // No checks at all: looked at twice, so checks that haven't shown up yet aren't missed.
-      if (now.checks === 'passing' || (now.checks === 'none' && sawNone)) look = now;
+      // No checks at all: looked at twice, so checks that haven't shown up yet aren't missed (Plastic never has any).
+      if (now.checks === 'passing' || (now.checks === 'none' && (sawNone || pr.on))) look = now;
       else {
         if (now.checks === 'none') sawNone = true;
         if (!waited) live.step({ why: now.checks === 'pending' ? `Waiting for the checks on ${n}` : `Looking for checks on ${n}` });
@@ -669,10 +677,10 @@ export class SentinelRunner {
         if (pause.kind === 'aborted') return { kind: 'stopped' };
       }
     }
-    const checks = look.checks === 'none' ? 'No checks on this repository' : look.count === 1 ? 'The check passed' : `All ${look.count} checks passed`;
+    const checks = look.checks === 'none' ? `No checks on ${pr.on ?? 'this repository'}` : look.count === 1 ? 'The check passed' : `All ${look.count} checks passed`;
     // The merge is pinned to the commit the checks passed on (and Claude reviews): kept on the run.
     const head = look.head;
-    if (!head) return { kind: 'failed', why: `GitHub didn’t say which commit ${n} is at` };
+    if (!head) return { kind: 'failed', why: `${server} didn’t say which commit ${n} is at` };
     live.run({ prHead: head });
     // 3. The review: ship or hold, in one sentence.
     live.step({ why: `${checks} · The agent is reviewing ${n}` });
@@ -715,7 +723,7 @@ export class SentinelRunner {
 
   /** 5. Merge it (still at the commit that was checked and reviewed), then archive the worktree (its work is on the base branch now). */
   private async merge(active: ActiveRun, gh: SentinelGitHub, where: PrPlace, pr: PrRef, step: MergeStep, head: string): Promise<StepEnd | string> {
-    const n = `#${pr.number}`;
+    const n = prName(pr);
     const res = await mergePinned(gh, where, pr, step.method, head);
     if (res !== true) return res;
     active.merged = pr.number;
@@ -1112,16 +1120,17 @@ export const BRANCH_CHANGED = 'the branch changed since the agent reviewed it; r
  * checks still passing there; then merge, pinned to `head`. → true, or why not in words.
  */
 export async function mergePinned(gh: SentinelGitHub, where: PrPlace, pr: PrRef, method: MergeStep['method'], head: string): Promise<true | string> {
-  const n = `#${pr.number}`;
+  const n = prName(pr);
+  const server = pr.on ?? 'GitHub';
   const why = (err: unknown): string => (err instanceof Error ? err.message : String(err));
   const now = await gh.look(where, pr.number).catch(why);
-  if (typeof now === 'string') return `GitHub couldn’t say how ${n} is doing: ${now}`;
+  if (typeof now === 'string') return `${server} couldn’t say how ${n} is doing: ${now}`;
   if (now.state === 'CLOSED') return `${n} is closed`;
   if (now.state === 'MERGED') return `${n} was merged by someone else meanwhile`;
   if (now.head !== head) return BRANCH_CHANGED;
   if (!(now.checks === 'passing' || (now.checks === 'none' && now.count === 0))) return `the checks on ${n} aren’t passing anymore${now.failed[0] ? ` (“${now.failed[0]}”)` : ''}; run it again`;
   const res = await gh.merge(where, pr, method, head).catch(why);
-  return res === true ? true : `GitHub didn’t merge ${n}: ${res}`;
+  return res === true ? true : `${server} didn’t merge ${n}: ${res}`;
 }
 
 const capital = (text: string): string => (text ? text[0]!.toUpperCase() + text.slice(1) : text);

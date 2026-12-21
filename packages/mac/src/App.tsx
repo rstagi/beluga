@@ -9,13 +9,13 @@ import { useRememberProject } from './tasks/use-tasks.js';
 import { useRememberPlanPlace } from './plans/use-plan-place.js';
 import { inviteChoice } from '@beluga/ui/invite-menus.js';
 import { projectInView } from '@beluga/ui/invite-actions.js';
-import { Icon } from './components/Icon.js';
 import { MenuSheet } from './dialogs/MenuSheet.js';
 import { Palette } from './dialogs/Palette.js';
 import { Settings } from './dialogs/Settings.js';
 import type { SettingsPane } from './lib/beluga.js';
 import { useRemoteWork } from './machines/use-remote.js';
 import { useRemoteAttentionWatch } from './machines/remote-attention.js';
+import { useMoveHereRunner } from './machines/RunsThere.js';
 import { Workbench } from './layout/Workbench.js';
 import { WindowControls } from './layout/WindowControls.js';
 import { useActions } from './lib/actions.js';
@@ -27,11 +27,11 @@ import { useApp, useBeluga } from './lib/beluga.js';
 import { setPowerSaving } from './lib/power.js';
 import { joinRoom, runMenuItem, useMenuState, useNative, useNotificationTaps, useTrayStatus, useTraySpout, useWindowFocus } from './lib/native.js';
 import { AddProjectSheet } from './dialogs/AddProjectSheet.js';
-import { UndoToast } from './lib/undo-toast.js';
-import { brandText } from './lib/brand.js';
+import { UndoKeys } from './lib/undo.js';
 import { NativeSheets } from './dialogs/native/WorkSheets.js';
 import { JoinSheet } from './dialogs/JoinSheet.js';
 import { NetworkSheets } from './network/NetworkSheets.js';
+import { FactoryJoinSheet } from './factory/join/JoinFactory.js';
 import { openNet } from './network/net-sheets.js';
 import { MessageBanner } from './network/MessageBanner.js';
 import { RequestSheet } from './gateway/RequestSheet.js';
@@ -41,7 +41,7 @@ import { CopySheet } from './machines/CopySheet.js';
 import { SupportSheets } from './dialogs/SupportSheets.js';
 import { TelemetrySheets } from './dialogs/TelemetrySheets.js';
 import { useIdleAway, useTrayPresence } from './network/net-native.js';
-import { useUpdateActivity } from './lib/updates.js';
+import { useRemoteUpdate, useUpdateActivity } from './lib/updates.js';
 import { useChunkCare } from './lib/lazy-view.js';
 import { useState } from 'react';
 import { Onboarding, useOnboarding } from './onboarding/Onboarding.js';
@@ -50,30 +50,7 @@ import { Lightbox } from './chat/ChatImages.js';
 import { SelectionBar } from './components/SelectionBar.js';
 import s from './layout/Shell.module.css';
 import { CallLayer } from './call/CallLayer.js';
-
-const TOAST_MS = 3500;
-
-function Toasts() {
-  const { client } = useBeluga();
-  const toast = useApp((st) => st.toast);
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => client.store.dispatch({ type: 'toast_clear', id: toast.id }), TOAST_MS);
-    return () => clearTimeout(t);
-  }, [toast, client]);
-  if (!toast) return null;
-  const icon = toast.level === 'success' ? 'check' : toast.level === 'warn' || toast.level === 'error' ? 'alert' : 'spark';
-  return (
-    <div className={s.toasts} role="status" aria-live="polite">
-      <div key={toast.id} className={s.toast} style={{ color: toast.level === 'error' ? 'var(--error)' : toast.level === 'warn' ? 'var(--warn)' : undefined }}>
-        <Icon name={icon} size={13} />
-        <span className={s.toastText} style={{ color: 'var(--text)' }}>
-          {brandText(toast.text)}
-        </span>
-      </div>
-    </div>
-  );
-}
+import { NearbyOffer } from './machines/NearbyOffer.js';
 
 /** What the core asks to open (from a /command, or the first invite) shows as this window's own dialog. */
 function useOverlays() {
@@ -93,8 +70,6 @@ function useOverlays() {
         return ui.openMenu({ kind: 'model', ...(channel === 'room' || channel === 'draft' ? {} : { channel }) });
       case 'inbox':
         return ui.patch({ notices: true });
-      case 'templates':
-        return ui.openMenu({ kind: 'templates' });
       case 'handoff':
         if (wsId) ui.openMenu({ kind: 'ws_share', id: wsId, takeOver: true });
         return;
@@ -215,6 +190,8 @@ export function App() {
   useRemoteWork(client, ui);
   // One bell for every computer (BLG-790): what waits on each, for the bell, Needs You and the Dock.
   useRemoteAttentionWatch(client);
+  // Move to This Mac waits for a computer that's off, and starts once it answers (BLG-1466).
+  useMoveHereRunner(client, ui.windowStore);
   // Speaking instead of typing: the talk shortcut, ↩ and esc while listening (Settings › Voice).
   useDictationSetup(client);
   useRememberProject();
@@ -243,6 +220,7 @@ export function App() {
   useIdleAway(client);
   useRequestNative(client);
   useUpdateActivity(client, actions);
+  useRemoteUpdate(client);
   return (
     <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
       {/* Behind the welcome the app can't be tabbed to or read out. */}
@@ -257,8 +235,12 @@ export function App() {
       {/* Signed out (BLG-1346): the accounts to pick, over the app; projects and running work wait behind it. */}
       {welcome.open ? null : <SignedOut />}
       <NetworkSheets />
+      {/* Join a Factory (BLG-1527): from a beluga://factory link or a friend's invite card. */}
+      <FactoryJoinSheet />
       {/* A copied Beluga asks once, over everything, until you choose (BLG-1339). */}
       <CopySheet />
+      {/* A new device of yours on this network asks to join (BLG-1398). */}
+      {welcome.open ? null : <NearbyOffer />}
       <RequestSheet />
       <EarningsSheet />
       {welcome.open ? null : <SupportSheets />}
@@ -268,12 +250,11 @@ export function App() {
       <Lightbox />
       {/* Select text you're reading: Copy, Quote, Ask, with no right-click (BLG-917). */}
       <SelectionBar />
-      <Toasts />
       {/* Calls (BLG-706): this window's call engine, who rings you, the ringtone, the floating card. */}
       <CallLayer />
       <TransferStack />
       <MessageBanner />
-      <UndoToast />
+      <UndoKeys />
       {welcome.open ? <Onboarding start={welcome.start} fade={welcome.fade} onClose={welcome.close} onArrive={welcome.arrive} onPick={welcome.picked} /> : null}
       {/*
        * Windows: the window's own minimize, maximize and close (it has no title bar there). Last on

@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from './fixtures.js';
-import { openWork } from './helpers.js';
+import { newWorktreeNoChat, openWork } from './helpers.js';
 
 /**
  * A pasted image is referenced in the words where the cursor was ("[image 1]"), and the project
@@ -177,10 +177,10 @@ test('⌘⇧V keeps a pasted path as words', async ({ page }) => {
   await expect(page.getByRole('group', { name: 'Images to send' })).toBeHidden();
 });
 
-test('the New Worktree box suggests commands and the project’s files', async ({ page }) => {
+test('the New Worktree page’s box suggests commands and the project’s files', async ({ page }) => {
   await page.goto('/');
-  await sidebar(page).getByText('bob-api', { exact: true }).first().click();
-  const task = page.getByLabel('Task for the new worktree');
+  await newWorktreeNoChat(page, 'bob-api');
+  const task = page.locator('textarea:not(.xterm-helper-textarea)').first();
   await task.fill('/');
   const list = page.getByRole('listbox', { name: 'Suggestions' });
   await expect(list).toBeVisible();

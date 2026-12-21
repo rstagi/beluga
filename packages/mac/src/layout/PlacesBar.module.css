@@ -7,25 +7,28 @@
 }
 .place {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
   min-width: 0;
-  padding: 5px 0 4px;
+  padding: 5px 2px 4px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: none;
   color: var(--text-2);
   font: inherit;
   cursor: default;
+  transition: background-color 120ms ease, color 120ms ease;
 }
+/* Flat tiles: no circle behind each icon. Hover tints the tile; the picked place gets a soft accent tile. */
 .place:hover {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
 }
 .place:active {
-  background: var(--bg-press);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
 }
 .place:focus-visible {
   outline: none;
@@ -33,22 +36,21 @@
 }
 .selected,
 .selected:hover {
-  background: var(--bg-selected);
-  color: var(--text);
-}
-.selected .icon {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }
 .icon {
   position: relative;
   display: inline-grid;
   place-items: center;
+  width: 18px;
+  height: 18px;
 }
 /* A count or a mark at the icon's corner; it takes no room, so nothing moves as it comes and goes. */
 .mark {
   position: absolute;
   left: calc(100% - 6px);
-  top: -6px;
+  top: -4px;
   display: inline-flex;
   transform: scale(0.85);
   transform-origin: left center;
@@ -56,10 +58,28 @@
 .problem {
   color: var(--error);
 }
+.breathe {
+  display: inline-flex;
+  animation: breathe 1.6s ease-in-out infinite;
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .place {
+    transition: none;
+  }
+  .breathe {
+    animation: none;
+  }
+}
 .label {
   max-width: 100%;
   overflow: hidden;
-  font-size: 0.8rem;
+  font-size: 0.7rem;
+  font-weight: 500;
   line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;

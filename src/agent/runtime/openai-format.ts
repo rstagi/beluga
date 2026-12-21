@@ -91,10 +91,24 @@ function toolChoice(choice: unknown): unknown {
   return undefined;
 }
 
+/** Claude Code's attribution block (`x-anthropic-billing-header: …`): only Anthropic's API reads it. */
+const ATTRIBUTION = 'x-anthropic-billing-header:';
+
+/**
+ * The system prompt without the attribution block. Its fingerprint comes from the conversation's
+ * first message, so left in, the prompt's first bytes differ from one conversation to the next and
+ * an endpoint's prefix cache never matches (BLG-1628). Runs set CLAUDE_CODE_ATTRIBUTION_HEADER=0
+ * (local.ts); this is for a Claude Code that sends it anyway.
+ */
+export function systemText(system: unknown): string {
+  if (typeof system === 'string') return system.startsWith(ATTRIBUTION) ? system.slice(system.indexOf('\n') + 1 || system.length) : system;
+  return textOf(Array.isArray(system) ? system.filter((b) => !(isObj(b) && typeof b.text === 'string' && b.text.startsWith(ATTRIBUTION))) : system);
+}
+
 /** A /v1/messages request body as a /chat/completions one. */
 export function toOpenAIRequest(body: Json): Json {
   const messages: OpenAIMessage[] = [];
-  const system = textOf(body.system);
+  const system = systemText(body.system);
   if (system) messages.push({ role: 'system', content: system });
   for (const m of Array.isArray(body.messages) ? body.messages : []) {
     if (!isObj(m)) continue;

@@ -12,6 +12,7 @@ import type { TrustLevel } from '../trust.js';
 import { ACT_HISTORY, type ChatAnswerRequest, type ChatImage, type EarlierAsk, IMAGE_BYTES, MAX_IMAGES, type PromptFile, TEXT_FILE_BYTES, earlierPage, fitTexts, historyLines, isImageFile, isTextFile, olderThanWindow, parseRequest, sinceLines, sizeLabel, splitAnswer, systemPrompt, userPrompt } from './claude-prompt.js';
 import type { ChatFiles } from './files.js';
 import type { CallNotesTools } from '../../agent/types.js';
+import type { NamedTasks } from './named-tasks.js';
 
 /**
  * Claudes called into chats. Nobody's Claude reads along: it answers only a message that asks
@@ -75,6 +76,12 @@ export interface ChatClaudeOptions {
    * The notes themselves never go in the prompt; an agent searches and reads what it needs.
    */
   readonly notes?: (conversation: string) => { readonly hint: string; readonly tools: CallNotesTools } | undefined;
+  /**
+   * The tasks a message names that the chat may see (BLG-1454, chat/named-tasks.ts), for an answer
+   * without tools: what Claude reads of them, and the repo a request about them runs in.
+   * `peers`: the others in the chat.
+   */
+  readonly namedTasks?: (text: string, peers: readonly string[]) => NamedTasks | undefined;
   /** Words as this Mac reads them (a team task by its own key: core/team/mentions.ts). */
   readonly localize?: (text: string) => string;
   /** Where answered asks are remembered. */
@@ -237,7 +244,9 @@ export class ChatClaude {
     try {
       // You asked your own Claude: a real turn, with its tools (BLG-207). Anyone else: one answer, no tools.
       const acting = m.from === mesh.peerId && this.acts();
-      const request = await this.request(m, job.abort.signal, acting);
+      // Without tools, the tasks it names come along as data, and a request about them runs in their repo (BLG-1454).
+      const named = acting ? undefined : this.named(m);
+      const request = await this.request(m, job.abort.signal, acting, named?.note);
       const said = acting ? await this.opts.act!(conversation, `${request.system}\n\n${request.prompt}`, steps.onStep) : await this.opts.answer!(request);
       const answer = typeof said === 'string' ? said : said.text;
       const by = (typeof said === 'string' ? undefined : said.agent) ?? this.agentRef();
@@ -245,7 +254,8 @@ export class ChatClaude {
       // Still in the conversation? (you may have left the group, or they unfriended you, meanwhile)
       if (!mesh.conversations().includes(conversation)) return;
       // What needs this Mac comes back as a request the asker's Mac offers to send (gateway), on the last part.
-      const { text, request: offer } = acting ? { text: answer } : parseRequest(answer);
+      const { text, request: asked } = acting ? { text: answer } : parseRequest(answer);
+      const offer = asked && named?.project ? { ...asked, project: named.project } : asked;
       const parts = splitAnswer(text);
       parts.forEach((part, i) => mesh.post(conversation, part, { claude: { for: m.id, agent: by, ...(offer && i === parts.length - 1 ? { request: offer } : {}) } }));
     } catch (err) {
@@ -298,8 +308,23 @@ export class ChatClaude {
     return true;
   }
 
+  /** The others in a chat: a group's members, or the friend of a direct message. */
+  private peersIn(conversation: string): string[] {
+    const { mesh } = this.opts;
+    if (conversation.startsWith('dm:')) return [conversation.slice(3)];
+    const group = mesh.summary().groups.find((g) => `group:${g.id}` === conversation);
+    return group ? group.members.filter((p) => !p.self).map((p) => p.peerId) : [];
+  }
+
+  /** The tasks an ask names that this chat may see (none without the board: tests, the terminal's network). */
+  private named(m: MessageView): NamedTasks | undefined {
+    if (!this.opts.namedTasks) return undefined;
+    const text = this.opts.localize ? this.opts.localize(m.text) : m.text;
+    return this.opts.namedTasks(text, this.peersIn(m.conversation));
+  }
+
   /** The history, the files and the question, as your Claude will read them. */
-  private async request(asked: MessageView, signal: AbortSignal, tools = false): Promise<ChatAnswerRequest> {
+  private async request(asked: MessageView, signal: AbortSignal, tools = false, tasks?: string): Promise<ChatAnswerRequest> {
     const { mesh } = this.opts;
     const local = this.opts.localize;
     const words = <V extends MessageView>(x: V): V => (local ? { ...x, text: local(x.text) } : x);
@@ -343,6 +368,7 @@ export class ChatClaude {
         since: at >= 0 ? sinceLines(all.slice(at + 1), owner) : [],
         ...(notes ? { notesHint: notes.hint } : {}),
         ...(earlier ? { earlier: true } : {}),
+        ...(tasks ? { tasks } : {}),
       }),
       images,
       ...(notes ? { notes: notes.tools } : {}),

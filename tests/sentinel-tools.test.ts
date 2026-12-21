@@ -22,8 +22,8 @@ describe('beluga_sentinel', () => {
     const s = setup();
     const outside = createSentinelToolDefs(s.sentinels.forRun('ws:else', 'p-me')!.tools);
     expect(outside.map((d) => `mcp__beluga_sentinel__${d.name}`)).toEqual(SENTINEL_TOOL_NAMES.slice(1));
-    // Deleting one, or its runs (BLG-577), asks you (the approval gate); everything else never asks.
-    for (const name of SENTINEL_TOOL_NAMES) expect(decideTool(name, {}, { cwd: '/tmp', roots: [], autoEdit: false })).toBe(name.endsWith('sentinel_remove') || name.endsWith('sentinel_delete_runs') ? 'ask' : 'allow');
+    // Every sentinel tool just runs, deleting one or its runs too.
+    for (const name of SENTINEL_TOOL_NAMES) expect(decideTool(name, {}, { cwd: '/tmp', roots: [], autoEdit: false })).toBe('allow');
     // A friend's runs get nothing.
     expect(s.sentinels.forRun('ws:else', 'p-friend')).toBeUndefined();
 
@@ -31,6 +31,11 @@ describe('beluga_sentinel', () => {
     await until(() => s.asked.length === 1);
     const inside = createSentinelToolDefs(s.sentinels.forRun(s.asked[0]!.channel, 'p-me')!.tools);
     expect(inside.map((d) => `mcp__beluga_sentinel__${d.name}`)).toEqual(SENTINEL_TOOL_NAMES);
+    // A sentinel run never turns one on, nor runs a paused one: what it read could steer it.
+    const other = s.sentinels.create({ ...brief, name: 'Other' });
+    expect(await call(inside, 'sentinel_resume', { id: other.id })).toMatchObject({ isError: true });
+    expect(await call(inside, 'sentinel_run', { id: other.id })).toMatchObject({ isError: true });
+    expect(s.sentinels.need(other.id).paused).toBe(true);
     expect((await call(inside, 'sentinel_stop', { reason: 'nothing new' })).content[0]!.text).toMatch(/^Noted/);
     s.asked[0]!.answer('Nothing new.');
     await until(() => s.sentinels.runGet(run.id).run.state === 'skipped');
@@ -46,7 +51,7 @@ describe('beluga_sentinel', () => {
       steps: [{ kind: 'claude', name: 'Triage', where: 'project', prompt: 'Read new issues and make tasks' }, { kind: 'notify', name: 'Tell me' }],
     });
     const made = s.sentinels.list()[0]!;
-    expect(res.content[0]!.text).toBe(`Made “Issues to tasks” (Every weekday at 8:00), paused: \`sentinel:${made.id}\`. Its steps: Triage (step ${made.steps[0]!.id}), Tell me (step ${made.steps[1]!.id}). It runs once the user turns it on from its page (you can’t).`);
+    expect(res.content[0]!.text).toBe(`Made “Issues to tasks” (Every weekday at 8:00), paused: \`sentinel:${made.id}\`. Its steps: Triage (step ${made.steps[0]!.id}), Tell me (step ${made.steps[1]!.id}). It runs once it is on: the user turns it on from its page, or you do with sentinel_resume when they ask.`);
     expect(made).toMatchObject({ projectId: 'api', paused: true, access: 'look', steps: [{ kind: 'claude', name: 'Triage' }, { kind: 'notify', phone: false }] });
     const bad = await call(defs, 'sentinel_create', { name: 'X', project: 'nope', trigger: { kind: 'manual' }, steps: [{ kind: 'notify', name: 'n' }] });
     expect(bad).toMatchObject({ isError: true, content: [{ text: "There's no project nope" }] });
@@ -73,23 +78,27 @@ describe('beluga_sentinel', () => {
     expect(SentinelDraftSchema.safeParse({ name: 'Ok', trigger: every(10) }).success).toBe(true);
   });
 
-  it('sentinel_list, sentinel_pause and sentinel_run', async () => {
+  it('sentinel_list, sentinel_run, sentinel_pause and sentinel_resume', async () => {
     const s = setup({ reply: () => 'Done it' });
     const made = s.sentinels.create(brief);
     const defs = createSentinelToolDefs(s.sentinels.forRun('ws:else', 'p-me')!.tools);
     expect((await call(defs, 'sentinel_list', {})).content[0]!.text).toBe(`Morning brief · Every day at 7:00 · paused · Look · \`sentinel:${made.id}\``);
-    // Claude can't run a paused one, nor turn it on: sentinel_pause is pause-only (paused: false does nothing).
-    expect(await call(defs, 'sentinel_run', { id: 'Morning brief' })).toMatchObject({ isError: true });
-    expect((await call(defs, 'sentinel_pause', { id: made.id, paused: false })).content[0]!.text).toBe('“Morning brief” is paused already; only the user can turn it on, from its page');
-    expect(s.sentinels.need(made.id).paused).toBe(true);
-    // The user turns it on; then Claude may run it, and pause it.
-    s.sentinels.pause(made.id, false);
-    expect((await call(defs, 'sentinel_run', { id: 'morning brief' })).content[0]!.text).toBe(`Started “Morning brief” (\`sentinel:${made.id}\`)`);
+    // Your own agent runs a paused one as your Run Now would: it stays paused.
+    expect((await call(defs, 'sentinel_run', { id: 'Morning brief' })).content[0]!.text).toBe(`Started “Morning brief” (\`sentinel:${made.id}\`). It stays paused: sentinel_resume turns it on.`);
     await until(() => s.sentinels.runsOf(made.id)[0]?.state === 'done');
     expect(s.sentinels.runsOf(made.id)[0]).toMatchObject({ by: 'claude', trigger: { summary: 'Your Claude ran it' } });
-    expect((await call(defs, 'sentinel_list', {})).content[0]!.text).toContain('last run done: Done it');
-    expect((await call(defs, 'sentinel_pause', { id: made.id })).content[0]!.text).toBe('“Morning brief” is paused; the user can turn it back on from its page');
     expect(s.sentinels.need(made.id).paused).toBe(true);
+    expect((await call(defs, 'sentinel_list', {})).content[0]!.text).toContain('last run done: Done it');
+    // It turns one on, and pauses it.
+    expect((await call(defs, 'sentinel_resume', { id: 'morning brief' })).content[0]!.text).toMatch(/^“Morning brief” is on \(`sentinel:.+`\): Every day at 7:00, next /);
+    expect(s.sentinels.need(made.id).paused).toBe(false);
+    expect((await call(defs, 'sentinel_resume', { id: made.id })).content[0]!.text).toBe('“Morning brief” is on already');
+    expect((await call(defs, 'sentinel_pause', { id: made.id })).content[0]!.text).toBe('“Morning brief” is paused; sentinel_resume or its page turns it back on');
+    expect(s.sentinels.need(made.id).paused).toBe(true);
+    // An external agent never turns one on, nor runs a paused one.
+    const ext = s.sentinels.toolsForAgent(() => true).tools;
+    expect(() => ext.resume(made.id)).toThrow();
+    expect(() => ext.run(made.id)).toThrow();
   });
 
   it('sentinel_pause takes only the sentinel', () => {

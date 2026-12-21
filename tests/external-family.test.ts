@@ -164,18 +164,20 @@ describe('a thread in a project the grant does not reach', () => {
 });
 
 describe('a thread in reach', () => {
-  it('at work asks each time, whatever “Always” said, and the card counts it', async () => {
-    const warm = await worktree(app, 'warm');
+  it('at work is counted on the archive card, and an Always for the project covers it (B2-75)', async () => {
     const lead = await worktree(app, 'lead');
     const kid = await worktree(secret, 'kid', lead);
+    const next = await worktree(app, 'next');
+    const other = await worktree(secret, 'other', next);
     working(kid);
+    working(other);
     await connect([app, secret]);
-    await call('archive_worktree', { worktree: warm.id });
-    expect(cards).toHaveLength(1);
     expect(await call('archive_worktree', { worktree: lead.id })).toContain('"archived":true');
-    expect(cards).toHaveLength(2);
-    expect(cards[1]).toMatch(/One thread or worktree goes with it. 1 of them is at work/);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatch(/One thread or worktree goes with it. 1 of them is at work/);
     expect(now(kid)!.archived).toBe(true);
+    expect(await call('archive_worktree', { worktree: next.id })).toContain('"archived":true');
+    expect(cards).toHaveLength(1);
   });
 
   it('with work nobody named is not deleted, and an agent cannot say that a person was told', async () => {

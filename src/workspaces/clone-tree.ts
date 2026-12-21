@@ -25,7 +25,7 @@ function run(argv) { const out = []; for (let i = 0; i < argv.length; i += 2) ou
 
 const exec = (cmd: string, args: readonly string[], timeoutMs: number): Promise<{ ok: boolean; out: string; err: string }> =>
   new Promise((resolve) => {
-    execFile(cmd, [...args], { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => resolve({ ok: !error, out: String(stdout ?? ''), err: String(stderr || error?.message || '') }));
+    execFile(cmd, [...args], { windowsHide: true, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => resolve({ ok: !error, out: String(stdout ?? ''), err: String(stderr || error?.message || '') }));
   });
 
 /** The nearest folder of `p` that exists (worktrees' folder may not be made yet). */

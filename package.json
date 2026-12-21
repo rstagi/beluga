@@ -25,6 +25,7 @@
     "dev": "tsx src/cli.ts daemon --keep-alive demo",
     "postinstall": "node scripts/patch-hyperdht.mjs",
     "typecheck": "tsc --noEmit",
+    "check:wording": "node scripts/check-computer-wording.mjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage"
   },
@@ -44,6 +45,7 @@
     "hyperdht": "^6.34.1",
     "jpeg-js": "^0.4.4",
     "mathjax-full": "^3.2.2",
+    "multicast-dns": "^7.2.5",
     "omggif": "^1.0.10",
     "pngjs": "^7.0.0",
     "prettier": "^3.10.1",
@@ -55,6 +57,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/multicast-dns": "^7.2.4",
     "@types/node": "^26.6.5",
     "@types/omggif": "^1.0.5",
     "@types/pngjs": "^6.0.5",

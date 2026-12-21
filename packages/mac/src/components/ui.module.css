@@ -15,6 +15,11 @@
 .button:active:not(:disabled) {
   transform: scale(0.97);
 }
+/* Shown but not available here: it keeps the focus, so its tooltip says why. */
+.button.greyed {
+  opacity: 0.45;
+  cursor: default;
+}
 .small {
   gap: 5px;
   height: var(--control-h-small);

@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { windowsApp } from '../lib/boot.js';
+import { type WindowAction, windowControl } from '../lib/native.js';
 import s from './WindowControls.module.css';
-
-const win = () => import('@tauri-apps/api/window').then((m) => m.getCurrentWindow());
 
 /**
  * Windows: minimize, maximize and close at the window's top right, drawn by the app, because the
@@ -15,7 +14,7 @@ export function WindowControls() {
   const [max, setMax] = useState(false);
   useEffect(() => {
     if (!shown) return;
-    const read = (): void => void win().then((w) => w.isMaximized()).then(setMax).catch(() => undefined);
+    const read = (): void => void windowControl('is-maximized').then((m) => m !== undefined && setMax(m));
     read();
     // Once the size settles, not on every frame of a drag.
     let wait: ReturnType<typeof setTimeout> | undefined;
@@ -30,7 +29,8 @@ export function WindowControls() {
     };
   }, [shown]);
   if (!shown) return null;
-  const run = (act: 'minimize' | 'toggleMaximize' | 'close') => (): void => void win().then((w) => w[act]()).catch(() => undefined);
+  // A failure is logged by windowControl (and by the app, in Beluga's log), never swallowed.
+  const run = (act: WindowAction) => (): void => void windowControl(act).then((m) => m !== undefined && setMax(m));
   return (
     // A press here is not an outside click for an open menu or dialog: Minimize keeps it as it was.
     <div className={s.controls} onPointerDown={(e) => e.stopPropagation()}>
@@ -39,7 +39,7 @@ export function WindowControls() {
           <path d="M0 5h10" />
         </svg>
       </button>
-      <button type="button" className={s.button} aria-label={max ? 'Restore' : 'Maximize'} onClick={run('toggleMaximize')}>
+      <button type="button" className={s.button} aria-label={max ? 'Restore' : 'Maximize'} onClick={run('toggle-maximize')}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
           {max ? <path d="M2.5 2.5v-2h7v7h-2M0.5 2.5h7v7h-7z" /> : <path d="M0.5 0.5h9v9h-9z" />}
         </svg>

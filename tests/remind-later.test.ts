@@ -18,6 +18,8 @@ import { dockCount, projectTally, signalOf, unreadEntries, workspaceSignal } fro
 import { remindTime } from '../src/shared/remind.js';
 import { remindLaterNotice } from '../src/core/notify.js';
 import { launchTriage } from '../src/core/triage/launch.js';
+import { mutedByLater } from '../src/core/triage/facts.js';
+import { freshNeeds, needsYou } from '../src/companion/needs-you.js';
 
 /** Quiet while your agent fixes it, and Remind Me Later on a conversation (BLG-748, kept in the triage records since BLG-770). */
 
@@ -95,15 +97,42 @@ describe('a conversation put off till later', () => {
     expect(dockCount(s)).toBe(0);
   });
 
-  it('still shows your agent at work, and anything it asks you after', () => {
+  it('still shows your agent at work; what it asks you waits for the reminder (BLG-74)', () => {
     vi.useFakeTimers({ now: NOW });
     const s = apply(stateWith(later), overview, run('started'));
     expect(workspaceSignal(s, later, NOW)).toMatchObject({ level: 'working' });
-    // Asking you something new ends the wait (the daemon wakes it): it shows as usual.
+    // Later wins over Needs input: a new ask stays out of the Inbox till the reminder.
     const asks = apply(s, run('awaiting_approval'), { type: 'approval_add', approval: { id: 'a1', kind: 'tool', title: 'Bash', detail: '', channel: `ws:${later.id}` } });
-    expect(workspaceSignal(asks, later, NOW)).toMatchObject({ level: 'needs', need: 'approval' });
-    expect(workspaceSignal(asks, later, NOW).remindAt).toBeUndefined();
-    expect(unreadEntries(asks)).toHaveLength(1);
+    expect(workspaceSignal(asks, later, NOW)).toMatchObject({ remindAt: NOW + HOUR });
+    expect(workspaceSignal(asks, later, NOW).need).toBeUndefined();
+    expect(unreadEntries(asks)).toEqual([]);
+    expect(projectTally(asks, asks.projects[0]!)).toMatchObject({ needs: 0 });
+    // Once its time comes, it needs you again.
+    expect(workspaceSignal(asks, later, NOW + 2 * HOUR)).toMatchObject({ level: 'needs', need: 'approval' });
+  });
+
+  it("leaves the phone's Needs You list till its time, whatever the setting (BLG-74)", () => {
+    vi.useFakeTimers({ now: NOW });
+    const ask: Action = { type: 'approval_add', approval: { id: 'a1', kind: 'tool', title: 'Bash', detail: '', channel: `ws:${later.id}` } };
+    const asks = apply(stateWith(later), ask);
+    expect(needsYou(asks).map((n) => n.id)).toEqual([]);
+    const loud = { ...asks, prefs: { ...asks.prefs, notify: { ...asks.prefs.notify, muteLater: false } } };
+    expect(needsYou(loud).map((n) => n.id)).toEqual([]);
+    vi.setSystemTime(NOW + 2 * HOUR);
+    expect(needsYou(asks).map((n) => n.id)).toEqual(['approval:a1']);
+  });
+
+  it('pushes nothing to the phone about it, and nothing when its time ends (BLG-74)', () => {
+    vi.useFakeTimers({ now: NOW });
+    const first = freshNeeds(stateWith(later), undefined);
+    const asks = apply(stateWith(later), { type: 'approval_add', approval: { id: 'a1', kind: 'tool', title: 'Bash', detail: '', channel: `ws:${later.id}` } });
+    const during = freshNeeds(asks, first.seen);
+    expect(during.fresh).toEqual([]);
+    vi.setSystemTime(NOW + 2 * HOUR);
+    expect(freshNeeds(asks, during.seen).fresh).toEqual([]);
+    // Without a snooze, a new ask is news.
+    const plain = apply(stateOf(later), { type: 'approval_add', approval: { id: 'a2', kind: 'tool', title: 'Bash', detail: '', channel: `ws:${later.id}` } });
+    expect(freshNeeds(plain, freshNeeds(stateOf(later), undefined).seen).fresh.map((n) => n.id)).toEqual(['approval:a2']);
   });
 
   it('shows it all again once its time has come', () => {
@@ -111,11 +140,19 @@ describe('a conversation put off till later', () => {
     expect(workspaceSignal(s, later, NOW + 2 * HOUR)).toMatchObject({ level: 'unread' });
   });
 
-  it('keeps its desktop notices quiet meanwhile, but never your agent asking', () => {
+  it('keeps its desktop notices quiet meanwhile, your agent asking too (BLG-74)', () => {
     const state = stateWith(later, ws({ id: 'other' }));
     expect(remindLaterNotice(state, { kind: 'problems', channel: 'ws:auth' }, NOW)).toBe(true);
     expect(remindLaterNotice(state, { kind: 'done', channel: 'ws:auth' }, NOW)).toBe(true);
-    expect(remindLaterNotice(state, { kind: 'needsYou', channel: 'ws:auth' }, NOW)).toBe(false);
+    expect(remindLaterNotice(state, { kind: 'needsYou', channel: 'ws:auth' }, NOW)).toBe(true);
+    expect(mutedByLater(state, 'ws:auth', NOW)).toBe(true);
+    expect(mutedByLater(state, 'ws:other', NOW)).toBe(false);
+    expect(mutedByLater(state, 'ws:auth', NOW + 2 * HOUR)).toBe(false);
+    // Settings › Notifications › Mute Chats in Later off: your agent asking tells you again.
+    const loud = { ...state, prefs: { ...state.prefs, notify: { ...state.prefs.notify, muteLater: false } } };
+    expect(mutedByLater(loud, 'ws:auth', NOW)).toBe(false);
+    expect(remindLaterNotice(loud, { kind: 'needsYou', channel: 'ws:auth' }, NOW)).toBe(false);
+    expect(remindLaterNotice(loud, { kind: 'done', channel: 'ws:auth' }, NOW)).toBe(true);
     expect(remindLaterNotice(state, { kind: 'done', channel: 'ws:other' }, NOW)).toBe(false);
     expect(remindLaterNotice(state, { kind: 'done', channel: 'ws:auth' }, NOW + 2 * HOUR)).toBe(false);
   });

@@ -13,6 +13,30 @@
   will-change: transform;
 }
 
+/* Dropped to open beside: it lands on the new pane's head and fades as the pane grows in. */
+.flying {
+  opacity: 0;
+  transition: opacity 260ms ease-in 160ms;
+}
+
+/* Where a chat dropped opens beside: the half it will take, coming and going softly. */
+.besideZone {
+  animation: zoneIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: opacity 320ms ease-out 80ms;
+}
+.besideGone {
+  opacity: 0;
+}
+@keyframes zoneIn {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+:root[data-motion='reduce'] .besideZone {
+  animation: none;
+}
+
 /* A row a drop would land on. */
 .over.over {
   box-shadow: 0 0 0 2px var(--accent), 0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent);

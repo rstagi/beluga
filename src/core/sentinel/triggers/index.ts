@@ -1,6 +1,7 @@
 import type { Sentinel, Trigger, WebhookState } from '../model.js';
 import { startBeluga } from './beluga.js';
 import { startGitHub } from './github.js';
+import { startPlastic } from './plastic.js';
 import { startSentry } from './sentry.js';
 import { startStripe } from './stripe.js';
 import type { TriggerContext, TriggerDeps, TriggerEvent } from './types.js';
@@ -14,7 +15,7 @@ import { type HookOf, WebhookHub } from './webhook.js';
  * and all of them stopped with the daemon.
  */
 
-export const EVENT_KINDS: ReadonlySet<Trigger['kind']> = new Set(['beluga', 'github', 'stripe', 'uptime', 'sentry', 'webhook']);
+export const EVENT_KINDS: ReadonlySet<Trigger['kind']> = new Set(['beluga', 'github', 'stripe', 'uptime', 'sentry', 'webhook', 'plastic']);
 export const isEventTrigger = (t: Trigger): boolean => EVENT_KINDS.has(t.kind);
 
 export interface TriggersHost {
@@ -104,6 +105,8 @@ export class Triggers {
           return startUptime(t, ctx, deps);
         case 'sentry':
           return startSentry(t, ctx, deps);
+        case 'plastic':
+          return startPlastic(t, ctx, deps);
         case 'webhook':
           this.webhooks.add(id);
           return () => this.webhooks.remove(id);

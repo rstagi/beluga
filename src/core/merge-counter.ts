@@ -8,7 +8,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { isAncestor, tryGit } from '../workspaces/git.js';
+import { inGit, isAncestor, tryGit } from '../workspaces/git.js';
 import { fetchStars } from './github-stars.js';
 import type { Project, Workspace } from '../workspaces/types.js';
 import { belugaHome } from './home.js';
@@ -47,6 +47,8 @@ const ours = (ws: Workspace | undefined): ws is Workspace & { branch: string } =
  * don't show this way; their pull request counts them instead.
  */
 export async function mergedByGit(root: string, branch: string, bases: readonly string[]): Promise<boolean> {
+  // A project kept on Plastic has no reflog to ask: git is not started for it (B2-98).
+  if (!inGit(root)) return false;
   const log = (await tryGit(root, ['reflog', 'show', '--format=%H %gs', `refs/heads/${branch}`])) ?? '';
   const lines = log.split('\n').filter(Boolean);
   const hash = (line: string): string => line.slice(0, line.indexOf(' '));

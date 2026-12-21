@@ -83,7 +83,8 @@ export interface ShortcutDef {
 
 const def = (id: string, label: string, section: ShortcutSection, keys: readonly string[], more: Partial<Omit<ShortcutDef, 'id' | 'label' | 'section' | 'keys'>> = {}): ShortcutDef => ({ id, label, section, keys, scope: 'app', menu: id, ...more });
 
-const PANEL = ['changes', 'files', 'terminal', 'info', 'history', 'scratch', 'background', 'phone'] as const;
+// In ⌥⌘1…8 order (PANEL_TABS in panel-model.ts).
+const PANEL = ['scratch', 'changes', 'files', 'info', 'terminal', 'history', 'background', 'phone'] as const;
 const PANEL_NAMES: Record<(typeof PANEL)[number], string> = { changes: 'Changes', files: 'Files', terminal: 'Terminal', info: 'Info', history: 'History', scratch: 'Scratch', background: 'Background', phone: 'Phone' };
 
 /** The talk shortcut (Settings › Voice) shows and clashes here too; it's kept in its own setting. */
@@ -94,7 +95,7 @@ const MAC_SHORTCUTS: readonly ShortcutDef[] = [
   def('settings', 'Settings…', 'General', ['Cmd+,']),
   def('help-keys', 'Keyboard Shortcuts', 'General', ['Cmd+/']),
   def('new-chat', 'New Chat', 'General', ['Cmd+N']),
-  def('new-worktree', 'New Worktree…', 'General', ['Shift+Cmd+N']),
+  def('new-worktree', 'New Worktree (No Chat)…', 'General', ['Shift+Cmd+N']),
   def('add-project', 'Add Project…', 'General', ['Cmd+O']),
   def('invite', 'Invite…', 'General', ['Shift+Cmd+I']),
   def('find', 'Search Conversations', 'General', ['Shift+Cmd+F']),
@@ -107,6 +108,12 @@ const MAC_SHORTCUTS: readonly ShortcutDef[] = [
   def('toggle-inspector', 'Toggle Panel', 'View', ['Alt+Cmd+0', 'Alt+Cmd+I']),
   ...PANEL.map((tab, i) => def(`panel-${tab}`, `Show ${PANEL_NAMES[tab]}`, 'View', [`Alt+Cmd+${i + 1}`], { hint: 'in the right panel' })),
   def('toggle-dock', 'Toggle Terminal', 'View', ['Cmd+J']),
+  // Chats side by side (BLG-1498): another beside this one, between them, and the window to themselves.
+  def('split-open', 'Open Chat Beside…', 'View', ['Cmd+\\'], { hint: 'Another chat next to this one, live, with its own message box' }),
+  def('split-next', 'Next Pane', 'View', ['Alt+Cmd+Right'], { hint: 'With chats side by side' }),
+  def('split-prev', 'Previous Pane', 'View', ['Alt+Cmd+Left'], { hint: 'With chats side by side' }),
+  def('split-close', 'Close Pane', 'View', [], { hint: 'With chats side by side: the focused one' }),
+  def('split-full', 'Full Screen Chats', 'View', ['Shift+Cmd+Enter'], { hint: 'The chats side by side fill the window, and back' }),
   def('zoom-in', 'Bigger Text', 'View', ['Cmd+=', 'Shift+Cmd+=']),
   def('zoom-out', 'Smaller Text', 'View', ['Cmd+-']),
   def('zoom-reset', 'Actual Size', 'View', ['Cmd+0']),

@@ -1,7 +1,8 @@
 import type { LinkTarget } from './links.js';
 import { type AppState, type LogItem, type ReviewState, type SharedTab, type WorkspaceTab, newShares } from '../core/store.js';
 import type { TrustLevel } from '../core/settings.js';
-import { notOnPr, notOnPrLabel } from '../core/branch-state.js';
+import { branchState, notOnPr, notOnPrLabel } from '../core/branch-state.js';
+import { extraWhy } from '../shared/copy-choice.js';
 import { describePr } from '../shared/format.js';
 import { COMPUTER, type ComputerKind, FILE_MANAGER } from '../shared/assistant.js';
 import { formatBytes } from '../shared/format.js';
@@ -29,6 +30,7 @@ export interface Zone {
 export type WorkspaceAction =
   | 'merge'
   | 'fork'
+  | 'move_project'
   | 'commit'
   | 'finder'
   | 'archive'
@@ -75,8 +77,6 @@ export type UiAction =
   | { readonly type: 'question_at'; readonly qid: string; readonly at?: number }
   | { readonly type: 'inbox' }
   | { readonly type: 'model_menu'; readonly channel: string }
-  | { readonly type: 'template'; readonly id: string }
-  | { readonly type: 'templates_menu' }
   | { readonly type: 'trust'; readonly peerId: string; readonly level: TrustLevel }
   | { readonly type: 'trust_later'; readonly peerId: string }
   /** `excerpt`: which of the hit's excerpts to jump to (the best one when left out). */
@@ -193,6 +193,24 @@ function activity(last: LogItem, run: Extract<LogItem, { type: 'agent' }> | unde
   };
 }
 
+/** The chat a worktree works for (core: chat.worktrees / worktree.chat), while that chat is there. */
+export function ownerChatOf(projects: readonly Project[], ws: Pick<Workspace, 'chat'>): Workspace | undefined {
+  const chat = ws.chat ? findWorkspace(projects, ws.chat) : undefined;
+  return chat && !chat.archived && chat.kind === 'chat' ? chat : undefined;
+}
+
+/** A chat's worktrees that are still there, its working folder (primary) first. */
+export function chatWorktreesOf(projects: readonly Project[], chat: Pick<Workspace, 'id' | 'worktrees'>): Workspace[] {
+  return (chat.worktrees ?? []).map((id) => findWorkspace(projects, id)).filter((w): w is Workspace => Boolean(w && !w.archived && w.chat === chat.id));
+}
+
+/** The projects a chat works in (one per project, in the order its worktrees came), for its chips. */
+export function chatProjectsOf(projects: readonly Project[], chat: Pick<Workspace, 'id' | 'worktrees'>): Array<{ readonly id: string; readonly name: string }> {
+  const seen = new Map<string, string>();
+  for (const w of chatWorktreesOf(projects, chat)) if (!seen.has(w.projectId)) seen.set(w.projectId, projects.find((p) => p.id === w.projectId)?.name ?? w.projectId);
+  return [...seen].map(([id, name]) => ({ id, name }));
+}
+
 export function findWorkspace(projects: readonly Project[], id: string): Workspace | undefined {
   for (const p of projects) {
     const ws = p.workspaces.find((w) => w.id === id);
@@ -236,12 +254,15 @@ export function stateOf(state: AppState, ws: Workspace, frame: number, now = Dat
   const gap = ws.kind === 'worktree' ? notOnPr(state.prs[ws.id], ws) : undefined;
   if (gap) return { label: `${notOnPrLabel(gap)}${st?.changed ? ` · ${st.changed} uncommitted change${st.changed > 1 ? 's' : ''}` : ''}`, color: theme.info, icon: glyph.dot, tone: 'info' };
   // Work in progress, not a problem: quiet, like the branch pill (no warning dot on the row).
-  if (st?.changed) return { label: `${st.changed} uncommitted change${st.changed > 1 ? 's' : ''}`, color: theme.muted, icon: glyph.dot, tone: 'muted' };
+  if (st?.changed) return { label: `${st.changed} ${ws.plasticTask ? 'pending' : 'uncommitted'} change${st.changed > 1 ? 's' : ''}`, color: theme.muted, icon: glyph.dot, tone: 'muted' };
   if (ws.kind === 'worktree' && state.prs[ws.id]?.state === 'MERGED') return { label: 'Merged on GitHub', color: theme.ok, icon: glyph.dot, tone: 'ok' };
   // Continued after a merged PR (prDone): what's landed is that PR's work, so nothing new yet (not Merged again).
   if (ws.kind === 'worktree' && st?.landed && ws.prDone !== undefined && !state.prs[ws.id]) return { label: 'Up to date', color: theme.ok, icon: glyph.dot, tone: 'ok' };
-  if (ws.kind === 'worktree' && st?.landed && state.prs[ws.id]?.state !== 'OPEN') return { label: 'Merged', color: theme.ok, icon: glyph.dot, tone: 'ok' };
-  if (ws.kind === 'worktree' && st?.ahead) return { label: `Ready to merge · ${st.ahead} commit${st.ahead > 1 ? 's' : ''}`, color: theme.info, icon: glyph.dot, tone: 'info' };
+  // Merged by hand or by Merge into main (BLG-1428), as the branch pill says: only in the main folder here reads as not shipped yet.
+  const merged = ws.kind === 'worktree' && !ws.landOnBase && state.prs[ws.id]?.state !== 'OPEN' ? branchState(state, ws) : undefined;
+  if (merged?.kind === 'merged') return merged.notOnRemote ? { label: `Not on ${merged.notOnRemote} yet`, color: theme.info, icon: glyph.dot, tone: 'info' } : { label: 'Merged', color: theme.ok, icon: glyph.dot, tone: 'ok' };
+  if (ws.kind === 'worktree' && st?.landed && st.ahead && state.prs[ws.id]?.state !== 'OPEN') return { label: 'Merged', color: theme.ok, icon: glyph.dot, tone: 'ok' };
+  if (ws.kind === 'worktree' && st?.ahead) return { label: `Ready to merge · ${st.ahead} ${ws.plasticTask ? 'changeset' : 'commit'}${st.ahead > 1 ? 's' : ''}`, color: theme.info, icon: glyph.dot, tone: 'info' };
   return { label: ws.kind === 'main' ? 'Main folder' : 'Up to date', color: theme.ok, icon: glyph.dot, tone: 'ok' };
 }
 
@@ -349,9 +370,9 @@ export function projectsModel(state: AppState, toggled: ReadonlySet<string>, fra
         ...(busy ? [{ text: ` ${SPINNER[frame % SPINNER.length]}`, color: theme.claude }] : worktrees && !open ? [{ text: ` ${worktrees}`, color: theme.muted }] : []),
       ],
       [
-        { label: `+${BRANCH}`, color: theme.info, action: { type: 'new_worktree', projectId: p.id }, hint: `New worktree in ${p.name} from the latest origin` },
-        { label: '+◇', color: theme.claude, action: { type: 'new_chat', projectId: p.id }, hint: `New agent chat in ${p.name}'s main folder` },
-        { label: '⋯', color: theme.muted, action: { type: 'project_menu', id: p.id }, hint: `More for ${p.name}: groups, hide, ${FILE_MANAGER}` },
+        // A chat is how work starts: its agent gets a worktree itself. A worktree with no chat is in ⋯.
+        { label: '+◇', color: theme.claude, action: { type: 'new_chat', projectId: p.id }, hint: `New agent chat in ${p.name}: it gets a worktree when it changes files` },
+        { label: '⋯', color: theme.muted, action: { type: 'project_menu', id: p.id }, hint: `More for ${p.name}: a worktree with no chat, groups, hide, ${FILE_MANAGER}` },
       ],
       { type: 'toggle_project', id: p.id },
       open ? `Collapse ${p.name}` : `Expand ${p.name}`,
@@ -511,8 +532,8 @@ function rowActions(state: AppState, p: Project, w: Workspace): Array<{ label: s
   const ahead = w.kind === 'worktree' ? (w.status?.ahead ?? 0) : 0;
   return [
     ...(conflict ? [{ label: 'Solve conflict', action: { type: 'ws', id: w.id, action: 'merge_claude' } as UiAction, hint: 'Ask your agent to resolve the merge conflict' }] : []),
-    ...(ahead > 0 && !(w.status?.changed ?? 0) && !conflict ? [{ label: 'Merge Locally', action: { type: 'ws', id: w.id, action: 'merge' } as UiAction, hint: `Merge ${w.branch} into ${p.name}'s main folder on this computer (nothing on GitHub)` }] : []),
-    ...(w.kind === 'worktree' && (ahead > 0 || pr) ? [{ label: pr ? 'View PR' : 'Open PR', action: { type: 'ws', id: w.id, action: 'pr' } as UiAction, hint: pr ? describePr(pr) : 'Your agent opens a pull request with a short description' }] : []),
+    ...(ahead > 0 && !(w.status?.changed ?? 0) && !conflict ? [w.plasticTask ? { label: 'Merge', action: { type: 'ws', id: w.id, action: 'merge' } as UiAction, hint: `Merge ${w.branch} into ${w.base ?? 'its branch'} on Plastic` } : { label: 'Merge Locally', action: { type: 'ws', id: w.id, action: 'merge' } as UiAction, hint: `Merge ${w.branch} into ${p.name}'s main folder on this computer (nothing on GitHub)` }] : []),
+    ...(w.kind === 'worktree' && (ahead > 0 || pr) && !extraWhy(p, 'pr') ? [{ label: pr ? 'View PR' : 'Open PR', action: { type: 'ws', id: w.id, action: 'pr' } as UiAction, hint: pr ? describePr(pr) : 'Your agent opens a pull request with a short description' }] : []),
   ];
 }
 
@@ -536,7 +557,7 @@ export function overviewModel(state: AppState, frame: number, width: number, now
   ]);
   if (!all.length) {
     lines.push([]);
-    lines.push(plain(`Nothing in progress. Use +${BRANCH} on a project to start a worktree, or + new under CHATS.`, { color: theme.muted }));
+    lines.push(plain(`Nothing in progress. Use +◇ on a project to start a chat (it gets a worktree when it changes files), or + new under CHATS.`, { color: theme.muted }));
     return { lines, zones };
   }
   const nameW = Math.min(Math.max(...all.map((w) => w.name.length)) + 2, 30, Math.floor(width * 0.4));
@@ -622,6 +643,8 @@ export function workspaceButtons(state: AppState, ws: Workspace): WorkspaceButto
   // What its runtime does instead (BLG-461): Compact greyed with why, Fork saying what comes along.
   const runtime = runtimeHere(ws.agent, state.self);
   const noCompact = fallbackFor(runtime, 'compact');
+  // On Plastic with no git remote there are no pull requests: the button stays, greyed, and says so.
+  const noPr = extraWhy(project, 'pr');
   const all: WorkspaceButton[] = ws.archived
     ? [
         { label: 'Restore', action: 'restore', hint: 'Bring this workspace back' },
@@ -634,12 +657,19 @@ export function workspaceButtons(state: AppState, ws: Workspace): WorkspaceButto
         ...(ws.askOnly ? [] : ([{ label: 'Review', action: 'review_claude', hint: 'Ask your agent to check everything: bugs, security, tests and quality' }] as WorkspaceButton[])),
         ...(ws.kind === 'worktree'
           ? ([
-              { label: 'Commit', action: 'commit', hint: changed ? `Commit ${changed} changed file(s)` : 'Nothing to commit', disabled: !changed },
-              pr
+              // A Plastic task checks in: the same action, in Plastic's words.
+              ws.plasticTask
+                ? { label: 'Check In', action: 'commit', hint: changed ? `Check in ${changed} changed file(s)` : 'Nothing to check in', disabled: !changed }
+                : { label: 'Commit', action: 'commit', hint: changed ? `Commit ${changed} changed file(s)` : 'Nothing to commit', disabled: !changed },
+              noPr
+                ? { label: 'PR', action: 'pr', hint: noPr, disabled: true }
+                : pr
                 ? { label: `PR #${pr.number}${pr.state !== 'OPEN' ? '' : pr.checks === 'passing' ? ' ✓' : pr.checks === 'failing' ? ' ✗' : pr.checks === 'pending' ? ' …' : ''}`, action: 'pr', hint: `${describePr(pr)}: open it, fix checks, or update it`, tone: pr.state === 'MERGED' ? 'ok' : pr.state === 'OPEN' && pr.checks === 'failing' ? 'error' : 'info' }
                 : { label: 'PR', action: 'pr', hint: ahead || changed ? 'Your agent pushes and opens a pull request with a short description' : 'Nothing to put in a pull request yet', disabled: !ahead && !changed },
               conflict
                 ? { label: 'Solve conflict', action: 'merge_claude', hint: 'Ask your agent to resolve the merge conflict and finish the merge', tone: 'error' }
+                : ws.plasticTask
+                ? { label: 'Merge', action: 'merge', hint: changed ? 'Check in your changes first' : ahead ? `Merge ${ahead} changeset(s) into ${ws.base ?? 'its branch'} on Plastic` : 'Nothing to merge yet', disabled: !ahead || changed > 0 }
                 : {
                     label: 'Merge Locally',
                     action: 'merge',
@@ -650,13 +680,18 @@ export function workspaceButtons(state: AppState, ws: Workspace): WorkspaceButto
           : []),
         ...(state.context[`ws:${ws.id}`] ? ([noCompact ? { label: 'Compact', action: 'compact', hint: noCompact, disabled: true } : { label: 'Compact', action: 'compact', hint: 'Shrink the conversation so your agent has room to keep going' }] as WorkspaceButton[]) : []),
         ...(ws.kind !== 'chat' && !ws.askOnly ? ([{ label: 'Fork', action: 'fork', hint: fallbackFor(runtime, 'fork') ?? 'Copy this workspace and its conversation into a new worktree' }] as WorkspaceButton[]) : []),
+        // A chat gets worktrees itself when it needs to change a project; this is the way to give it one yourself.
+        ...(ws.kind === 'chat' && !ws.thread ? ([{ label: 'Work in a Project', action: 'move_project', hint: 'Give this chat a new worktree of a project; it keeps the conversation' }] as WorkspaceButton[]) : []),
         { label: FILE_MANAGER, action: 'finder', hint: `Open this folder in ${FILE_MANAGER}` },
         ...(ws.kind !== 'main' ? ([{ label: 'Archive', action: 'archive', hint: 'Put it away; keeps the branch and conversation' }] as WorkspaceButton[]) : []),
         sharedButton(state, ws.id),
       ];
   // You choose which buttons show (Settings → Workspaces → Top bar buttons); hidden ones still work as /commands.
   // "Solve conflict" is never hidden: it's the way out of a conflict.
-  return all.filter((b) => b.action === 'merge_claude' || !state.prefs.hiddenButtons.includes(b.action));
+  // A pending changes task (Plastic) has no branch: its branch control has Put in the Main Folder and Check In…,
+  // and an agent check-in or a merge has nothing to work on (no dead button, B2-102).
+  const none = (b: WorkspaceButton): boolean => Boolean(ws.plasticTask?.pendingMode) && (b.action === 'commit' || b.action === 'merge');
+  return all.filter((b) => !none(b) && (b.action === 'merge_claude' || !state.prefs.hiddenButtons.includes(b.action)));
 }
 
 export function workspaceHeaderModel(state: AppState, ws: Workspace, width: number, frame = 0): Model {

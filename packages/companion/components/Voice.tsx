@@ -1,7 +1,7 @@
 import { useComputerWords } from '../lib/hooks';
 import { Mic, Square } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { type ComponentRef, useEffect, useRef, useState } from 'react';
+import { Platform, ScrollView, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, FadeIn, FadeOut, interpolate, interpolateColor, LinearTransition, type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { VOICE_MODELS, voiceSize } from '../../../src/shared/voice-models';
 import type { Phrase, VoiceSession, VoiceView } from '../lib/voice-session';
@@ -24,7 +24,7 @@ const ROSE = (): string => (scheme === 'dark' ? alpha(ink.rose, 0.28) : tint.ros
 export function VoiceButton({ voice, size = 44, onPress }: { readonly voice: VoiceSession; readonly size?: number; readonly onPress: () => void }) {
   const w = useComputerWords();
   const phase = voice.view.phase;
-  const on = useDerivedValue(() => withSpring(phase === 'listening' ? 1 : 0, spring.bouncy), [phase]);
+  const on = useDerivedValue(() => withSpring(phase === 'listening' ? 1 : 0, spring.bouncy), Platform.OS === 'web' ? [phase] : undefined);
   const busy = phase === 'getting' || phase === 'writing';
   // Worked out here, not in the worklet: a plain JS function called on the UI thread crashes the app.
   const rose = ROSE();
@@ -202,8 +202,10 @@ export function VoiceNote({ voice }: { readonly voice: VoiceSession }) {
  * you'd typed followed by the words arriving, in the field's own type, so the words land where
  * they'll stay. `box`: a conversation's box (a smaller blob, one quiet line); else the Ask sheet's.
  */
-export function VoiceStage({ voice, before = '', box, minHeight }: { readonly voice: VoiceSession; readonly before?: string; readonly box?: boolean; readonly minHeight?: number }) {
+export function VoiceStage({ voice, before = '', box, minHeight, maxHeight }: { readonly voice: VoiceSession; readonly before?: string; readonly box?: boolean; readonly minHeight?: number; readonly maxHeight?: number }) {
   const v = voice.view;
+  // A long dictation scrolls inside the field's height, pinned to the newest words, so Send stays on screen.
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   // A light tick each time a pause cuts a phrase: you feel it hearing you.
   const count = v.phase === 'listening' || v.phase === 'writing' ? v.phrases.length : 0;
   const last = useRef(0);
@@ -235,7 +237,13 @@ export function VoiceStage({ voice, before = '', box, minHeight }: { readonly vo
         <Metaballs level={voice.level} speaking={voice.speaking} writing={!listening} pulses={count} size={blob} />
         <View style={{ flex: 1, minHeight: blob, justifyContent: 'center', paddingVertical: box ? 4 : 0 }}>
           {v.phrases.length || before.trim() ? (
-            <Words before={before} phrases={v.phrases} listening={listening} type={type} />
+            maxHeight ? (
+              <ScrollView ref={scroller} style={{ flexGrow: 0, maxHeight }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: true })}>
+                <Words before={before} phrases={v.phrases} listening={listening} type={type} />
+              </ScrollView>
+            ) : (
+              <Words before={before} phrases={v.phrases} listening={listening} type={type} />
+            )
           ) : (
             <Animated.View entering={FadeIn.delay(200).duration(400)}>
               <T v="callout" c={color.text3} style={type}>

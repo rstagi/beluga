@@ -1,6 +1,6 @@
 import type { AppState } from '@beluga/core/store.js';
 import type { Workspace } from '@beluga/workspaces/types.js';
-import { findWorkspace, stateOf } from '@beluga/ui/workspace-models.js';
+import { chatProjectsOf, findWorkspace, ownerChatOf, stateOf } from '@beluga/ui/workspace-models.js';
 import { type SharedWithPerson, sharedWithWords, worktreeSharedWith } from '@beluga/ui/worktree-share.js';
 import { notOnPr, notOnPrLabel } from '@beluga/core/branch-state.js';
 import { heldIn, rowHolders } from '@beluga/core/threads/holder.js';
@@ -21,6 +21,7 @@ import { scheduleMark } from '../chat/schedule-model.js';
 import { inSections, isPrStep, toolbarActions } from './toolbar-actions.js';
 import { askBeforeWork } from '../lib/work-confirm.js';
 import { chatLinkItems } from '../lib/chat-links.js';
+import { slackRepliesItems } from '../lib/slack-replies.js';
 import { isPlanAction, runPlanAction } from '../lib/plan-task.js';
 import { ExtrasName, Row, type RowExtras } from './sidebar-parts.js';
 import type { RowColor } from '../lib/row-colors.js';
@@ -34,6 +35,9 @@ import { clickHow } from './chat-selection.js';
 import { isAgentWorktree } from '../claude-code/subagents-model.js';
 import { HarnessMark } from '../threads/HarnessMark.js';
 import { useWorkspaceColor } from './row-color-view.js';
+import { useAskedHere } from '../machines/AskedBy.js';
+import { openChatBeside } from './split/split-actions.js';
+import { besideOffered } from './split/split-model.js';
 import s from './Sidebar.module.css';
 import o from './other-worktrees.module.css';
 
@@ -47,10 +51,14 @@ export function workspaceItems(state: AppState, ws: Workspace, run: ReturnType<t
   const sections = inSections([...(primary ? [primary] : []), ...icons, ...more.flat()]);
   return [
     { label: 'Open', icon: 'chevronRight', onSelect: () => run({ type: 'open_ws', id: ws.id }) },
+    // Beside the chat on screen (BLG-1498); ⌥-click on the row does the same.
+    ...(besideOffered(state.view, ws.id) ? [{ label: 'Open Beside', icon: 'splitView' as const, keys: '⌥ Click', onSelect: () => openChatBeside(client, { run }, { kind: 'workspace', id: ws.id, tab: 'chat' }) }] : []),
     // Remind Me Later (and, with the categories on, Settle and the rest).
     ...triageItems(state, `ws:${ws.id}`, run, client),
     ...(renamable(ws) && rename ? [{ label: 'Rename…', icon: 'pencil' as const, onSelect: rename }] : []),
     ...(ws.kind === 'main' ? [] : chatLinkItems(state, client, `ws:${ws.id}`)),
+    // A chat started from Slack: whether it answers in the thread.
+    ...slackRepliesItems(state, client, `ws:${ws.id}`),
     ...(ws.kind === 'chat' && regenerate ? [{ label: regenerate.pending ? 'Regenerating title…' : 'Regenerate title', icon: 'refresh' as const, disabled: regenerate.pending, onSelect: regenerate.run }] : []),
     // Its colour in the sidebar (a project's, unless it has its own).
     ...(color ? [color] : []),
@@ -81,6 +89,7 @@ function renameWorkspace(client: ReturnType<typeof useBeluga>['client'], ws: Wor
   client.api.workspaces.rename(ws.id, name).then(
     (done) => {
       if (done?.branchKept === 'pushed') toast(client, `Renamed. The branch stays ${done.branch}: it’s pushed already, and its pull request follows that name.`, 'info');
+      if (done?.branchKept === 'plastic') toast(client, `Renamed. The branch stays ${done.branch} in Plastic.`, 'info');
     },
     (err: unknown) => toast(client, err instanceof Error ? err.message : `Cannot rename the ${what}`, 'error'),
   );
@@ -118,9 +127,11 @@ export const WorkspaceRow = memo(function WorkspaceRow({ ws, indent, fold, extra
   const actions = useActions();
   const { client } = useBeluga();
   const row = useWorkspaceRowActions(ws);
+  // Another device of yours asked for it (BLG-1342): it sits in its project here, with a laptop mark.
+  const asked = useAskedHere(ws);
   // Only what the row shows: another conversation streaming doesn't draw it again (KLD-48).
   const twoLines = Boolean(extras || tall);
-  const { selected, threads, st, signal, line, where, archiving, gap, scheduled } = useApp(
+  const { selected, threads, st, signal, line, where, archiving, gap, scheduled, owner, worksIn } = useApp(
     (state) => ({
       selected: state.view.kind === 'workspace' && (state.view.id === ws.id || (rowHolders(state).get(state.view.id) === ws.id && !(fold?.open && fold.shows?.includes(state.view.id)))),
       threads: heldIn(state, ws.id).filter((id) => findWorkspace(state.projects, id)?.thread).length,
@@ -134,6 +145,9 @@ export const WorkspaceRow = memo(function WorkspaceRow({ ws, indent, fold, extra
       gap: ws.kind === 'worktree' && !ws.archived ? notOnPr(state.prs[ws.id], ws) : undefined,
       // Woken by a sentinel on a schedule (BLG-401): how many, and whether all are off (or ran their one time).
       scheduled: state.selfId ? scheduleMark(chatSchedules(state.sentinel, `${state.selfId}/ws:${ws.id}`)) : undefined,
+      // A worktree a chat works in: that chat (its row opens it). A chat that works in worktrees: their projects.
+      owner: ownerChatOf(state.projects, ws)?.name,
+      worksIn: ws.kind === 'chat' ? chatProjectsOf(state.projects, ws).map((p) => p.name) : [],
     }),
     sameDeep,
   );
@@ -215,16 +229,31 @@ export const WorkspaceRow = memo(function WorkspaceRow({ ws, indent, fold, extra
         }}
         label={row.label(
           <>
-            <ExtrasName name={ws.name} extras={extras} className={cx(ws.external && s.external, nameClass(signal))} />
-            {where ? <span className={o.where}>{where.folder}</span> : null}
+            {worksIn.length ? (
+              // The name gives way, never its projects' chips.
+              <span className={s.withChips}>
+                <ExtrasName name={ws.name} extras={extras} className={cx(s.chipName, ws.external && s.external, nameClass(signal))} />
+                {worksIn.map((name) => (
+                  <span key={name} className={s.projectChip} data-works-in={name}>
+                    {name}
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <>
+                <ExtrasName name={ws.name} extras={extras} className={cx(ws.external && s.external, nameClass(signal))} />
+                {where ? <span className={o.where}>{where.folder}</span> : null}
+              </>
+            )}
           </>,
         )}
         second={second}
-        detail={`${extras ? `${extras.where} › ` : ''}${archiving ? `${ws.name}: ${ARCHIVING[archiving]}` : `${ws.name}: ${signal.tip || st.label}${fold ? ` · ${fold.summary}` : ''}${threads ? ` · ${threads} thread${threads === 1 ? '' : 's'}` : ''}${where ? `\n${where.path}` : ''}`}`}
+        detail={`${extras ? `${extras.where} › ` : ''}${owner ? `Worktree of the chat “${owner}”. ` : ''}${archiving ? `${ws.name}: ${ARCHIVING[archiving]}` : `${ws.name}: ${signal.tip || st.label}${fold ? ` · ${fold.summary}` : ''}${threads ? ` · ${threads} thread${threads === 1 ? '' : 's'}` : ''}${where ? `\n${where.path}` : ''}`}`}
         onClick={(event) => {
           if (row.pick(event)) return;
           if (extras) extras.open();
-          else actions.run({ type: 'open_ws', id: ws.id });
+          // A worktree a chat works in has no conversation of its own: its row opens the chat.
+          else actions.run({ type: 'open_ws', id: ws.chat && owner ? ws.chat : ws.id });
         }}
         trailing={
           archiving ? (
@@ -237,6 +266,16 @@ export const WorkspaceRow = memo(function WorkspaceRow({ ws, indent, fold, extra
               {ws.startedByAgent ? (
                 <span className={s.agentCount} title={`Started by ${ws.startedByAgent.name}, an external agent`} data-driven-by={ws.startedByAgent.id}>
                   <Icon name="plug" size={11} />
+                </span>
+              ) : null}
+              {ws.fromSlack ? (
+                <span className={s.agentCount} title={`Started from Slack, in ${ws.fromSlack.where}`} aria-label="From Slack" data-from-slack="">
+                  <Icon name="hash" size={11} />
+                </span>
+              ) : null}
+              {asked ? (
+                <span className={s.agentCount} title={`${asked.name} asked for this; it runs here`} aria-label={`For ${asked.name}`} data-asked-by={asked.id}>
+                  <Icon name="laptop" size={11} />
                 </span>
               ) : null}
               {/* Folded away: how many, quietly (and that one is at work, when the row says nothing else). */}
@@ -266,8 +305,10 @@ export const WorkspaceRow = memo(function WorkspaceRow({ ws, indent, fold, extra
 
 /** What it waits on, and (in a row of two lines) what was last said or done there. */
 function signalAndLine(state: AppState, ws: Workspace, twoLines: boolean): { readonly signal: Signal; readonly line: string } {
-  const signal = workspaceSignal(state, ws);
-  return { signal, line: twoLines ? secondLine(state, `ws:${ws.id}`, signal.need) : '' };
+  // A worktree a chat works in shows that chat's agent: it works, asks and answers there.
+  const conv = ownerChatOf(state.projects, ws) ?? ws;
+  const signal = workspaceSignal(state, conv);
+  return { signal, line: twoLines ? secondLine(state, `ws:${conv.id}`, signal.need) : '' };
 }
 
 /** A row's kind icon, with a small green dot at its corner when it's shared with someone (who, on hover). */

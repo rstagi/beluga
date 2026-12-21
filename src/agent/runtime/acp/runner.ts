@@ -95,7 +95,7 @@ export function createAcpBackend(spec: AcpAgentSpec, ext: AcpExtension, opts: Ac
       const autoEdit = !readOnly && (place?.autoEdit ?? opts.autoEdit);
       const fixup = place?.fixup;
       const syncMain = askOnly ? place?.syncMain : undefined;
-      const policy = { cwd, roots: [cwd, ...extraDirs, ...(fixup ? [fixup] : [])], autoEdit, scope: input.scope, outsideAsks: input.outsideEdits === 'ask', guest: input.guest, boardAsks: input.boardAsks, dotenv: Boolean(input.canUseSecret) && !input.guest, yourRun: isYourRun(input), ...(input.pastes ? { pastes: input.pastes } : {}), askOnly: Boolean(askOnly), ...(syncMain ? { syncMain: syncProbes(cwd, syncMain) } : {}), ...(fixup ? { fixup } : {}), ...(place?.alsoEdit?.length ? { alsoEdit: place.alsoEdit } : {}) };
+      const policy = { cwd, roots: [cwd, ...extraDirs, ...(fixup ? [fixup] : [])], autoEdit, scope: input.scope, outsideAsks: input.outsideEdits === 'ask', guest: input.guest, boardAsks: input.boardAsks, dotenv: Boolean(input.canUseSecret) && !input.guest, yourRun: isYourRun(input), ...(input.pastes ? { pastes: input.pastes } : {}), askOnly: Boolean(askOnly), ...(syncMain ? { syncMain: syncProbes(cwd, syncMain) } : {}), ...(place?.plasticTask ? { plasticTask: place.plasticTask.pending ? ('pending' as const) : true } : {}), ...(fixup ? { fixup } : {}), ...(place?.alsoEdit?.length ? { alsoEdit: place.alsoEdit } : {}), ...(place?.movesFor?.length ? { movesFor: place.movesFor } : {}) };
       const remember = (id: string): void => (place ? place.onSession(id) : void (sessionId = id));
       const shelf = new ViewShelf();
 
@@ -238,6 +238,9 @@ export function createAcpBackend(spec: AcpAgentSpec, ext: AcpExtension, opts: Ac
           }
           else input.onEvent('progress', `Started a new ${spec.label} conversation (the last one couldn’t be opened)`);
         }
+        // A conversation it couldn't open again (or can't open at all) goes on as a handoff: never a silent fresh start.
+        let lost = Boolean(resume && !place?.forkSession && !opened && place?.handoff);
+        if (lost && !link.init.agentCapabilities?.loadSession) input.onEvent('progress', `Started a new ${spec.label} conversation, handed the one so far (${spec.label} can’t open it again)`);
         try {
           if (!opened) {
             opened = await rpc.request<AcpSession>('session/new', { cwd, mcpServers: servers, ...withMeta });
@@ -423,7 +426,11 @@ export function createAcpBackend(spec: AcpAgentSpec, ext: AcpExtension, opts: Ac
           // A new conversation on an agent without a system prompt of its own to add to: Beluga's instructions come first, once.
           const text = fresh && !meta && !asked.startsWith('/') ? withInstructions(told, asked) : asked;
           fresh = false;
-          return said(await answered(sink, answerOf(await runTurn(sink, promptBlocks(text, prompt, Boolean(link.init.agentCapabilities?.promptCapabilities?.image))), sink)));
+          // The handoff goes once, with the first message.
+          const note = lost && !text.startsWith('/') ? place!.handoff!() : '';
+          const handed = note ? `${note}\n\n${text}` : text;
+          if (!text.startsWith('/')) lost = false;
+          return said(await answered(sink, answerOf(await runTurn(sink, promptBlocks(handed, prompt, Boolean(link.init.agentCapabilities?.promptCapabilities?.image))), sink)));
         };
         /**
          * A turn that ended on the agent's own question tool: Beluga asks you (the card, and the phone),

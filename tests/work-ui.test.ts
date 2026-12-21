@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type AppState } from '../src/core/store.js';
 import { initialAppState as initialState, reduceApp as reduce } from '../src/client/screen.js';
-import type { PullRequest, SearchHit, Template } from '../src/core/work-store.js';
+import type { PullRequest, SearchHit } from '../src/core/work-store.js';
 import type { PeerInfo } from '../src/protocol.js';
-import { draftModel, searchCursorRow, searchModel, terminalBarModel, usageModel } from '../src/ui/work-models.js';
+import { searchCursorRow, searchModel, terminalBarModel, usageModel } from '../src/ui/work-models.js';
 import { TUNNEL_LABELS, inboxMenu, settingsMenu } from '../src/ui/settings-menus.js';
 import { type WorkMenuKind, workMenuSpec } from '../src/ui/work-menus.js';
 import { workspaceHeaderModel, type Model, type Zone } from '../src/ui/workspace-models.js';
@@ -28,7 +28,6 @@ const peer = (peerId: string, name: string, over: Partial<PeerInfo> = {}): PeerI
 const ME = peer('me000001', 'kayra');
 const withProjects = (projects: readonly Project[], s: AppState = initialState('room')): AppState => reduce(s, { type: 'projects', projects });
 const pr = (over: Partial<PullRequest> = {}): PullRequest => ({ number: 12, url: 'https://github.com/x/y/pull/12', state: 'OPEN', title: 'Fix auth', draft: false, checks: 'passing', ...over });
-const tpl = (id: string, over: Partial<Template> = {}): Template => ({ id, name: `T ${id}`, prompt: `do ${id}`, ...over });
 const spec = (s: AppState, m: WorkMenuKind) => workMenuSpec(s, m);
 
 afterEach(() => {
@@ -116,26 +115,6 @@ describe('usageModel', () => {
   });
 });
 
-describe('draftModel', () => {
-  it('lists up to 12 templates as zones plus a Manage button', () => {
-    const templates = Array.from({ length: 14 }, (_, i) => tpl(`t${i}`, { plan: i === 0, prompt: i === 1 ? 'multi\n  line   prompt' : `do t${i}` }));
-    const s = reduce(initialState('r'), { type: 'templates', templates });
-    const m = draftModel(s, 100, 'chat');
-    const lines = text(m.lines);
-    const tz = m.zones.filter((z) => z.action.type === 'template');
-    expect(tz).toHaveLength(12);
-    expect(tz.map((z) => (z.action.type === 'template' ? z.action.id : ''))).toEqual(templates.slice(0, 12).map((t) => t.id));
-    expect(tz[0]!.hint).toBe('Fill the box with "T t0"');
-    expect(tz.every((z) => z.x0 === 0 && z.x1 === 99)).toBe(true);
-    expect(lines[tz[0]!.y]).toBe('  ↳ T t0  plans first  do t0');
-    expect(lines[tz[1]!.y]).toBe('  ↳ T t1  multi line prompt');
-    const manage = m.zones.at(-1)!;
-    expect(manage.action).toEqual({ type: 'templates_menu' });
-    expect(manage.x0).toBe(2);
-    expect(zoneText(m.lines[manage.y]!, manage)).toBe(' Manage templates… ');
-  });
-});
-
 describe('terminalBarModel', () => {
   const opts = { hasRun: true, hasSetup: true, focused: false };
 
@@ -201,20 +180,6 @@ describe('workMenuSpec', () => {
     expect(ids(spec(passing, { kind: 'pr', id: 'w1' }))).toEqual(['pr-open', 'pr-update', 'pr-refresh', 'pr-edit-prompt', 'close']);
     const merged = reduce(base(), { type: 'pr', id: 'w1', pr: pr({ state: 'MERGED', checks: 'failing' }) });
     expect(ids(spec(merged, { kind: 'pr', id: 'w1' }))).toEqual(['pr-open', 'pr-refresh', 'pr-edit-prompt', 'close']);
-  });
-
-  it('templates: pick fills the box; manage removes your own', () => {
-    const long = 'x'.repeat(80);
-    const s = reduce(base(), { type: 'templates', templates: [tpl('b', { builtIn: true, plan: true }), tpl('mine', { prompt: long })] });
-    const pick = spec(s, { kind: 'templates' })!;
-    expect(pick.title).toBe('Start from a template');
-    expect(ids(pick)).toEqual(['tpl:b', 'tpl:mine', 'tpl-save', 'tpl-manage', 'close']);
-    expect(pick.options[0]!.hint).toBe('plans first · do b');
-    expect(pick.options[1]!.hint).toBe(`${'x'.repeat(70)}…`);
-    const manage = spec(s, { kind: 'templates', manage: true })!;
-    expect(manage.title).toBe('Templates');
-    expect(ids(manage)).toEqual(['tpl:b', 'tpl-del:mine', 'tpl-save', 'close']);
-    expect(manage.options[1]).toMatchObject({ label: 'Remove "T mine"', hint: 'x'.repeat(60) });
   });
 });
 

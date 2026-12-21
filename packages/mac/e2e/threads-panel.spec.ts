@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { SocketClient } from '../../../src/ipc/socket-client.js';
 import { expect, test, type Page } from './fixtures.js';
-import { openGroupChat } from './helpers.js';
+import { openGroupChat, newWorktreeNoChat } from './helpers.js';
 
 /**
  * Child threads in the Mac app (BLG-166 to BLG-168): the demo's agent starts real threads through
@@ -37,7 +37,7 @@ function textOffset(page: Page): Promise<number> {
 
 async function startParent(page: Page, name: string, threads: string): Promise<void> {
   await sidebar(page).getByRole('button', { name: 'bob-api' }).first().hover();
-  await sidebar(page).getByRole('button', { name: 'New worktree in bob-api', exact: true }).click();
+  await newWorktreeNoChat(page, 'bob-api');
   await page.getByLabel('Worktree name').fill(name);
   await composer(page).fill(`start threads: ${threads}`);
   await page.getByRole('button', { name: /Create Worktree/ }).click();

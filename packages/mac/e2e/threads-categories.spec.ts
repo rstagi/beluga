@@ -1,5 +1,6 @@
 import { SocketClient } from '../../../src/ipc/socket-client.js';
 import { expect, test, type Page } from './fixtures.js';
+import { newWorktreeNoChat } from './helpers.js';
 
 /**
  * Child threads with the sidebar categories on (BLG-332, BLG-333): a chat's category speaks for the
@@ -26,7 +27,7 @@ test('a chat’s category row speaks for its threads, and Remind Me Later takes 
   await page.goto('/');
   await expect(sidebar(page)).toBeVisible();
   await sidebar(page).getByRole('button', { name: 'bob-api' }).first().hover();
-  await sidebar(page).getByRole('button', { name: 'New worktree in bob-api', exact: true }).click();
+  await newWorktreeNoChat(page, 'bob-api');
   await page.getByLabel('Worktree name').fill('e2e-lead');
   await composer(page).fill('start threads: kid-one=claude:keep working; kid-two=claude:finish now; kid-three=codex:finish now');
   await page.getByRole('button', { name: /Create Worktree/ }).click();

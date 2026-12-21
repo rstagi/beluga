@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { guardedBackend } from '../src/agent/runtime/guard.js';
 import { askOpenCodeBtw } from '../src/agent/runtime/opencode/btw.js';
 import { openCodeComplete, sideModel } from '../src/agent/runtime/opencode/complete.js';
-import { askEverything, configContent, fromSources, runConfig } from '../src/agent/runtime/opencode/config.js';
+import { SIDE_AGENT, askEverything, configContent, fromSources, runConfig, sideConfig } from '../src/agent/runtime/opencode/config.js';
 import { acpArgs, findOpenCode, generationOf, openCodeGeneration } from '../src/agent/runtime/opencode/connection.js';
 import { OPENCODE_CAPABILITIES } from '../src/agent/runtime/opencode/index.js';
 import { apiModels, parseApiModels, parseModels } from '../src/agent/runtime/opencode/models.js';
@@ -15,7 +15,7 @@ import { createOpenCodeBackend } from '../src/agent/runtime/opencode/runner.js';
 import { ScriptedOpenCode } from '../src/agent/runtime/opencode/scripted.js';
 import { mapOpenCodeSlash } from '../src/agent/runtime/opencode/skills.js';
 import { openCodeStatus } from '../src/agent/runtime/opencode/status.js';
-import { belugaCalls, belugaTool, patchFiles } from '../src/agent/runtime/opencode/tools.js';
+import { belugaCalls, belugaTool, openCodeTool, patchFiles } from '../src/agent/runtime/opencode/tools.js';
 import type { AgentPlace, AgentRunInput } from '../src/agent/types.js';
 import { agentForFriend } from '../src/core/gateway/serve.js';
 import { fallbackFor } from '../src/shared/runtime-fallbacks.js';
@@ -50,6 +50,19 @@ describe('Beluga’s config for an OpenCode run', () => {
     expect(out.question).toBe('deny');
     // Everything denied stays denied.
     expect(askEverything('deny')['*']).toBe('deny');
+  });
+
+  it('never lets OpenCode make a worktree of its own: Beluga makes them, one per task (B2-167)', () => {
+    // Even when your config allows everything, for every agent of a run and for a side call's.
+    const config = runConfig({ permission: { '*': 'allow', opencode_worktree_create: 'allow' }, agent: { reviewer: { permission: { opencode_worktree_create: 'allow' } } } });
+    const side = (sideConfig('answer').agent as Record<string, { permission: Record<string, unknown> }>)[SIDE_AGENT]!;
+    const all = [config.permission as Record<string, unknown>, ...Object.values(config.agent as Record<string, { permission: Record<string, unknown> }>).map((a) => a.permission), side.permission];
+    expect(all).toHaveLength(7);
+    for (const p of all) {
+      expect(p.opencode_worktree_create).toBe('deny');
+      // OpenCode 2 reads the keys in order and the last match wins: the deny comes after `*`.
+      expect(Object.keys(p).indexOf('opencode_worktree_create')).toBeGreaterThan(Object.keys(p).indexOf('*'));
+    }
   });
 
   it('names every agent, its own ones too, and keeps the plan agent from editing; carries on after a decline', () => {
@@ -113,6 +126,15 @@ describe('OpenCode’s tools as Beluga’s', () => {
     expect(belugaCalls('grep', { pattern: 'TODO', include: '*.ts' }, '/w')[0]).toEqual({ name: 'Grep', input: { pattern: 'TODO', path: '/w', glob: '*.ts' } });
     expect(belugaCalls('list', {}, '/w')[0]).toEqual({ name: 'LS', input: { path: '/w' } });
     expect(belugaCalls('webfetch', { url: 'https://x.dev' }, '/w')[0]!.name).toBe('WebFetch');
+  });
+
+  it('reads OpenCode 2’s calls (tool in `name`, the command as the title) as OpenCode 1’s', () => {
+    expect(openCodeTool({ name: 'shell', title: 'npm test', kind: 'execute' })).toBe('bash');
+    expect(openCodeTool({ title: 'npm test', kind: 'execute' })).toBe('bash');
+    expect(openCodeTool({ name: 'subagent', title: 'Explore' })).toBe('task');
+    expect(openCodeTool({ title: 'read', kind: 'read' })).toBe('read');
+    expect(belugaCalls('bash', { command: 'npm run build', cwd: '/w', background: true }, '/w')).toEqual([{ name: 'Bash', input: { command: 'npm run build', run_in_background: true } }]);
+    expect(belugaCalls('task', { agent: 'explore', description: 'look', prompt: 'p' }, '/w')[0]!.input.subagent_type).toBe('explore');
   });
 
   it('judges a patch on each file it touches', () => {
@@ -223,6 +245,13 @@ describe('a run on OpenCode', () => {
     expect(fork.sessions[0]).not.toBe(first.sessions[0]);
   });
 
+  it('a conversation it can’t open again (a chat that moved) goes on as a handoff, once', async () => {
+    const oc = new ScriptedOpenCode();
+    await backend(oc).run(input('two', { place: place({ resume: 'gone-session', handoff: () => 'HANDOFF: so far' }) }));
+    const sent = oc.sent('session/prompt')[0]?.prompt as Array<{ text?: string }>;
+    expect(sent[0]?.text?.startsWith('HANDOFF: so far')).toBe(true);
+  });
+
   it('sends OpenCode’s own commands as they are, and expands a Claude Code custom command for it', async () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'beluga-home-'));
     const commands = path.join(home, 'commands');
@@ -248,6 +277,20 @@ describe('a run on OpenCode', () => {
     expect(await running).toContain('Stopped to read your message');
     expect(answered).toBe('echo: after');
     expect(oc.sent('session/cancel')).toHaveLength(1);
+  });
+
+  it('keeps OpenCode up while a background job it started works, and answers in the turn its result wakes (BF-2)', async () => {
+    const oc = new ScriptedOpenCode();
+    const offers: unknown[] = [];
+    const run = input('background', { onFollowUps: (send) => void offers.push(send) });
+    const answer = await createOpenCodeBackend({ cwd, autoEdit: true, additionalDirectories: [], bridge: room, connect: oc.connect, resolve: async () => undefined, pollMs: 1 }).run(run);
+    // Killed at its turn's end, OpenCode would have stopped the job and never woken.
+    expect(oc.sent('session/prompt')).toHaveLength(2);
+    expect(answer).toContain('started job_1');
+    expect(answer).toContain('reported back');
+    // Messages went straight in while it waited, then no more.
+    expect(offers).toHaveLength(2);
+    expect(offers.at(-1)).toBeUndefined();
   });
 
   it('ends a turn OpenCode would retry forever on a used-up provider, as a usage limit', async () => {

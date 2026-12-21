@@ -9,7 +9,7 @@ import { parseArgs } from '../src/ipc/api.js';
 import type { Session } from '../src/core/session.js';
 import { NotifySettings } from '../src/shared/settings-schema.js';
 import { dndActive, dndFor, nextDnd } from '../src/shared/quiet.js';
-import { badgeCount, filterNotices, foldPlanNotices, groupNotices, noticeAgo, noticeTarget } from '../src/ui/notice-models.js';
+import { badgeCount, filterNotices, foldPlanNotices, groupNotices, noticeAgo, noticeSetting, noticeTarget } from '../src/ui/notice-models.js';
 import type { PeerInfo } from '../src/protocol.js';
 import type { Project } from '../src/workspaces/types.js';
 import type { Notice } from '../src/core/work-store.js';
@@ -356,6 +356,18 @@ describe('notice models', () => {
     expect(noticeAgo(at(17, 20), now)).toBe('Yesterday');
     expect(noticeAgo(at(15, 20), now)).toBe('Thu');
     expect(noticeAgo(at(2, 20), now)).toBe('2 Oct');
+  });
+
+  it('links a notice to the one switch that turns its kind off, and none when nothing does', () => {
+    const all = NotifySettings.parse({});
+    const cases = [{ kind: 'done' }, { kind: 'needsYou', tag: 'approval' }, { kind: 'pr' }, { kind: 'people', tag: 'joined' }, { kind: 'done', tag: 'sentinel' }, { kind: 'needsYou', tag: 'sentinel' }, { kind: 'problems', tag: 'sentinel' }] as const;
+    for (const n of cases) {
+      const key = noticeSetting(n)!;
+      expect(enabled(all, n.kind, 'tag' in n ? n.tag : undefined)).toBe(true);
+      expect(enabled({ ...all, [key]: false }, n.kind, 'tag' in n ? n.tag : undefined)).toBe(false);
+    }
+    expect(noticeSetting({ kind: 'done', tag: 'test' })).toBeNull();
+    expect(noticeSetting({ kind: 'people', tag: 'ran' })).toBeNull();
   });
 
   it('goes to the room, your workspace, or one shared with you', () => {

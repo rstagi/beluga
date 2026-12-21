@@ -21,6 +21,17 @@ import '../lib/sends';
 import { allowTurning } from '../lib/fullscreen';
 import { color, stroke } from '../lib/theme';
 
+/**
+ * How a screen comes in and goes back. Android slides from the right; iOS uses its own push, and
+ * a swipe from anywhere on the screen goes back (as iOS 26 does by itself), putting the keyboard away.
+ */
+const stack = () => ({
+  headerShown: false,
+  contentStyle: { backgroundColor: color.bg },
+  gestureEnabled: true,
+  ...(Platform.OS === 'ios' ? { animation: 'default' as const, fullScreenGestureEnabled: true, keyboardHandlingEnabled: true } : { animation: 'slide_from_right' as const }),
+});
+
 /** The app: one store (lib/store.ts), a stack of screens over the tabs, toasts on top. */
 export default function Root() {
   const scheme = useScheme();
@@ -70,10 +81,15 @@ export default function Root() {
         <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
         {/* A new theme fades in over the old background: no flash. */}
         <Animated.View entering={FadeIn.duration(240)} style={{ flex: 1, ...(Platform.OS === 'web' ? { maxWidth: 520, width: '100%', alignSelf: 'center' } : {}) }}>
-          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.bg }, animation: 'slide_from_right', gestureEnabled: true }}>
-            <Stack.Screen name="index" options={{ animation: 'none' }} />
-            <Stack.Screen name="pair" options={{ animation: 'fade' }} />
-            <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
+          <Stack screenOptions={stack()}>
+            <Stack.Screen name="index" options={{ animation: 'none', gestureEnabled: false }} />
+            <Stack.Screen name="pair" options={{ animation: 'fade', gestureEnabled: false }} />
+            <Stack.Screen name="(tabs)" options={{ animation: 'fade', gestureEnabled: false }} />
+            {/* Content that moves sideways (a terminal, code, the needs-you cards you swipe to answer): back is the edge swipe only, so a swipe moves the content. */}
+            <Stack.Screen name="terminal" options={{ fullScreenGestureEnabled: false }} />
+            <Stack.Screen name="source" options={{ fullScreenGestureEnabled: false }} />
+            <Stack.Screen name="needs" options={{ fullScreenGestureEnabled: false }} />
+            <Stack.Screen name="sentinel/[id]" options={{ fullScreenGestureEnabled: false }} />
             <Stack.Screen name="ask" options={{ presentation: 'transparentModal', animation: 'none', contentStyle: { backgroundColor: 'transparent' } }} />
             <Stack.Screen name="viewer" options={{ presentation: 'transparentModal', animation: 'none', contentStyle: { backgroundColor: 'transparent' } }} />
             <Stack.Screen name="need/[id]" options={{ presentation: 'transparentModal', animation: 'none', contentStyle: { backgroundColor: 'transparent' } }} />

@@ -1,9 +1,10 @@
 import { type Criterion, criteria, criterionLine } from '../board/criteria.js';
 import { type BoardState, STATUS_INFO, filterIssues } from '../board/model.js';
-import { AUTONOMY_INFO, type Plan, type PlanBody, type ReviewFinding, TESTS_AT_INFO, diffBodies, planAutonomy, planPlaces, planProjects, milestoneDeps, shownBody } from './model.js';
+import { AUTONOMY_INFO, type MilestoneAway, type Plan, type PlanBody, type ReviewFinding, TESTS_AT_INFO, diffBodies, planAutonomy, planPlaces, planProjects, milestoneDeps, personDecisions, shownBody } from './model.js';
 import { coherenceWarnings } from './coherence.js';
 import { milestoneTimeFacts, planTimeLine, taskTimeFacts } from './times.js';
-import { type MilestoneView, type PlanView, type TaskView, agentTasks, overlaps } from './progress.js';
+import { type MilestoneView, type PlanView, type TaskView, agentTasks, overlaps, proposedWords } from './progress.js';
+import type { TaskPulse } from './watchdog.js';
 
 /**
  * Plans in Claude's words: how to plan (in the plan's conversation, with the user's planning
@@ -26,6 +27,17 @@ const STATE_WORDS: Readonly<Record<TaskView['state'], string>> = {
   canceled: 'canceled',
   missing: 'its task was deleted',
 };
+
+/**
+ * A task's state as plan_get and plan_start_task say it (BLG-1511): with who has it (its milestone's
+ * agent took it up, or has it next) and, while it asks, the question the user hasn't answered yet.
+ */
+export function taskStateWords(t: TaskView): string {
+  const words = t.state === 'ready' && t.queued ? 'handed to its milestone’s agent, next in its order' : STATE_WORDS[t.state];
+  const picked = t.pickedUp ? ' (its milestone’s agent took it up)' : '';
+  const asked = t.state === 'asking' && t.question ? `: “${t.question.replace(/\s+/g, ' ').slice(0, 300)}”` : '';
+  return `${words}${picked}${asked}`;
+}
 
 const MILESTONE_WORDS: Readonly<Record<MilestoneView['state'], string>> = {
   draft: 'draft',
@@ -129,6 +141,7 @@ export function taskTestsNote(plan: Pick<Plan, 'testsAt'>): string {
     'Tests: write the tests this task needs. Run only typecheck and the unit-test files you added or changed (for example',
     '`npx vitest run tests/that.test.ts`), not the e2e or the full suites: ' +
       (plan.testsAt === 'end' ? 'this plan runs those once, in its final step.' : 'they run once per milestone, at its check, on the combined work.'),
+    'A full unit or e2e run you did make anyway: record it with task_attach_proof (kind text), one line each for commit: (the full hash), command:, counts: and exit:. The check reads it for that exact commit instead of running the suite again.',
     UNDER_LOAD,
   ].join('\n');
 }
@@ -151,14 +164,127 @@ export const WAIT_IN_TURN =
 
 /** What a milestone's check runs, by the plan's test timing (and whether it's the last milestone). */
 export function checkTestsNote(plan: Pick<Plan, 'testsAt'>, last: boolean): string {
-  if (plan.testsAt === 'end' && !last) return 'This plan runs its test suites only at the end: don\'t run them for this check. Check by reading the code, the diffs, the tests the tasks wrote and their typecheck.';
+  if (!runsSuites(plan, last)) return 'This plan runs its test suites only at the end: don\'t run them for this check. Check by reading the code, the diffs, the tests the tasks wrote and their typecheck.';
   return [
     WAIT_IN_TURN,
-    last && plan.testsAt === 'end' ? 'This is the final step: run every test now, once, on the plan\'s combined work: typecheck, the full unit suite and the e2e.' : 'Run the full unit suite and the e2e once for this milestone, on its combined work (not per task): typecheck, the full unit suite, the e2e.',
-    'Combine the tasks\' branches in one temporary worktree (git worktree add --detach, then merge each branch), run there, and remove it after.',
+    last && plan.testsAt === 'end' ? 'This is the final step: the whole suites run now, once, on the plan\'s combined work: the full unit suite and the e2e.' : 'The whole suites run once for this milestone, on its combined work (not per task): the full unit suite and the e2e.',
+    'Combine the tasks\' branches in one temporary worktree (git worktree add --detach, then merge each branch) and run there.',
+    'Keep that worktree while the check fails, and give its path (worktree) and the commit you checked (commit) to plan_gate: a re-check reuses it and its installed packages. Remove it once the check passes.',
+    LONG_SUITES,
     PROJECT_SUITES,
     UNDER_LOAD,
   ].join('\n');
+}
+
+/** A background command is stopped at 2 hours (an e2e run stopped at test 548 of 712): long suites go in shards. */
+const LONG_SUITES = 'A background command is stopped after 2 hours. Run a long suite in shards that each end well under that (Playwright and vitest take --shard=1/4, 2/4…), and add their counts up.';
+
+/** Whether this check runs whole suites (a plan that tests at the end runs them only in its last milestone). */
+const runsSuites = (plan: Pick<Plan, 'testsAt'>, last: boolean): boolean => plan.testsAt !== 'end' || last;
+
+/**
+ * The order a check goes in: what costs seconds first, whole suites last, so a failure found in the
+ * first minute stops it before hours of suites (B2-125).
+ */
+export const CHECK_ORDER = [
+  { step: 'state', text: 'Where the work is: each task\'s branch or changeset there, merged (or pushed) where its criteria say, nothing left uncommitted.' },
+  { step: 'files', text: 'Files, reports and proof that must exist.' },
+  { step: 'typecheck', text: 'Typecheck (or the project\'s build check).' },
+  { step: 'named', text: 'The test files the tasks named, added or changed.' },
+  { step: 'ui', text: 'The UI proof: screenshots, the app doing it.' },
+  { step: 'suites', text: 'Whole suites, last: the full unit suite, then the e2e.' },
+] as const;
+export type CheckStep = (typeof CHECK_ORDER)[number]['step'];
+
+/** A full suite run a task recorded as a text proof (task_attach_proof): `commit:`, `command:`, `counts:` and `exit:` lines. */
+export interface SuiteRun {
+  readonly task: string;
+  readonly commit: string;
+  readonly command: string;
+  readonly counts?: string;
+  readonly exit: number;
+}
+
+/** The record in a proof's text, when it is one. */
+export function suiteRunOf(task: string, body: string): SuiteRun | undefined {
+  const field = (k: string): string | undefined => new RegExp(`^[\\s*-]*${k}\\s*:\\s*(.+?)\\s*$`, 'im').exec(body)?.[1]?.replace(/^`|`$/g, '');
+  const commit = field('commit');
+  const command = field('command');
+  const exit = field('exit(?: code)?');
+  if (!commit || !/^[0-9a-f]{7,64}$/i.test(commit) || !command || !exit || !/^-?\d+$/.test(exit)) return undefined;
+  const counts = field('counts');
+  return { task, commit, command, exit: Number(exit), ...(counts ? { counts } : {}) };
+}
+
+/** The same commit, one of them perhaps written short. */
+export const sameCommit = (a: string, b: string): boolean => {
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()];
+  return x.length >= 7 && y.length >= 7 && (x.startsWith(y) || y.startsWith(x));
+};
+
+/** What a milestone's check is given: its steps in order, the check before it (a re-check), and the suite runs recorded for the commit it checks. */
+export interface CheckInputs {
+  readonly order: readonly CheckStep[];
+  readonly earlier?: MilestoneView['run']['earlier'];
+  /** Recorded on exactly `commit`: read and spot-checked, not run again. A record for another commit isn't here. */
+  readonly runs: readonly SuiteRun[];
+  readonly commit?: string;
+}
+
+/** The one branch a milestone's work is on (its agent's, or its only task branch), and its repo: the commit its check is of. */
+export function checkedBranch(m: MilestoneView): { readonly projectId: string; readonly branch: string } | undefined {
+  const issues = m.tasks.flatMap((t) => (t.state !== 'canceled' && t.issue?.branch ? [t.issue] : []));
+  const branch = m.agent?.branch ?? m.run.agent?.branch ?? (new Set(issues.map((i) => i.branch)).size === 1 ? issues[0]!.branch : undefined);
+  // The agent's repo is its first task's (its other repos are "along" ones).
+  const projectId = issues.find((i) => i.branch === branch)?.projectId ?? m.tasks.find((t) => t.task.id === m.run.agent?.tasks[0])?.issue?.projectId;
+  return branch && projectId ? { projectId, branch } : undefined;
+}
+
+export function checkInputs(view: PlanView, m: MilestoneView, commit?: string): CheckInputs {
+  const suites = runsSuites(view.plan, m.index === view.milestones.length - 1);
+  const runs = commit
+    ? m.tasks.flatMap((t) => (t.issue?.proof ?? []).flatMap((p) => (p.body ? [suiteRunOf(t.issue!.key, p.body)] : [])).filter((r): r is SuiteRun => Boolean(r && sameCommit(r.commit, commit))))
+    : [];
+  return {
+    order: CHECK_ORDER.map((c) => c.step).filter((s) => suites || s !== 'suites'),
+    ...(m.run.earlier ? { earlier: m.run.earlier } : {}),
+    runs: suites ? runs : [],
+    ...(commit ? { commit } : {}),
+  };
+}
+
+/** The lines of a check that the inputs make: its order, stopping at the first failure, the re-check, the recorded runs. */
+function checkHowLines(inputs: CheckInputs): string[] {
+  const steps = inputs.order.map((s) => CHECK_ORDER.find((c) => c.step === s)!);
+  const e = inputs.earlier;
+  return [
+    'Check in this order, cheap first and whole suites last:',
+    ...steps.map((c, i) => `${i + 1}. ${c.text}`),
+    'Stop at the first criterion that fails: record the fail with plan_gate at once. Name what failed, and list each criterion you did not check.',
+    'Never start a long suite once a failure is known.',
+    ...(inputs.commit ? [`The work you check is at commit ${inputs.commit}.`] : []),
+    ...(inputs.runs.length
+      ? [
+          '',
+          'These full suite runs were recorded on that exact commit. Read them; do not run those suites again.',
+          'Spot-check each one: run a few of its tests, and check that its counts and exit code are what a pass needs.',
+          ...inputs.runs.map((r) => `- ${r.task}: \`${r.command}\`${r.counts ? `, ${r.counts}` : ''}, exit ${r.exit}`),
+        ]
+      : []),
+    ...(e
+      ? [
+          '',
+          `This is a re-check. The check before it ${e.verdict === 'pass' ? 'passed' : 'failed'}${e.commit ? ` on commit ${e.commit}` : ''}. Its notes:`,
+          e.notes.trim(),
+          '',
+          'Check again only the criteria it failed or did not check.',
+          e.commit
+            ? `For the ones it passed, run only what the commits since ${e.commit} touch (git diff --name-only ${e.commit} HEAD): the tests of those files, not the whole suites.`
+            : 'It named no commit: for the ones it passed, run only the tests of the files the fix tasks changed.',
+          e.worktree ? `Its worktree was ${e.worktree}: if it is still there, reuse it and its installed packages (bring it to the new work) instead of making a new one.` : '',
+        ]
+      : []),
+  ];
 }
 
 /** Planning (a draft, or changes to an approved plan): in the plan's home conversation. */
@@ -259,7 +385,7 @@ export function headBrief(view: PlanView): string {
     '  plan_message_task (or the user) gets it going again with what to do instead.',
     '- plan_pause: pause the whole plan (nothing new starts) or resume it, when the user asks.',
     '- plan_gate: record a milestone\'s check yourself (when the user asks you to check it), pass or fail with notes per criterion.',
-    `  Check for real: read the tasks\' briefs, handoffs and proof, and their diffs (git diff ${plan.branch ?? 'main'}...branch).`,
+    `  Check for real: read the tasks\' briefs, handoffs and proof, and their diffs (${diffHow(plan.branch)}).`,
     plan.branch ? `- The plan's work collects on ${plan.branch}: tasks start from it, a passed milestone's branches merge into it, and it reaches main as one pull request at the end${planProjects(plan).length > 1 ? ' in each repo it works in (the branch has the same name in every one)' : ''} (no PR per task or milestone).` : '',
     '- plan_update: change the plan (new tasks to fix what failed, a re-cut). The user approves changes',
     '  unless the plan runs on autopilot.',
@@ -280,12 +406,21 @@ export function headBrief(view: PlanView): string {
     .join('\n');
 }
 
+/** A checker's step in a few words, after "at work now" (none while it's between steps or asking). */
+const pulseStep = (p: TaskPulse): string => (p.kind === 'working' || p.kind === 'command' ? (p.step ? `: ${clip(p.step, 120)}` : '') : p.kind === 'waiting' ? ': it asks you something' : '');
+
 /**
  * A plan as plan_get shows it: milestones, tasks with ids and states, and what changed if a draft
  * waits; with when each thing happened (UTC, and how long ago from `now`), so a stuck task reads
  * differently from one that just started and two read-backs can be put in order. `projects`: the
  * user's, to name where each task runs.
  */
+/** Where a milestone is built, for plan_get (BLG-1559). */
+const awayWords = (runsOn: string | undefined, away: MilestoneAway | undefined): string => {
+  if (away) return ` · ${away.state === 'waiting' || away.offline ? `waits for ${away.name}` : away.state === 'home' ? `built on ${away.name}` : away.state === 'refused' ? `can’t come home from ${away.name}: ${away.refused}` : `at work on ${away.name}`}`;
+  return runsOn ? ` · runs on ${runsOn}` : '';
+};
+
 export function describePlan(view: PlanView, now = Date.now(), projects: readonly PlanProject[] = []): string {
   const plan = view.plan;
   const body = shownBody(plan);
@@ -301,9 +436,11 @@ export function describePlan(view: PlanView, now = Date.now(), projects: readonl
   const titleOf = new Map(body.milestones.map((m) => [m.id, m.title]));
   body.milestones.forEach((m, i) => {
     const mv = view.milestones.find((x) => x.milestone.id === m.id);
-    lines.push('', `## ${i + 1}. ${m.title} [id ${m.id}]${mv && plan.body ? ` — ${MILESTONE_WORDS[mv.state]}` : ''}${m.autonomy ? ` · ${m.autonomy}` : ''}`);
+    lines.push('', `## ${i + 1}. ${m.title} [id ${m.id}]${mv && plan.body ? ` — ${MILESTONE_WORDS[mv.state]}${milestoneAsks(mv)}` : ''}${m.autonomy ? ` · ${m.autonomy}` : ''}${m.agent ? ` · builder ${m.agent.runtime}${m.agent.model ? `/${m.agent.model}` : ''}` : ''}${awayWords(m.runsOn, mv?.run.away)}`);
     lines.push(runsWith(body, m.id, titleOf));
-    const when = plan.body ? milestoneTimeFacts(mv?.run, now) : [];
+    // Being checked says whether a checker is really at work, so "why is it stopped" is answered from facts.
+    const checker = mv?.state === 'checking' && mv.run.checker ? [mv.checkerNow ? `its checker is at work now${pulseStep(mv.checkerNow)}` : 'no checker is at work now (Beluga moves a quiet check on by itself)'] : [];
+    const when = plan.body ? [...milestoneTimeFacts(mv?.run, now), ...checker] : [];
     if (when.length) lines.push(`Times: ${when.join(' · ')}`);
     if (m.goal) lines.push(m.goal);
     if (m.criteria.length) lines.push('Pass criteria:', ...m.criteria.map((c) => `- ${c}`));
@@ -311,7 +448,7 @@ export function describePlan(view: PlanView, now = Date.now(), projects: readonl
     for (const t of m.tasks) {
       const tv = plan.draft ? undefined : live.get(t.id);
       const facts = [
-        tv ? STATE_WORDS[tv.state] : undefined,
+        tv ? taskStateWords(tv) : undefined,
         tv?.issue?.key,
         ...(tv ? taskTimeFacts(tv.issue, tv.pulse, now) : []),
         t.estimate ? `${t.estimate} pts` : undefined,
@@ -324,11 +461,19 @@ export function describePlan(view: PlanView, now = Date.now(), projects: readonl
       lines.push(`- [${t.id}] ${t.title}${facts.length ? ` (${facts.join(' · ')})` : ''}`);
       if (t.touches?.length) lines.push(`  touches: ${t.touches.join(', ')}`);
     }
+    if (mv?.proposed?.length) lines.push(`Proposed by its task agents, open until added (plan_update add_task with issue) or closed: ${proposedWords(mv.proposed, (id) => live.get(id)?.issue?.key ?? id)}.`);
   });
   // The cheap checks, here too: the draft as a whole (what a change just did is said by plan_update).
   const warnings = plan.draft ? coherenceWarnings(plan.draft) : [];
   if (warnings.length) lines.push('', 'Warnings (fix them, or say why they are fine):', ...warnings.map((w) => `- ${w}`));
   return lines.filter((l) => l !== '').join('\n');
+}
+
+/** “ · its agent waits for the user's answer on BLG-12”: a milestone whose Claude asks (BLG-1511). */
+function milestoneAsks(mv: MilestoneView): string {
+  if (mv.agentNow?.kind !== 'waiting') return '';
+  const on = mv.tasks.find((t) => t.state === 'asking' && t.worktree === mv.agent?.worktree);
+  return ` · its agent waits for the user's answer${on?.issue ? ` on ${on.issue.key}` : ''}`;
 }
 
 /** When a milestone runs: "after …" what it depends on, or "runs alongside …" the others (said or inferred). */
@@ -375,7 +520,7 @@ export function criteriaNeedCheck(view: PlanView, m: MilestoneView): boolean {
  * Check a finished milestone. `checker`: asked of the milestone's own checker (a fresh Claude in a
  * conversation of its own, see pilot.ts), which records the verdict; the head Claude adds fix tasks.
  */
-export function checkPrompt(view: PlanView, m: MilestoneView, opts: { readonly checker?: boolean } = {}): string {
+export function checkPrompt(view: PlanView, m: MilestoneView, opts: { readonly checker?: boolean; readonly commit?: string } = {}): string {
   const last = m.index === view.milestones.length - 1;
   const fix = opts.checker ? 'say in the notes what fix it needs (the plan\'s Claude adds the fix task)' : 'add a fix task for it with plan_update (name the criterion in its goal)';
   const tasks = m.tasks.flatMap((t) => [
@@ -383,6 +528,7 @@ export function checkPrompt(view: PlanView, m: MilestoneView, opts: { readonly c
     ...taskCriteria(t).map(checkLine),
   ]);
   const deferred = last ? deferredItems(view) : [];
+  const decided = personDecisions(view.plan).slice(-12);
   return [
     ...(opts.checker
       ? [
@@ -411,6 +557,17 @@ export function checkPrompt(view: PlanView, m: MilestoneView, opts: { readonly c
           `check and ${fix}. Don't pass while one is still deferred.`,
         ]
       : []),
+    ...(decided.length
+      ? [
+          '',
+          'Settled by a person, in the plan\'s decision tasks (their answer is the proof):',
+          ...decided.map((d) => `- ${d.task}, decided by ${d.by}: ${clip(d.text, 400)}`),
+          'A criterion one of these settles is settled: tick it with task_brief_edit, citing the decision and who made it.',
+          'Don\'t fail on it, and run nothing to prove it again.',
+        ]
+      : []),
+    '',
+    ...checkHowLines(checkInputs(view, m, opts.commit)),
     '',
     checkTestsNote(view.plan, last),
     'Then call plan_gate with pass or fail and notes that say,',
@@ -437,6 +594,27 @@ export function checkFailedPrompt(title: string, notes: string, autopilot: boole
     .join('\n');
 }
 
+/** An agent working a plan's task opened a task for something it found (B2-127): the head agent adds it to the plan, or says why not. */
+export function proposedPrompt(p: { readonly key: string; readonly title: string; readonly brief: Partial<Record<string, string>>; readonly by: string; readonly milestone?: { readonly id: string; readonly title: string }; readonly autopilot: boolean }): string {
+  const part = (name: string, text: string | undefined): string => (text?.trim() ? `${name}: ${clip(text.trim(), 1200)}` : '');
+  return [
+    `The agent working on ${p.by} proposed a new task for this plan${p.milestone ? `, in milestone “${p.milestone.title}” [id ${p.milestone.id}]` : ''}: ${p.key} “${p.title}”.`,
+    part('Goal', p.brief.goal),
+    part('Done means', p.brief.acceptance),
+    part('Context', p.brief.context),
+    '',
+    `Add it to the plan with plan_update: add_task with issue "${p.key}"${p.milestone ? ` in milestone "${p.milestone.id}"` : ''} (or a later milestone if it can wait), with blocked_by where it must come after another task.`,
+    p.autopilot ? 'The plan runs on Autopilot: it applies at once. Decide yourself; don\'t ask the user.' : 'The user approves it in the plan.',
+    `If it doesn't belong in this plan, say why in one line and take it off with task_update (key ${p.key}, status canceled; backlog still counts as open): its milestone counts it as open until it is in the plan or closed.`,
+  ]
+    .filter((l, i, all) => l !== '' || all[i - 1] !== '')
+    .join('\n');
+}
+
+/** What a plan's task agent does with a fix too big for its own task (B2-127). */
+export const PROPOSE =
+  'Found something that needs a fix too big for your task (a bug elsewhere, a missing piece)? Open it with task_create (title, goal, acceptance): it goes to the plan\'s agent as your proposal, to add to the plan. Then go on with your own task; don\'t do that work or wait for it.';
+
 /** The plan went quiet with Claude's work left: the head Claude decides what moves it. */
 export function stuckPrompt(what: string, tried: readonly string[], autopilot: boolean): string {
   return [
@@ -460,7 +638,7 @@ export function checkerBrief(view: PlanView, m: MilestoneView, along: readonly A
     `This conversation checks milestone “${m.milestone.title}” [id ${m.milestone.id}] of the plan “${view.plan.body?.title ?? 'plan'}” in Beluga's Plans.`,
     'You are not the Claude that wrote its code, nor the one running the plan: check what is there, independently.',
     'plan_get shows the plan; plan_gate records your verdict on this milestone. Change no code and commit nothing.',
-    view.plan.branch ? `The plan's work collects on ${view.plan.branch}; diff a task against it (git diff ${view.plan.branch}...branch).` : '',
+    view.plan.branch ? `The plan's work collects on ${view.plan.branch}; diff a task against it (${diffHow(view.plan.branch)}).` : '',
     along.length ? `This milestone also has work in other projects: check each one there too, with that project's own tests and checks (read only):\n${alongLines(along).join('\n')}` : '',
     'Always end a turn with plan_gate, never by asking the user how to go on.',
     WAIT_IN_TURN,
@@ -471,18 +649,22 @@ export function checkerBrief(view: PlanView, m: MilestoneView, along: readonly A
 }
 
 /** A check's turn ended without a verdict: asked once more for it. */
-export function checkNudgePrompt(title: string): string {
+export function checkNudgePrompt(title: string, cutOff = false): string {
   return [
-    `Your turn ended without a verdict on milestone “${title}”, so the plan is waiting on it.`,
+    cutOff ? `Beluga stopped while you were checking milestone “${title}”. Go on with the check from where you were.` : `Your turn ended without a verdict on milestone “${title}”, so the plan is waiting on it.`,
     'Record it now with plan_gate: pass, or fail with what is missing per criterion. Whatever you couldn\'t check',
     'goes in the notes. Don\'t wait for the user.',
   ].join('\n');
 }
 
+/** How a conflict fix-up ends: Beluga commits the merge (git), or checks it in (Plastic, where cm is off limits too). */
+const fixEnds = (c: { readonly plastic?: boolean }): string =>
+  c.plastic ? "Change nothing else, and don't run git or cm: when no markers are left, Beluga checks the merge in," : "Change nothing else, and don't run git: when no markers are left, Beluga commits the merge,";
+
 /** A task's start couldn't be combined from the branches it builds on: the head Claude fixes the conflict. */
-export function fixupPrompt(key: string, title: string, from: readonly string[], c: { readonly dir: string; readonly merging: string; readonly files: readonly string[] }): string {
+export function fixupPrompt(key: string, title: string, from: readonly string[], c: { readonly dir: string; readonly merging: string; readonly files: readonly string[]; readonly plastic?: boolean }): string {
   return [
-    `${key} “${title}” builds on ${from.join(' and ')}, which aren't merged yet, so Beluga is combining their branches into its start. Merging ${c.merging} conflicted, in a hidden worktree only for this:`,
+    `${key} “${title}” builds on ${from.join(' and ')}, which aren't merged yet, so Beluga is combining their branches into its start. Merging ${c.merging} conflicted, in a hidden ${c.plastic ? 'Plastic workspace' : 'worktree'} only for this:`,
     '',
     c.dir,
     '',
@@ -490,14 +672,14 @@ export function fixupPrompt(key: string, title: string, from: readonly string[],
     ...c.files.map((f) => `- ${f}`),
     '',
     'Fix each conflict there with Read and Edit, by its full path: keep what both tasks meant (read their briefs with task_get if you need to), and remove every conflict marker.',
-    "Change nothing else, and don't run git: when no markers are left, Beluga commits the merge, finishes combining and starts the task by itself. End your turn with one short line.",
+    `${fixEnds(c)} finishes combining and starts the task by itself. End your turn with one short line.`,
   ].join('\n');
 }
 
 /** A passed milestone's merge into the plan's branch conflicted: the head Claude fixes it there. */
-export function mergeFixupPrompt(milestone: string, branch: string, key: string, c: { readonly dir: string; readonly merging: string; readonly files: readonly string[] }): string {
+export function mergeFixupPrompt(milestone: string, branch: string, key: string, c: { readonly dir: string; readonly merging: string; readonly files: readonly string[]; readonly plastic?: boolean }): string {
   return [
-    `Milestone “${milestone}” passed, so Beluga is merging its tasks' branches into the plan's branch ${branch}. Merging ${key} (${c.merging}) conflicted, in a worktree only for this:`,
+    `Milestone “${milestone}” passed, so Beluga is merging its tasks' branches into the plan's branch ${branch}. Merging ${key} (${c.merging}) conflicted, in a ${c.plastic ? 'Plastic workspace' : 'worktree'} only for this:`,
     '',
     c.dir,
     '',
@@ -505,7 +687,7 @@ export function mergeFixupPrompt(milestone: string, branch: string, key: string,
     ...c.files.map((f) => `- ${f}`),
     '',
     'Fix each conflict there with Read and Edit, by its full path: keep what both sides meant (read the tasks\' briefs with task_get if you need to), and remove every conflict marker.',
-    "Change nothing else, and don't run git: when no markers are left, Beluga commits the merge, merges the rest and passes the milestone by itself. End your turn with one short line.",
+    `${fixEnds(c)} merges the rest and passes the milestone by itself. End your turn with one short line.`,
   ].join('\n');
 }
 
@@ -550,6 +732,7 @@ export function workerNote(view: PlanView, taskId: string): string {
     'task_update with status in_review: that tells the plan this task is finished. One you can\'t make true here',
     'gets a short reason on its own line instead ("- [ ] … — deferred: suites run at the end of the plan", or',
     '"— not done: why"): task_update refuses in_review while one is neither. Ask the user only what you must.',
+    PROPOSE,
     ASK_YOU,
   ]
     .filter(Boolean)
@@ -582,11 +765,15 @@ function taskBlock(t: TaskView, i: number, view: PlanView, full: boolean): strin
 
 const FINISHED_WORDS: ReadonlySet<TaskView['state']> = new Set(['review', 'planned', 'done', 'canceled', 'missing']);
 
+/** How to read a task's change against the plan's branch: git's way, or cm's on a Plastic project (its branches start with "/"), where no git is ever asked for (B2-98). */
+export const diffHow = (planBranch: string | undefined): string =>
+  planBranch?.startsWith('/') ? 'cm diff br:<its branch> --integration lists the files, cm patch br:<its branch> --integration shows the lines; never git' : `git diff ${planBranch ?? 'main'}...branch`;
+
 /** How a milestone's Claude works: fast, one task at a time, each one moved along on the board. */
 function milestoneHow(plan: Plan, only: boolean): string[] {
   return [
     'How to work (fast):',
-    '- The briefs, the files they name and `git log -5` are your map. Read only what a task touches; don\'t survey the codebase,',
+    `- The briefs${plan.branch?.startsWith('/') ? ' and the files they name' : ', the files they name and \`git log -5\`'} are your map. Read only what a task touches; don't survey the codebase,`,
     '  don\'t run broad searches "to understand the structure", and don\'t re-read what you read for an earlier task.',
     '- One task at a time, in the order above. For each: task_update with its key and status in_progress; make it work;',
     '  tick its criteria in its brief (task_brief_edit, section acceptance: "- [x]", or "- [ ] … — deferred: why" / "— not done: why");',
@@ -596,6 +783,7 @@ function milestoneHow(plan: Plan, only: boolean): string[] {
     `- ${taskTestsNote(plan).split('\n').join(' ')}`,
     '- No pull requests, no merging: this branch is merged into the plan when the milestone passes.',
     '- A task only the user can do or decide: do the tasks that don\'t need it first, then ask for it. ' + ASK_YOU,
+    `- ${PROPOSE}`,
     only ? '- The user starts each task of this milestone: do only the task(s) you were given, then end your turn.' : '- When your last task is In Review, end your turn with one line per task.',
   ];
 }

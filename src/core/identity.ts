@@ -2,11 +2,11 @@ import type { KeyObject } from 'node:crypto';
 import type { Identity } from '../net/crypto.js';
 
 /**
- * Who this install is on the network, as the parts that may change hands read it (BLG-796): the
- * device set, the companion and the friends network. Making a computer your Always On moves your
- * identity there; the daemon that gave it away goes on with a stand-in key of its own, and the one
- * that took it becomes you, both without a restart. Each part reads `identity` when it needs it, so
- * a swap reaches all of them at once; the friends network is restarted around it (always-on.ts).
+ * identity.json as the parts that follow it read it: the device set, the companion and the friends
+ * network (which goes online with the account's key, machines/net-start.ts). Signing in, out or into
+ * another account (account/engine.ts) and a copy's choice (machines/copy-choice.ts) swap it while
+ * Beluga runs. Each part reads `identity` when it needs it, so a swap reaches all of them at once;
+ * the friends network is restarted around it.
  *
  * Rooms keep the key they joined with: their hub checked it once, at the door.
  */

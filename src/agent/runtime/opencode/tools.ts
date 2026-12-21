@@ -38,6 +38,20 @@ export function belugaTool(name: string, suites: readonly string[]): string | un
   return suite ? `mcp__${suite}__${name.slice(suite.length + 1)}` : undefined;
 }
 
+/** OpenCode 2's new names for OpenCode 1's tools (its acp/tool.ts V1Aliases, the other way). */
+const V2_NAMES: Readonly<Record<string, string>> = { shell: 'bash', subagent: 'task' };
+
+/**
+ * A call's tool id, as OpenCode 1 named it. OpenCode 2 says it in `name` and puts the command in the
+ * title; OpenCode 1 says it in the first title. A shell call seen only by its kind is `bash`.
+ */
+export function openCodeTool(call: Pick<ToolCall, 'name' | 'title' | 'kind'>): string {
+  const id = call.name?.toLowerCase();
+  if (id) return V2_NAMES[id] ?? id;
+  if (call.kind === 'execute') return 'bash';
+  return call.title ?? 'tool';
+}
+
 /**
  * One OpenCode tool call as Beluga's: its name (`tool`, the call's first title, OpenCode's tool id)
  * and its input in Claude Code's fields. Several for a patch (one Edit or Write per file).
@@ -57,8 +71,11 @@ export function belugaCalls(tool: string, raw: Record<string, unknown>, cwd: str
       const files = patchFiles(str(raw.patchText) ?? str(raw.patch) ?? str(raw.input) ?? '', cwd);
       return files.length ? files.map((f) => ({ name: f.kind === 'add' ? 'Write' : 'Edit', input: { file_path: f.file } })) : [{ name: 'Edit', input: { file_path: file ?? '' } }];
     }
-    case 'bash':
-      return [{ name: 'Bash', input: { command: str(raw.command) ?? '', ...(str(raw.description) ? { description: raw.description } : {}), ...(str(raw.workdir) ? { cwd: raw.workdir } : {}) } }];
+    case 'bash': {
+      // OpenCode 2 always sends the folder (`cwd`, the run's own when none was asked for) and says `background`.
+      const where = str(raw.workdir) ?? (str(raw.cwd) && path.resolve(cwd, String(raw.cwd)) !== path.resolve(cwd) ? str(raw.cwd) : undefined);
+      return [{ name: 'Bash', input: { command: str(raw.command) ?? str(raw.cmd) ?? '', ...(str(raw.description) ? { description: raw.description } : {}), ...(where ? { cwd: where } : {}), ...(raw.background === true ? { run_in_background: true } : {}) } }];
+    }
     case 'glob':
       return [{ name: 'Glob', input: { pattern: str(raw.pattern) ?? '*', path: abs(cwd, str(raw.path)) ?? cwd } }];
     case 'grep':
@@ -71,7 +88,7 @@ export function belugaCalls(tool: string, raw: Record<string, unknown>, cwd: str
     case 'codesearch':
       return [{ name: 'WebSearch', input: { query: str(raw.query) ?? '' } }];
     case 'task':
-      return [{ name: 'Task', input: { description: str(raw.description) ?? '', prompt: str(raw.prompt) ?? '', ...(str(raw.subagent_type) ? { subagent_type: raw.subagent_type } : {}) } }];
+      return [{ name: 'Task', input: { description: str(raw.description) ?? '', prompt: str(raw.prompt) ?? '', ...(str(raw.subagent_type) || str(raw.agent) ? { subagent_type: str(raw.subagent_type) ?? raw.agent } : {}) } }];
     case 'todowrite':
     case 'todoread':
       return [{ name: 'TodoWrite', input: { todos: Array.isArray(raw.todos) ? raw.todos.map((t: { content?: unknown; status?: unknown }) => ({ content: String(t?.content ?? ''), status: String(t?.status ?? 'pending'), activeForm: String(t?.content ?? '') })) : [] } }];

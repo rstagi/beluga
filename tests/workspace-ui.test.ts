@@ -228,3 +228,18 @@ describe('worktrees made by other tools', () => {
     expect(menu?.options[0]?.label).toBe('Remove 3 finished worktrees');
   });
 });
+
+describe('starting work in a project: a chat, its agent makes worktrees', () => {
+  it('the ⋯ menu offers New chat first, and a worktree with no chat after it', () => {
+    const ids = projectMenu(base(), 'p1')?.options.map((o) => o.id) ?? [];
+    expect(ids.indexOf('p-chat')).toBeLessThan(ids.indexOf('p-worktree'));
+    expect(projectMenu(base(), 'p1')?.options.find((o) => o.id === 'p-worktree')?.label).toBe('New worktree (no chat)…');
+  });
+
+  it('a project’s row has no New worktree button, only New chat and ⋯', () => {
+    const rows = projectsModel(base(), new Set(), 0, 60);
+    const actions = JSON.stringify(rows);
+    expect(actions).not.toContain('"new_worktree"');
+    expect(actions).toContain('"new_chat"');
+  });
+});

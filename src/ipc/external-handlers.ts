@@ -34,6 +34,14 @@ function projectIdOf(s: Session, idOrName: string): string {
   const project = s.store.getState().projects.find((p) => p.root && (p.id === idOrName || p.name === idOrName));
   if (idOrName === STANDALONE_CHATS && project) throw new Error(`A project is called ${idOrName}, the same word as your chats with no project. Give its id.`);
   if (idOrName === STANDALONE_CHATS) return STANDALONE_CHATS;
-  if (!project) throw new Error(`No project called ${idOrName}`);
+  if (!project) throw new Error(`No project called ${idOrName}. ${projectChoices(s)}`);
   return project.id;
+}
+
+/** What --project may name instead, as the sentence after "No project called …". */
+function projectChoices(s: Session): string {
+  if (!s.store.getState().projectsLoaded) return 'Beluga is still loading its projects: try again in a minute.';
+  const names = s.store.getState().projects.filter((p) => p.root).map((p) => p.name);
+  const listed = names.length > 10 ? `${names.slice(0, 10).join(', ')} and ${names.length - 10} more` : names.join(', ');
+  return `${names.length ? `Your projects: ${listed}. ` : 'Beluga has no project yet: add one with `beluga project add <folder>`. '}\`${STANDALONE_CHATS}\` means your chats with no project.`;
 }

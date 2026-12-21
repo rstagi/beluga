@@ -56,7 +56,7 @@ function pair(opts: { old?: boolean } = {}) {
     if (!r.ok) throw new Error(r.error ?? 'Request failed');
     return reply as T;
   };
-  ownerSync = new FolderSync({ dispatch: (a) => ownerActions.push(a), request: ask, send: () => true, shares, selfId: () => OWNER, selfName: () => 'Kayra', nameOf: () => 'Bran', folders: () => [], trash: path.join(tmp, 'trash'), watch: false, settleMs: 0 });
+  ownerSync = new FolderSync({ dispatch: (a) => ownerActions.push(a), request: ask, send: () => true, shares, selfId: () => OWNER, selfName: () => 'Kayra', nameOf: () => 'Theo', folders: () => [], trash: path.join(tmp, 'trash'), watch: false, settleMs: 0 });
   const friendSync = new FolderSync({
     dispatch: () => undefined,
     request: ask,
@@ -67,7 +67,7 @@ function pair(opts: { old?: boolean } = {}) {
     },
     shares: new ShareService([]),
     selfId: () => FRIEND,
-    selfName: () => 'Bran',
+    selfName: () => 'Theo',
     nameOf: () => 'Kayra',
     folders: () => [{ owner: OWNER, ownerName: 'Kayra', share: SHARE, label: SHARE, sync: true }],
     trash: path.join(tmp, 'trash'),

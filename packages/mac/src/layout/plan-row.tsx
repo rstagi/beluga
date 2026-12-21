@@ -16,6 +16,8 @@ import { rememberPlanPlace, reopenPlan } from '../plans/use-plan-place.js';
 import { planRowSignal } from './attention-model.js';
 import { usePrefs } from '../lib/prefs.js';
 import { taskChatsItem } from './plan-task-chats.js';
+import { planWayOutItems } from '../plans/plan-way-out.js';
+import { planRequestCount } from '@beluga/core/triage/facts.js';
 import { DotMark, nameClass, signalClass } from './signal-marks.js';
 import { triageItems } from './row-triage-actions.js';
 import { ExtrasName, Row, type RowExtras } from './sidebar-parts.js';
@@ -33,7 +35,7 @@ import m from './signal.module.css';
  */
 export function PlanRow({ plan, indent, extras, tall }: { plan: Plan; indent: number; extras?: RowExtras; tall?: boolean }) {
   const view = usePlanView(plan)!;
-  const { open, openList, openWorktree } = usePlanActions();
+  const { open, openList, openWorktree, api, act } = usePlanActions();
   // The way you last saw it in the chats: its page, or its whole conversation (its right panel as it was).
   const reopen = (): void => reopenPlan(plan, { open, openWorktree });
   const uiPrefs = usePrefs();
@@ -63,6 +65,8 @@ export function PlanRow({ plan, indent, extras, tall }: { plan: Plan; indent: nu
     ...chatLinkItems(client.store.getState(), client, plan.home),
     ...triageItems(client.store.getState(), `plan:${plan.id}`, actions.run, client),
     ...(plan.status === 'active' ? [taskChatsItem(plan.id, uiPrefs)] : []),
+    // Pause, Clear Requests, Archive (BLG-75), as on its page.
+    ...planWayOutItems(plan, planRequestCount(client.store.getState(), plan.id), { api, act }).map((item, i) => (i === 0 ? { ...item, separate: true } : item)),
     { label: 'All Plans', separate: true, onSelect: () => openList(filedUnder(plan)) },
     ...(closeItem ? [closeItem] : []),
   ];

@@ -7,8 +7,7 @@ import { kindOf } from '../src/companion/device-crypto.js';
 import { DeviceBook, deviceId } from '../src/companion/devices.js';
 import { CompanionHost } from '../src/companion/host.js';
 import { Store, initialState } from '../src/core/store.js';
-import { networkElsewhere, whereabouts } from '../src/machines/always-on-state.js';
-import { standbyIdentity } from '../src/machines/identity-load.js';
+import { accountIdentity, standbyIdentity } from '../src/machines/identity-load.js';
 import { hasScreen } from '../src/machines/join.js';
 import { Machines } from '../src/machines/machines.js';
 import { generateIdentity } from '../src/net/crypto.js';
@@ -32,7 +31,7 @@ afterEach(async () => {
   for (const fn of cleanup.splice(0).reverse()) await fn();
 });
 
-async function install(name: string, screen: boolean) {
+async function install(name: string, screen: boolean, opts: { screenNow?: () => boolean; pollMs?: number } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'beluga-peer-pair-'));
   const identity = generateIdentity();
   const store = new Store(initialState('room'));
@@ -50,12 +49,12 @@ async function install(name: string, screen: boolean) {
     name: () => name,
     version: '0.9.0',
     platform: screen ? 'macos' : 'linux',
-    screen: () => screen,
+    screen: opts.screenNow ?? (() => screen),
     removePhone: (id) => void host.removeDevice(id),
     onChange: () => host.machinesChanged(),
     retryMs: 300,
     info: async () => ({ at: Date.now(), cpus: 4, loadPerCore: 0.5, memory: { freeGB: 6, totalGB: 16 }, agentsRunning: 0, runtimes: [], gh: 'signed_in' as const, mcp: [], projects: [] }),
-    pollMs: 60_000,
+    pollMs: opts.pollMs ?? 60_000,
   });
   host = new CompanionHost({
     identity,
@@ -106,11 +105,10 @@ describe('adding another Mac that has the app', () => {
     expect(studio.machines.set.isPeer).toBe(true);
     expect(air.machines.set.isPeer).toBe(true);
     expect(air.machines.set.owner().peerId).toBe(studio.identity.peerId);
-    // The new one keeps your identity as its standby copy, and shows your network through the one that added it.
+    // The new one keeps a copy of your identity, and runs your network with it as one more computer of yours (BLG-1486).
     expect(standbyIdentity(air.dir)?.peerId).toBe(studio.identity.peerId);
+    expect(accountIdentity(air.dir, air.identity)?.peerId).toBe(studio.identity.peerId);
     const studioId = deviceId(studio.machines.set.self()!);
-    expect(whereabouts(air.dir)).toMatchObject({ here: false, id: studioId, name: 'Studio' });
-    expect(networkElsewhere(air.dir)).toMatch(/Studio/);
 
     // Each lists the other, and each reaches the other over its own link.
     expect(studio.machines.list().map((m) => m.name)).toEqual(['Air']);
@@ -131,10 +129,36 @@ describe('adding another Mac that has the app', () => {
     const self = box.machines.set.self()!;
     expect(kindOf(self)).toBe('computer');
     expect(standbyIdentity(box.dir)).toBeUndefined();
-    expect(networkElsewhere(box.dir)).toBeUndefined();
+    // Not let on your network: it has no key of yours to go online with.
+    expect(accountIdentity(box.dir, box.identity)).toBeUndefined();
     // The one that added it stays a plain app: there is no other peer to drive it.
     expect(studio.machines.set.isPeer).toBe(false);
     expect(box.machines.mayDrive(studio.machines.set.self()!)).toBe(true);
+  }, 120_000);
+
+  // BLG-1409: a PC whose app Beluga didn't see (the exe name) joined as a computer; the link worked one way only.
+  it('makes a computer that turns out to have the app one of your devices, and each lists and drives the other', async () => {
+    const mac = await install('MacBook', true, { pollMs: 300 });
+    let hasApp = false;
+    const pc = await install('DESKTOP', false, { screenNow: () => hasApp });
+    await add(mac, pc);
+    expect(kindOf(pc.machines.set.self()!)).toBe('computer');
+    expect(pc.machines.list()).toEqual([]);
+
+    // Its app is seen now: the Mac's next ask hears so and signs it in again as a peer, with your identity as its standby copy.
+    hasApp = true;
+    await waitFor(() => pc.machines.set.isPeer && standbyIdentity(pc.dir) !== undefined && pc.machines.list().length === 1, 15_000);
+    expect(mac.machines.set.isPeer).toBe(true);
+    expect(standbyIdentity(pc.dir)?.peerId).toBe(mac.identity.peerId);
+    const macId = deviceId(mac.machines.set.self()!);
+
+    // Each lists the other in Your Computers, as a peer, and each may start work on the other.
+    expect(mac.machines.list()).toMatchObject([{ name: 'DESKTOP', peer: true }]);
+    expect(pc.machines.list()).toMatchObject([{ name: 'MacBook', peer: true }]);
+    expect(pc.machines.runOnDevice()).toMatchObject({ role: 'app', computers: [macId] });
+    expect(await pc.machines.reach(macId)).toBe(true);
+    expect(pc.machines.mayDrive(mac.machines.set.self()!)).toBe(true);
+    expect(mac.machines.mayDrive(pc.machines.set.self()!)).toBe(true);
   }, 120_000);
 });
 
@@ -147,6 +171,7 @@ describe('whether an install runs the app', () => {
     expect(hasScreen({}, 'darwin', (f) => f === '/h/Applications/Beluga.app', '/h')).toBe(true);
     expect(hasScreen({}, 'darwin', none, '/h')).toBe(false);
     expect(hasScreen({ LOCALAPPDATA: 'C:\\L' }, 'win32', (f) => f.endsWith('Beluga.exe'), '/h')).toBe(true);
+    expect(hasScreen({ LOCALAPPDATA: 'C:\\L' }, 'win32', (f) => f.endsWith('beluga-mac.exe'), '/h')).toBe(true);
     expect(hasScreen({}, 'linux', () => true, '/h')).toBe(false);
   });
 });

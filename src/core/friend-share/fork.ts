@@ -8,9 +8,13 @@ import { MAX_DOWNLOAD_BYTES } from '../../protocol.js';
 import { SCRATCH_DIR } from '../../shared/scratch-dir.js';
 import { parseDotenv, scanEnvFiles } from '../../workspaces/env.js';
 import { git } from '../../workspaces/git.js';
+import type { CmRunner } from '../../workspaces/plastic.js';
+import { shareableBranch } from '../../workspaces/plastic-tasks.js';
 import { isDenied } from '../shares.js';
+import { layPack, packPending } from './plastic-pack.js';
 import { CarryNote, type CarryPicks, FORK_NOTE, type ForkNote, NO_PICKS, plainLine } from '../../shared/fork-carry.js';
 import { packCarry, placeCarry } from './carry.js';
+import { tarCommand } from '../../shared/tar.js';
 
 /**
  * Forking a friend's worktree to your own Mac (BLG-312): a worktree of yours that starts where
@@ -45,28 +49,43 @@ const WORK_ENV = { GIT_AUTHOR_NAME: 'Beluga', GIT_AUTHOR_EMAIL: 'fork@beluga.loc
 
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 
+/**
+ * A Plastic task's fork (docs/plastic.md, Sharing): no commits travel, the friend's fork starts on
+ * the server at changeset `cs` of `branch`, under `base` (that task's branch began at `baseCs` of
+ * it), in repository `rep`; what wasn't checked in comes as the pending pack (`pending/`, and
+ * `deleted`).
+ */
+const PlasticPoint = z.object({
+  rep: z.string().min(1).max(300),
+  base: z.string().refine(shareableBranch),
+  baseCs: z.number().int().min(0),
+  cs: z.number().int().min(0),
+  deleted: z.array(z.string().max(1000)).max(20_000),
+});
+
 export const ForkMeta = z.object({
   v: z.literal(1),
   id: z.string().regex(/^[\w-]{1,40}$/),
   name: z.string().max(200),
   branch: z.string().max(200),
-  /** The branch's last commit, and the uncommitted work on top of it (when there's any). */
-  tip: sha,
+  /** The branch's last commit, and the uncommitted work on top of it (when there's any). None for a Plastic task's (`plastic`). */
+  tip: sha.optional(),
   work: sha.optional(),
+  plastic: PlasticPoint.optional(),
   /** Uncommitted files in `work`, files in Scratch. */
   changed: z.number().int().min(0),
   scratch: z.number().int().min(0),
   sessionId: z.string().regex(/^[\w-]{1,100}$/).optional(),
   /** What git ignores that came along (under `carry/`), and what stayed behind. A Mac from before BLG-1017 sends none. */
   carried: CarryNote.optional(),
-});
+}).refine((m) => Boolean(m.tip) !== Boolean(m.plastic), 'A fork starts at a commit or at a Plastic changeset');
 export type ForkMeta = z.infer<typeof ForkMeta>;
 
 export const ForkHistory = z.array(z.object({ from: z.string().max(120), text: z.string().max(100_000), ts: z.number().int().min(0), byAgent: z.boolean() })).max(5000);
 export type ForkHistory = z.infer<typeof ForkHistory>;
 
 const run = (cmd: string, args: readonly string[], cwd: string): Promise<void> =>
-  new Promise((resolve, reject) => execFile(cmd, [...args], { cwd, timeout: PACK_MS, maxBuffer: 8 * 1024 * 1024 }, (err, _out, stderr) => (err ? reject(new Error((stderr || err.message).trim())) : resolve())));
+  new Promise((resolve, reject) => execFile(cmd, [...args], { windowsHide: true, cwd, timeout: PACK_MS, maxBuffer: 8 * 1024 * 1024 }, (err, _out, stderr) => (err ? reject(new Error((stderr || err.message).trim())) : resolve())));
 
 /** How many bytes the files under `dir` take (no links followed). */
 async function sizeOf(dir: string): Promise<number> {
@@ -170,6 +189,8 @@ export interface PackInput {
   readonly carry?: CarryPicks;
   /** The friend may have the secrets the owner ticked ("Can fork with secrets", BLG-1019); else they stay behind. */
   readonly secrets?: boolean;
+  /** A Plastic task: where it is on the server (no git anywhere: its pending files go as a pack, nothing is carried). */
+  readonly plastic?: Omit<z.infer<typeof PlasticPoint>, 'deleted'> & { readonly cm: CmRunner };
 }
 
 /** Pack a worktree for a friend's fork. → `fork.tgz` in `out`, its size and what's in it. */
@@ -177,6 +198,11 @@ export async function packFork(input: PackInput): Promise<{ file: string; size: 
   const { dir, out } = input;
   const stage = path.join(out, 'stage');
   await fs.mkdir(stage, { recursive: true, mode: 0o700 });
+  if (input.plastic) {
+    const { cm, ...point } = input.plastic;
+    const pack = await packPending(cm, dir, path.join(stage, 'pending'));
+    return finishPack(input, stage, { v: 1, id: input.id, name: input.name.slice(0, 200), branch: input.branch.slice(0, 200), plastic: { ...point, deleted: [...pack.deleted] }, changed: pack.copied + pack.deleted.length, scratch: 0 });
+  }
   const tip = (await git(dir, ['rev-parse', 'HEAD'])).trim();
   const work = await snapshotWork(dir, tip);
   const refs = [`${REF}/${input.id}/tip`, ...(work.sha ? [`${REF}/${input.id}/work`] : [])];
@@ -191,18 +217,25 @@ export async function packFork(input: PackInput): Promise<{ file: string; size: 
   } finally {
     for (const r of refs) await git(dir, ['update-ref', '-d', r]).catch(() => undefined);
   }
+  return finishPack(input, stage, { v: 1, id: input.id, name: input.name.slice(0, 200), branch: input.branch.slice(0, 200), tip, ...(work.sha ? { work: work.sha } : {}), changed: work.changed, scratch: 0 });
+}
+
+/** The rest of a fork's pack, git's or Plastic's: Claude's session, Scratch, what's carried (git only), the conversation, packed. */
+async function finishPack(input: PackInput, stage: string, start: ForkMeta): Promise<{ file: string; size: number; meta: ForkMeta }> {
+  const { dir, out } = input;
   const session = input.sessionId ? await sessionText(dir, input.sessionId) : undefined;
   if (session) await fs.writeFile(path.join(stage, 'session.jsonl'), session, { mode: 0o600 });
   const scratch = existsSync(path.join(dir, SCRATCH_DIR)) ? await copyTree(path.join(dir, SCRATCH_DIR), path.join(stage, 'scratch')) : 0;
   // What's carried fits in what the pack has left (its commits, Scratch and session come first), with room to spare.
   const used = await sizeOf(stage);
   const picks = input.carry ?? NO_PICKS;
-  const carried = await packCarry(dir, input.secrets ? picks : { ...picks, secrets: [] }, stage, Math.max(0, MAX_DOWNLOAD_BYTES * 0.9 - used));
-  const meta: ForkMeta = { v: 1, id: input.id, name: input.name.slice(0, 200), branch: input.branch.slice(0, 200), tip, ...(work.sha ? { work: work.sha } : {}), changed: work.changed, scratch, ...(session && input.sessionId ? { sessionId: input.sessionId } : {}), carried };
+  // shortcut: a Plastic task carries nothing besides its pending files (what git ignores is git's list); read Plastic's ignore.conf if friends ask for it.
+  const carried = start.plastic ? undefined : await packCarry(dir, input.secrets ? picks : { ...picks, secrets: [] }, stage, Math.max(0, MAX_DOWNLOAD_BYTES * 0.9 - used));
+  const meta: ForkMeta = { ...start, scratch, ...(session && input.sessionId ? { sessionId: input.sessionId } : {}), ...(carried ? { carried } : {}) };
   await fs.writeFile(path.join(stage, 'history.json'), JSON.stringify(input.history));
   await fs.writeFile(path.join(stage, 'meta.json'), JSON.stringify(meta));
   const file = path.join(out, 'fork.tgz');
-  await run('tar', ['-czf', file, '-C', stage, '.'], out);
+  await run(tarCommand(), ['-czf', file, '-C', stage, '.'], out);
   await fs.rm(stage, { recursive: true, force: true });
   const size = (await fs.stat(file)).size;
   if (size > MAX_DOWNLOAD_BYTES) throw new Error('the worktree is too large to send this way');
@@ -221,6 +254,8 @@ export interface Unpacked {
   readonly history: ForkHistory;
 }
 
+export const FORK_UNREADABLE = 'What came over isn’t a fork this Beluga can read (update Beluga on both computers)';
+
 /** A fork's pack, opened in a folder of its own under `tmp` (removed by the caller). */
 export async function unpackFork(bytes: Buffer, tmp: string): Promise<Unpacked> {
   const dir = path.join(tmp, 'fork');
@@ -228,8 +263,11 @@ export async function unpackFork(bytes: Buffer, tmp: string): Promise<Unpacked> 
   const file = path.join(tmp, 'fork.tgz');
   await fs.writeFile(file, bytes, { mode: 0o600 });
   // tar keeps every name inside `dir` (no absolute paths, no ".."); links in it are never followed below.
-  await run('tar', ['-xzf', file, '-C', dir], tmp);
-  const meta = ForkMeta.parse(JSON.parse(await fs.readFile(path.join(dir, 'meta.json'), 'utf8')));
+  await run(tarCommand(), ['-xzf', file, '-C', dir], tmp);
+  const parsed = ForkMeta.safeParse(JSON.parse(await fs.readFile(path.join(dir, 'meta.json'), 'utf8')));
+  // A pack this Beluga can't read (a Plastic task's, from a newer one): said in words, not as a schema error.
+  if (!parsed.success) throw new Error(FORK_UNREADABLE);
+  const meta = parsed.data;
   const history = ForkHistory.parse(JSON.parse(await fs.readFile(path.join(dir, 'history.json'), 'utf8').catch(() => '[]')));
   return { dir, meta, history };
 }
@@ -237,12 +275,14 @@ export async function unpackFork(bytes: Buffer, tmp: string): Promise<Unpacked> 
 /** Bring a fork's commits into the repository at `root` and make `branch` at its tip. */
 export async function fetchFork(root: string, from: Unpacked, branch: string): Promise<void> {
   const { meta } = from;
+  if (!meta.tip) throw new Error('A Plastic task’s fork goes into a Plastic project');
+  const tip = meta.tip;
   const bundle = path.join(from.dir, 'fork.bundle');
   const has = (c: string): Promise<boolean> => git(root, ['cat-file', '-e', `${c}^{commit}`]).then(() => true, () => false);
   if (existsSync(bundle)) await git(root, ['fetch', '--quiet', '--no-tags', '--', bundle, `+${REF}/${meta.id}/*:${REF}/${meta.id}/*`], PACK_MS);
   try {
-    if (!(await has(meta.tip)) || (meta.work && !(await has(meta.work)))) throw new Error('its commits didn’t all come');
-    await git(root, ['branch', '--no-track', '--', branch, meta.tip]);
+    if (!(await has(tip)) || (meta.work && !(await has(meta.work)))) throw new Error('its commits didn’t all come');
+    await git(root, ['branch', '--no-track', '--', branch, tip]);
   } finally {
     for (const r of ['tip', 'work']) await git(root, ['update-ref', '-d', `${REF}/${meta.id}/${r}`]).catch(() => undefined);
   }
@@ -255,7 +295,8 @@ export async function fetchFork(root: string, from: Unpacked, branch: string): P
  */
 export async function placeFork(dir: string, from: Unpacked, owner = 'its owner'): Promise<ForkNote> {
   const { meta } = from;
-  if (meta.work) {
+  if (meta.plastic) layPack(path.join(from.dir, 'pending'), meta.plastic.deleted, dir);
+  else if (meta.work) {
     await git(dir, ['read-tree', '-m', '-u', 'HEAD', meta.work]);
     await git(dir, ['reset', '-q']);
   }

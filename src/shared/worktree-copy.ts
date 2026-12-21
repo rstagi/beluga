@@ -33,6 +33,8 @@ export interface RepoWeight {
   readonly trackedBytes: number;
   /** What else is in the main folder (caches, builds, data; not dependencies, which are reused on their own), once measured. */
   readonly ignoredBytes?: number;
+  /** Its dependencies (node_modules, venvs), which each worktree installs again where they can't be cloned; measured on Windows. */
+  readonly depBytes?: number;
   /** Space free where worktrees go. */
   readonly freeBytes: number;
   /** Whether worktrees can be cloned from the main folder here, and why not. */
@@ -53,6 +55,10 @@ export interface CopyChoice {
   readonly source: CopySource;
   /** What a new worktree gets now. */
   readonly use: CopyKind;
+  /** The project's git is kept outside its folder (side-git.ts): Turns isn't possible. */
+  readonly gitOutside?: boolean;
+  /** A Plastic project whose tasks use Plastic (plastic-tasks.ts): a full or a code-only workspace each, nothing else. */
+  readonly plastic?: boolean;
   /** Whether an instant copy can be made here at all. */
   readonly instantPossible: boolean;
   /** New tasks take turns in the main folder instead of getting worktrees (BLG-1068). */
@@ -73,6 +79,8 @@ export interface CopyChoice {
   /** A full copy fits in the space that's free. */
   readonly fullFits: boolean;
   readonly weight?: RepoWeight;
+  /** A Plastic project's files: all of them, how much is art, how many (the numbers in `why`). */
+  readonly plasticWeight?: { readonly bytes: number; readonly art: number; readonly files: number };
 }
 
 /** A per-task override: what this one worktree is made as (unset: the project's choice). */

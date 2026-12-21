@@ -87,6 +87,8 @@ test('a link in a terminal opens on a plain click and on a Ctrl/⌘-click', asyn
   if (await start.isVisible()) await start.click();
   await expect(term.locator('.xterm')).toBeVisible();
   await term.locator('.xterm').click();
+  // A long folder path makes the prompt several rows: start from an empty screen, so the two links never depend on how long the temp folder's path is on this computer.
+  await page.keyboard.type('clear\n');
   await page.keyboard.type('echo https://example.com/one\n');
   await page.keyboard.type('echo https://example.com/two\n');
   await expect.poll(() => termText(term), { timeout: 15_000 }).toMatch(/^https:\/\/example\.com\/two\s*$/m);

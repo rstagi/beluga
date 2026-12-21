@@ -5,6 +5,11 @@
  * scroll. The phone gets the first of them, the picked one always among them. Browser-safe.
  */
 
+import { LOCAL_AGENT_GROUP, LOCAL_AGENT_PREFIX } from './local-endpoints.js';
+
+/** The section a local endpoint's rows sit in. */
+const LOCAL_SECTION = 'local';
+
 /** What a model row needs to be searched and sorted (a RuntimeModel, a picker row). */
 export interface SearchableModel {
   readonly value: string;
@@ -27,6 +32,8 @@ export const MODEL_PAGE = 60;
 
 /** Provider ids (OpenCode's, from models.dev) as people say them; any other is title-cased. */
 const PROVIDER_NAMES: Readonly<Record<string, string>> = {
+  // Codex's and OpenCode's rows for your local endpoints (BLG-1533).
+  [LOCAL_SECTION]: LOCAL_AGENT_GROUP,
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   google: 'Google',
@@ -60,6 +67,8 @@ const PROVIDER_NAMES: Readonly<Record<string, string>> = {
 
 /** The provider a model comes from: OpenCode's models are `provider/model`; other runtimes' have none (''). */
 export function providerOf(value: string, runtime: string): string {
+  // A local endpoint's model, under Codex or OpenCode: its own section, Local models.
+  if (value.startsWith(LOCAL_AGENT_PREFIX)) return LOCAL_SECTION;
   if (runtime !== 'opencode') return '';
   const at = value.indexOf('/');
   return at > 0 ? value.slice(0, at) : '';
@@ -117,7 +126,8 @@ export function modelSections<M extends SearchableModel>(models: readonly M[], r
     by.set(p, [...(by.get(p) ?? []), m]);
   }
   if (by.size < 2) return [{ provider: '', label: '', models }];
-  return [...by].map(([provider, list]) => ({ provider, label: provider ? providerName(provider) : 'Other', models: list }));
+  // Codex's own models need no heading above its Local models; OpenCode's unnamed ones are Other.
+  return [...by].map(([provider, list]) => ({ provider, label: provider ? providerName(provider) : runtime === 'opencode' ? 'Other' : '', models: list }));
 }
 
 /** How many of `total` rows to draw: all of a short list; else a page (or as far as you've scrolled), always reaching the picked one (`on`). */

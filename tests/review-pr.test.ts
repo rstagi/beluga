@@ -105,6 +105,16 @@ describe('a task reaching In Review opens its draft pull request (BLG-927)', () 
     expect([...gh.opened, ...archived.opened, ...elsewhere.opened]).toEqual([]);
   });
 
+  it('never for a project shared on Plastic, which has no pull requests', async () => {
+    const { store, board, opened, task, start } = setup();
+    store.dispatch({ type: 'projects', projects: [{ ...project([ws('w1', 'add-auth')]), plastic: { branch: '/main', toCheckIn: 0 } } as Project] });
+    const t = task();
+    start();
+    board.update(t.id, { status: 'in_review' }, me);
+    await tick();
+    expect(opened).toEqual([]);
+  });
+
   it('a new pull request after the last one merged (Continue After Merge)', async () => {
     const { store, board, opened, task, start } = setup();
     const t = task();

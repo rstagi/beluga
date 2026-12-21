@@ -20,12 +20,13 @@ import type { KeepAwake } from '../shared/settings-schema.js';
 export type Spawn = (cmd: string, args: readonly string[]) => Pick<ChildProcess, 'kill' | 'once'>;
 
 /** How each system is kept awake: the command that holds it until it's stopped or this process ends. */
-const HOLD: Partial<Record<NodeJS.Platform, (mode: Exclude<KeepAwake, 'off'>, pid: number) => readonly [string, readonly string[]]>> = {
+const HOLD: Partial<Record<NodeJS.Platform, (mode: Exclude<KeepAwake, 'off'>, pid: number, why: string) => readonly [string, readonly string[]]>> = {
   darwin: (mode, pid) => ['caffeinate', [mode === 'power' ? '-s' : '-i', '-w', String(pid)]],
-  linux: (_mode, pid) => ['systemd-inhibit', ['--what=sleep:idle', '--who=Beluga', '--why=Your phone or Beluga app reaches this computer', '--mode=block', 'tail', `--pid=${pid}`, '-f', '/dev/null']],
+  linux: (_mode, pid, why) => ['systemd-inhibit', ['--what=sleep:idle', '--who=Beluga', `--why=${why}`, '--mode=block', 'tail', `--pid=${pid}`, '-f', '/dev/null']],
+  // 2147483649 is ES_CONTINUOUS | ES_SYSTEM_REQUIRED: PowerShell 5.1 reads 0x80000001 as a negative Int32, which a uint refuses.
   win32: (_mode, pid) => [
     'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', `Add-Type -Name P -Namespace Beluga -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [void][Beluga.P]::SetThreadExecutionState(0x80000001); Wait-Process -Id ${pid}`],
+    ['-NoProfile', '-NonInteractive', '-Command', `Add-Type -Name P -Namespace Beluga -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [void][Beluga.P]::SetThreadExecutionState(2147483649); Wait-Process -Id ${pid}`],
   ],
 };
 
@@ -39,14 +40,14 @@ export function awakeFor(mode: KeepAwake, here: { readonly phones: boolean; read
   return { mode, wanted: here.phones };
 }
 
-const defaultSpawn: Spawn = (cmd, args) => spawn(cmd, [...args], { stdio: 'ignore' });
+const defaultSpawn: Spawn = (cmd, args) => spawn(cmd, [...args], { windowsHide: true, stdio: 'ignore' });
 
 export class Awake {
   private child?: Pick<ChildProcess, 'kill' | 'once'>;
   private holding?: Exclude<KeepAwake, 'off'>;
 
   constructor(
-    private readonly opts: { readonly spawn?: Spawn; readonly platform?: NodeJS.Platform; readonly log?: (line: string) => void } = {},
+    private readonly opts: { readonly spawn?: Spawn; readonly platform?: NodeJS.Platform; readonly log?: (line: string) => void; readonly why?: string } = {},
   ) {}
 
   /** Hold (or let go of) the assertion: `mode` as set, `wanted` while a phone is paired. */
@@ -57,7 +58,7 @@ export class Awake {
     if (next === this.holding) return;
     this.release();
     if (!next || !how) return;
-    const [cmd, args] = how(next, process.pid);
+    const [cmd, args] = how(next, process.pid, this.opts.why ?? 'Your phone or Beluga app reaches this computer');
     const child = (this.opts.spawn ?? defaultSpawn)(cmd, args);
     this.child = child;
     this.holding = next;

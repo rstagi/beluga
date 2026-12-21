@@ -1,3 +1,4 @@
+import { planInto } from '../../shared/plan-done.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -8,7 +9,7 @@ import type { AskedBy } from '../../shared/asked-by.js';
 import { JsonFile, readJson, writeJson } from '../../net/mesh/files.js';
 import { type Actor, renamedActors } from '../board/model.js';
 import type { Store } from '../store.js';
-import { type BodyInput, type PlanOp, PlanError, applyOps, normalizeBody } from './edit.js';
+import { type BodyInput, type PlanOp, PlanError, applyOps, builderOf, normalizeBody } from './edit.js';
 import { fromLegacy, withLegacy } from './legacy.js';
 import {
   AUTONOMIES,
@@ -28,6 +29,8 @@ import {
   type PlanRescue,
   type Plan,
   type PlanBody,
+  type PlanMilestone,
+  type MilestoneAway,
   type PlanEvent,
   type PlanEventKind,
   type PlanMainMerge,
@@ -69,10 +72,11 @@ const DRAFT_NOTE_MS = 3 * 60 * 1000;
  * What still changes on a closed plan: its close, and the tend of what was under way (its branch,
  * merges, pull request in each project, stalls, notes). All else is its course, and a closed plan's course is kept.
  */
-const CLOSED_KEEPS: ReadonlySet<string> = new Set(['closedAt', 'closedBy', 'merging', 'shipped', 'along', 'caughtUp', 'rescue', 'watch', 'combining', 'review', 'epics', 'branch', 'movedTo']);
+const CLOSED_KEEPS: ReadonlySet<string> = new Set(['closedAt', 'closedBy', 'merging', 'shipped', 'along', 'caughtUp', 'rescue', 'watch', 'combining', 'review', 'epics', 'branch', 'movedTo', 'archivedAt', 'archivedBy', 'archivePaused']);
 /** A milestone's run on a closed plan: its agent and checker go, and a merge says how it went. Nothing passes or is checked. */
 const CLOSED_RUN_KEEPS: ReadonlySet<string> = new Set(['agent', 'checker', 'mergeFailed', 'resumeFrom']);
 export const CLOSED = 'This plan is closed: it can’t change. Open a new plan in its chat';
+export const ARCHIVED = 'This plan is archived: restore it first';
 
 const PlansFile = z.object({ version: z.literal(1), plans: z.array(z.unknown()).default([]) });
 
@@ -120,6 +124,7 @@ const SavedPlan = z
     createdAt: z.number(),
     updatedAt: z.number(),
     closedAt: z.number().optional().catch(undefined),
+    archivedAt: z.number().optional().catch(undefined),
   })
   .passthrough();
 
@@ -132,6 +137,11 @@ export class Plans {
   private readonly file: JsonFile | undefined;
   private readOnly = false;
   private readonly now: () => number;
+
+  /** The folder plans.json is in (none: plans aren't saved). */
+  get dir(): string | null {
+    return this.deps.dir;
+  }
 
   constructor(private readonly deps: PlansDeps) {
     this.now = deps.now ?? Date.now;
@@ -261,6 +271,8 @@ export class Plans {
   /** The draft is on the board now (`body`: it, with each task's board task; `board`: the one they're on). */
   approved(id: string, body: PlanBody, by: Actor, summary: string, board?: string): Plan {
     const plan = this.open(id);
+    // Archived (BLG-75): hidden and quiet, so nothing of it goes on the board until it's restored.
+    if (plan.archivedAt) throw new PlanError(ARCHIVED);
     const first = !plan.body;
     const at = this.now();
     const open = body.milestones.some((m) => !plan.runs[m.id]?.passedAt);
@@ -316,6 +328,7 @@ export class Plans {
 
   setPaused(id: string, paused: boolean, by: Actor, why?: string): Plan {
     const plan = paused ? this.need(id) : this.open(id);
+    if (!paused && plan.archivedAt) throw new PlanError(ARCHIVED);
     if (plan.paused === paused) return plan;
     return this.change(plan, { paused }, [event(by, paused ? 'paused' : 'resumed', paused ? `paused the plan${why ? ` — ${why}` : ''}` : 'resumed the plan', this.now())]);
   }
@@ -330,6 +343,39 @@ export class Plans {
     const at = this.now();
     const pause = plan.status === 'active' && !plan.paused;
     return this.change(plan, { closedAt: at, closedBy: by, ...(pause ? { paused: true } : {}) }, [event(by, 'closed', 'closed the plan', at)]);
+  }
+
+  /**
+   * Archive the plan (BLG-75): it leaves the sidebar, the Inbox and search, and stops asking for you.
+   * An active plan is paused, so nothing new starts; Restore resumes it. Closed or done plans archive too.
+   */
+  archive(id: string, by: Actor): Plan {
+    const plan = this.need(id);
+    if (plan.archivedAt) throw new PlanError('This plan is already archived');
+    const at = this.now();
+    const pause = plan.status === 'active' && !plan.paused && !plan.closedAt;
+    return this.change(plan, { archivedAt: at, archivedBy: by, ...(pause ? { paused: true, archivePaused: true } : {}) }, [event(by, 'archived', 'archived the plan', at)]);
+  }
+
+  /** Bring an archived plan back to the lists, running again if archiving paused it. */
+  restore(id: string, by: Actor): Plan {
+    const plan = this.need(id);
+    if (!plan.archivedAt) throw new PlanError('This plan isn’t archived');
+    const resume = plan.archivePaused === true && !plan.closedAt;
+    return this.change(plan, { archivedAt: undefined, archivedBy: undefined, archivePaused: undefined, ...(resume ? { paused: false } : {}) }, [event(by, 'restored', resume ? 'restored the plan: it runs again' : 'restored the plan', this.now())]);
+  }
+
+  /**
+   * Clear Requests (BLG-75), the plan's own part: tasks that stopped and wait for you, and milestones
+   * Beluga gave up on, no longer do (a new stop raises them again). The questions and approvals in its
+   * conversations are answered by PlansWork.clearRequests.
+   */
+  clearRequests(id: string, by: Actor): Plan {
+    const plan = this.need(id);
+    const watch = Object.fromEntries(Object.entries(plan.watch ?? {}).map(([task, w]) => [task, w.needsYou ? { ...withoutNeedsYou(w), cleared: true } : w]));
+    const rescue = Object.fromEntries(Object.entries(plan.rescue ?? {}).filter(([, r]) => !r.yours));
+    const patch = { ...(plan.watch ? { watch } : {}), ...(plan.rescue ? { rescue: Object.keys(rescue).length ? rescue : undefined } : {}) };
+    return this.change(plan, patch, [event(by, 'cleared', 'cleared what the plan asked of you', this.now())], false, true);
   }
 
   setMaxParallel(id: string, n: number, by: Actor): Plan {
@@ -357,6 +403,23 @@ export class Plans {
     return this.change(plan, { agent: agent ? { runtime: agent.runtime, label: agent.label, ...(agent.model ? { model: agent.model } : {}) } : undefined }, [event(by, 'note', text, this.now())]);
   }
 
+  /**
+   * One milestone's own builder (BLG-1558): the agent and model its worktree starts on from now on;
+   * undefined: back to the plan's builder. A milestone already at work keeps the agent it opened with.
+   */
+  setMilestoneAgent(id: string, milestone: string, agent: AgentRef | undefined, by: Actor): Plan {
+    const plan = this.need(id);
+    const found = (plan.body ?? plan.draft)?.milestones.find((m) => m.id === milestone);
+    if (!found) throw new PlanError(`There's no milestone “${milestone}” in this plan`);
+    const was = found.agent;
+    if (was?.runtime === agent?.runtime && was?.model === agent?.model && was?.label === agent?.label) return plan;
+    const own = agent ? builderOf(agent) : undefined;
+    const withAgent = ({ agent: _was, ...m }: PlanMilestone): PlanMilestone => (own ? { ...m, agent: own } : m);
+    const patchBody = (b: PlanBody | undefined): PlanBody | undefined => (b ? { ...b, milestones: b.milestones.map((m) => (m.id === milestone ? withAgent(m) : m)) } : b);
+    const text = own ? `gave ${milestoneName(plan, milestone)} to ${agentName(own, { model: true })} from here on` : `gave ${milestoneName(plan, milestone)} back to the plan’s builder`;
+    return this.change(plan, { body: patchBody(plan.body), draft: patchBody(plan.draft) }, [event(by, 'note', text, this.now())]);
+  }
+
   /** The head Claude was asked to check a milestone (a new round of checking). */
   checkAsked(id: string, milestone: string): Plan {
     const plan = this.need(id);
@@ -371,8 +434,9 @@ export class Plans {
     const plan = this.need(id);
     const run = plan.runs[milestone] ?? {};
     if (run.checkAsked === undefined && !run.mergeFailed) return plan;
-    const { checkAsked: _c, check: _k, mergeFailed: _f, ...rest } = run;
-    return this.change(plan, { runs: { ...plan.runs, [milestone]: rest } }, [], false);
+    const { checkAsked: _c, check, mergeFailed: _f, ...rest } = run;
+    // Its check is kept as the earlier one: the next check re-checks only what failed, wasn't checked, or changed since.
+    return this.change(plan, { runs: { ...plan.runs, [milestone]: check ? { ...rest, earlier: check } : rest } }, [], false);
   }
 
   recordCheck(id: string, milestone: string, check: Omit<GateCheck, 'at'>): Plan {
@@ -404,7 +468,8 @@ export class Plans {
     const run = plan.runs[milestone];
     if (!run?.passedAt) return plan;
     const { passedAt: _p, passedBy: _b, check: _c, checkAsked: _a, ...rest } = run;
-    return this.change(plan, { runs: { ...plan.runs, [milestone]: rest }, status: 'active', doneAt: undefined }, [event(by, 'note', `reopened ${milestoneName(plan, milestone)}`, this.now())]);
+    // Archived (BLG-75): it runs again only once restored.
+    return this.change(plan, { runs: { ...plan.runs, [milestone]: rest }, status: 'active', doneAt: undefined, ...(plan.archivedAt && !plan.paused ? { paused: true, archivePaused: true } : {}) }, [event(by, 'note', `reopened ${milestoneName(plan, milestone)}`, this.now())]);
   }
 
   /** Passing a milestone couldn't merge it into the plan's branch (undefined: cleared, it's being passed again). */
@@ -420,6 +485,13 @@ export class Plans {
     const plan = this.need(id);
     const { agent: _was, ...rest } = plan.runs[milestone] ?? {};
     return this.change(plan, { runs: { ...plan.runs, [milestone]: agent ? { ...rest, agent } : rest } }, []);
+  }
+
+  /** A milestone built on another computer (BLG-1559): where it is; undefined: here again. */
+  setAway(id: string, milestone: string, away: MilestoneAway | undefined): Plan {
+    const plan = this.need(id);
+    const { away: _was, ...rest } = plan.runs[milestone] ?? {};
+    return this.change(plan, { runs: { ...plan.runs, [milestone]: away ? { ...rest, away } : rest } }, []);
   }
 
   /** Beluga's rescue of a stalled plan (undefined: it's moving again). */
@@ -527,7 +599,7 @@ export class Plans {
    */
   setShipped(id: string, project: string, shipped: PlanShipped, opts: { readonly all: boolean; readonly where?: string }): Plan {
     const plan = this.need(id);
-    const there = this.setAlong(id, project, { shipped }, [event({ kind: 'beluga' }, opts.all ? 'done' : 'note', `${shipped.how === 'pr' ? `merged into main via #${shipped.number}` : 'merged into main here'}${opts.where ?? ''}`, shipped.at)]);
+    const there = this.setAlong(id, project, { shipped }, [event({ kind: 'beluga' }, opts.all ? 'done' : 'note', `${shipped.how === 'pr' ? `merged into main via #${shipped.number}` : `merged ${planInto(plan.branch)}`}${opts.where ?? ''}`, shipped.at)]);
     return opts.all && !plan.shipped ? this.change(there, { shipped }, []) : there;
   }
 
@@ -665,6 +737,11 @@ export class Plans {
 
 function event(by: Actor, kind: PlanEventKind, text: string, at: number): PlanEvent {
   return { id: short('e'), at, by, kind, text };
+}
+
+function withoutNeedsYou(w: TaskWatch): TaskWatch {
+  const { needsYou: _gone, ...rest } = w;
+  return rest;
 }
 
 function withRun(plan: Plan, milestone: string, patch: MilestoneRun): Record<string, MilestoneRun> {

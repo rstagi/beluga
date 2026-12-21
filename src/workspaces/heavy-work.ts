@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { belugaHome } from '../core/home.js';
-import { HEAVY_WORK_DEFAULT, type HeavyBudget, type HeavyRun, type HeavyStatus, type HeavyWork, type MachineSize, heavyBudget } from '../shared/heavy-work.js';
+import { HEAVY_KINDS, HEAVY_WORK_DEFAULT, type HeavyBudget, type HeavyKind, type HeavyRun, type HeavyStatus, type HeavyWaiting, type HeavyWhat, type HeavyWork, type MachineSize, heavyBudget } from '../shared/heavy-work.js';
 import { AMP, keepsRunning, simpleCommands } from './test-procs.js';
 
 /**
@@ -120,6 +120,40 @@ export function isHeavyCommand(command: unknown): boolean {
   return simpleCommands(command).some(heavyWords);
 }
 
+// ── What a heavy command is, in words (BLG-1427) ─────────────────────────────────────────────────
+
+/** A test file or spec a runner was given: `foo.test.ts`, `e2e/x.spec.ts`, `foo_test.go`, `test_x.py`, `x_spec.rb`, `tests/a.py::name`. */
+const TEST_FILE = /(\.(test|spec|e2e)\.[cm]?[jt]sx?$|_test\.go$|(^|\/)test_[\w-]+\.py(::\S+)?$|[\w-]+_test\.py(::\S+)?$|_spec\.rb(:\d+)?$|Test\.(java|kt|swift)$)/;
+/** A targeted run touches at most this many files: it is short, so it need not wait while memory is fine. */
+const TARGETED_MAX = 3;
+
+/** The kind, from the program and the script or subcommand it runs. */
+function kindOf(w: readonly string[]): HeavyKind {
+  const program = base(w[0]);
+  const plain = w.slice(1).filter((x) => !x.startsWith('-'));
+  const script = RUNNERS.has(program) ? (['run', 'run-script', 'run-many'].includes(plain[0] ?? '') ? plain[1] : plain[0]) ?? '' : plain[0] ?? '';
+  const name = `${program} ${script}`.toLowerCase();
+  if (/playwright|cypress|e2e|detox|maestro/.test(name)) return 'e2e';
+  if (/\b(tsc|vue-tsc|svelte-check|mypy|pyright)\b|typecheck|type-check|types/.test(name)) return 'typecheck';
+  if (/lint|eslint/.test(name)) return 'lint';
+  if (/test|vitest|jest|mocha|ava|karma|pytest|rspec|phpunit|pest|ctest|tox|nox|^\S+ t$/.test(name) || w.includes('--test')) return 'tests';
+  if (/build|compile|gradle|xcodebuild|mvn/.test(name)) return 'build';
+  return 'check';
+}
+
+/** What a heavy command is: its kind, the test files it names, and where it runs. Undefined when it isn't heavy. */
+export function describeHeavy(command: unknown, cwd: string): HeavyWhat | undefined {
+  if (!isHeavyCommand(command)) return undefined;
+  const words = simpleCommands(String(command)).find(heavyWords);
+  if (!words) return undefined;
+  const w = programOf(words);
+  const targets = [...new Set(w.slice(1).filter((a) => !a.startsWith('-') && TEST_FILE.test(a)).map((a) => base(a.replace(/::\S+$|:\d+$/, ''))))];
+  return { kind: kindOf(w), targets, where: path.basename(cwd) };
+}
+
+/** A short run of a few named test files or specs: it goes ahead past the limit while memory is fine. */
+export const isTargetedRun = (what: HeavyWhat | undefined): boolean => Boolean(what && (what.kind === 'tests' || what.kind === 'e2e') && what.targets.length > 0 && what.targets.length <= TARGETED_MAX);
+
 // ── The gate script ──────────────────────────────────────────────────────────────────────────────
 
 /** Exit status of a heavy command that gave up waiting (EX_TEMPFAIL). */
@@ -127,19 +161,22 @@ export const GAVE_UP = 75;
 
 /**
  * The gate: plain Node, no Beluga code, so it starts in a moment.
- *   take <dir> <id> <pid> <runs> <workers> <lowMemory> <maxWaitSec> <label>
+ *   take <dir> <id> <pid> <runs> <workers> <lowMemory> <maxWaitSec> <label> [<meta json>]
  *     waits for a slot (slot-<n>.json, made with O_EXCL), prints the worker variables to export,
  *     and exits 0; after <maxWaitSec> (0: no limit) it says why on stderr and exits 75.
+ *     While it waits, wait-<id>.json says so (Settings and the chat read it, BLG-1427).
+ *     It goes ahead past the limit, in an extra slot (slot-x-<id>.json), when a go-<id> file
+ *     appears (Run now), or at once when meta.light (a short targeted run) and memory isn't low.
  *   give <dir> <id>
  *     frees the slot taken with <id>.
  * A slot whose pid is gone is free. While free memory is under <lowMemory>% only one runs.
  */
-export const GATE_SCRIPT = `// Beluga: heavy work (tests, builds) takes turns on this computer (BLG-1212).
+export const GATE_SCRIPT = `// Beluga: heavy work (tests, builds) takes turns on this computer (BLG-1212, BLG-1427).
 import { execFileSync } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
 
-const [verb, dir, id, pidArg, runsArg, workersArg, lowArg, waitArg, label = ''] = process.argv.slice(2);
+const [verb, dir, id, pidArg, runsArg, workersArg, lowArg, waitArg, label = '', metaArg = '{}'] = process.argv.slice(2);
 const proc = process;
 const say = (line) => proc.stderr.write('[beluga] ' + line + '\\n');
 const alive = (pid) => {
@@ -157,12 +194,18 @@ const read = (file) => {
     return undefined;
   }
 };
-const slotFile = (n) => path.join(dir, 'slot-' + n + '.json');
+const statSafe = (file) => {
+  try {
+    return statSync(file).mtimeMs;
+  } catch {
+    return undefined;
+  }
+};
 /** The slots held now; a dead holder's slot is freed on the way. */
 const held = () => {
   let names = [];
   try {
-    names = readdirSync(dir).filter((n) => /^slot-\\d+\\.json$/.test(n));
+    names = readdirSync(dir).filter((n) => /^slot-[\\w.-]+\\.json$/.test(n));
   } catch {}
   const out = [];
   for (const name of names) {
@@ -173,17 +216,10 @@ const held = () => {
   }
   return out;
 };
-const statSafe = (file) => {
-  try {
-    return statSync(file).mtimeMs;
-  } catch {
-    return undefined;
-  }
-};
 /** Free memory, in percent: macOS's memory level, Linux's MemAvailable; unknown: 100. */
 const freeMemory = () => {
   try {
-    if (process.platform === 'darwin') return Number(execFileSync('sysctl', ['-n', 'kern.memorystatus_level'], { encoding: 'utf8', timeout: 2000 }).trim()) || 100;
+    if (process.platform === 'darwin') return Number(execFileSync('sysctl', ['-n', 'kern.memorystatus_level'], { windowsHide: true, encoding: 'utf8', timeout: 2000 }).trim()) || 100;
     if (process.platform === 'linux') {
       const info = readFileSync('/proc/meminfo', 'utf8');
       const kb = (key) => Number((new RegExp('^' + key + ':\\\\s+(\\\\d+)', 'm').exec(info) || [])[1]);
@@ -199,6 +235,11 @@ if (verb === 'give') {
 }
 if (verb !== 'take') process.exit(0);
 
+let meta = {};
+try {
+  meta = JSON.parse(metaArg) || {};
+} catch {}
+const what = meta.what;
 const pid = Number(pidArg);
 const runs = Math.max(1, Number(runsArg) || 1);
 const workers = Math.max(1, Number(workersArg) || 1);
@@ -206,27 +247,50 @@ const low = Number(lowArg) || 0;
 const maxWait = Math.max(0, Number(waitArg) || 0);
 mkdirSync(dir, { recursive: true });
 const started = Date.now();
+const waitFile = path.join(dir, 'wait-' + id + '.json');
+const goFile = path.join(dir, 'go-' + id);
+process.on('exit', () => {
+  rmSync(waitFile, { force: true });
+  rmSync(goFile, { force: true });
+});
 let told = 0;
+let saidWhy = '';
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const takeSlot = (name, extra) => {
+  try {
+    const fd = openSync(path.join(dir, name), 'wx', 0o600);
+    writeSync(fd, JSON.stringify({ pid, id, label, since: Date.now(), ...(what ? { what } : {}), ...(extra ? { extra: true } : {}) }));
+    closeSync(fd);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const go = (why) => {
+  const waited = Math.round((Date.now() - started) / 1000);
+  if (why) say(why);
+  else if (told) say('got a slot after ' + waited + ' s.');
+  const vars = { VITEST_MAX_WORKERS: workers, TEST_CONCURRENCY: workers, KLAUD_TEST_WORKERS: workers, CARGO_BUILD_JOBS: workers, GOMAXPROCS: workers, PYTEST_XDIST_AUTO_NUM_WORKERS: workers };
+  proc.stdout.write(Object.entries(vars).map(([k, v]) => 'export ' + k + '="\${' + k + ':-' + v + '}"').join('; ') + '\\n');
+  process.exit(0);
+};
 
 for (;;) {
   const now = held();
   const free = freeMemory();
   const tight = free < low;
   const limit = tight ? 1 : runs;
-  if (now.length < limit) {
-    for (let n = 0; n < runs; n++) {
-      try {
-        const fd = openSync(slotFile(n), 'wx', 0o600);
-        writeSync(fd, JSON.stringify({ pid, id, label, since: Date.now() }));
-        closeSync(fd);
-        const waited = Math.round((Date.now() - started) / 1000);
-        if (told) say('got a slot after ' + waited + ' s.');
-        const vars = { VITEST_MAX_WORKERS: workers, TEST_CONCURRENCY: workers, KLAUD_TEST_WORKERS: workers, CARGO_BUILD_JOBS: workers, GOMAXPROCS: workers, PYTEST_XDIST_AUTO_NUM_WORKERS: workers };
-        proc.stdout.write(Object.entries(vars).map(([k, v]) => 'export ' + k + '="\${' + k + ':-' + v + '}"').join('; ') + '\\n');
-        process.exit(0);
-      } catch {}
-    }
+  if (now.length < limit) for (let n = 0; n < runs; n++) if (takeSlot('slot-' + n + '.json', false)) go();
+  // Run now (Beluga's chat or Settings): past the limit, at once.
+  if (existsSync(goFile) && takeSlot('slot-x-' + id + '.json', true)) go('started now, past the limit: you chose Run now in Beluga.');
+  // A short run of a few named test files doesn't wait while memory is fine.
+  if (meta.light && !tight && takeSlot('slot-x-' + id + '.json', true)) go();
+  const why = tight ? 'memory' : 'turns';
+  if (why !== saidWhy) {
+    saidWhy = why;
+    try {
+      writeFileSync(waitFile, JSON.stringify({ pid: process.pid, id, label, since: started, reason: why, ...(what ? { what } : {}) }), { mode: 0o600 });
+    } catch {}
   }
   const waited = (Date.now() - started) / 1000;
   if (maxWait && waited >= maxWait) {
@@ -237,7 +301,7 @@ for (;;) {
   if (Date.now() - told > 30000) {
     told = Date.now();
     const why = tight ? 'memory is low (' + free + '% free), so one at a time' : runs + ' at once on this computer';
-    say('waiting for a turn for heavy work (' + why + '). Running: ' + (now.map((s) => s.label).join('; ') || 'starting') + '.');
+    say('waiting for a turn for heavy work (' + why + '). Running: ' + (now.map((s) => s.label).join('; ') || 'starting') + '. The user can start it now from Beluga.');
   }
   sleep(1000);
 }
@@ -285,13 +349,15 @@ export interface Gate {
  * the command with the worker variables exported, gives the slot back, and ends with the command's
  * own status. Undefined when there's nothing to change.
  */
-export function gatedBashInput(tool: string, input: Readonly<Record<string, unknown>>, gate: Gate, id: string, label: string): Record<string, unknown> | undefined {
+export function gatedBashInput(tool: string, input: Readonly<Record<string, unknown>>, gate: Gate, id: string, label: string, what?: HeavyWhat): Record<string, unknown> | undefined {
   const command = input.command;
   if (tool !== 'Bash' || typeof command !== 'string' || command.includes(gate.script) || !isHeavyCommand(command)) return undefined;
   const wait = input.run_in_background === true ? 0 : maxWaitSec(input.timeout);
   const call = (verb: string, ...rest: string[]): string => [q(gate.node), q(gate.script), verb, q(gate.slots), q(id), ...rest].join(' ');
   const { runs, workers, lowMemory } = gate.budget;
-  const take = call('take', '$$', String(runs), String(workers), String(lowMemory), String(wait), q(label.slice(0, 120)));
+  // What it is (for Settings and the chat), and whether it's a short targeted run that needn't wait (BLG-1427).
+  const meta = what ? [q(JSON.stringify({ what, ...(isTargetedRun(what) ? { light: true } : {}) }))] : [];
+  const take = call('take', '$$', String(runs), String(workers), String(lowMemory), String(wait), q(label.slice(0, 120)), ...meta);
   return {
     ...input,
     command: `if __beluga_gate="$(${take})"; then eval "$__beluga_gate"; {\n${command}\n}; __beluga_rc=$?; ${call('give')}; (exit $__beluga_rc); else (exit ${GAVE_UP}); fi`,
@@ -317,20 +383,23 @@ export function currentGate(home = belugaHome()): Gate | undefined {
   return { node: process.execPath, script: gateFile(home), slots: slotsDir(home), budget };
 }
 
+/** The tool call's id as the gate files it (Run now names it): letters, digits, - and _ only. */
+export const gateId = (toolUseId: string): string => toolUseId.replace(/[^\w-]/g, '').slice(-64) || String(Date.now());
+
 /** A Bash call from a Claude run, gated when it's heavy (the hook's patch), or undefined. */
 export function heavyBashInput(tool: string, input: Readonly<Record<string, unknown>>, toolUseId: string, cwd: string): Record<string, unknown> | undefined {
   if (tool !== 'Bash' || !isHeavyCommand(input.command)) return undefined;
   const gate = currentGate();
   if (!gate) return undefined;
   const command = String(input.command).replace(/\s+/g, ' ').trim();
-  return gatedBashInput(tool, input, gate, toolUseId.slice(-12) || String(Date.now()), `${path.basename(cwd)}: ${command.slice(0, 80)}`);
+  return gatedBashInput(tool, input, gate, gateId(toolUseId), `${path.basename(cwd)}: ${command.slice(0, 80)}`, describeHeavy(input.command, cwd));
 }
 
 /** Free memory now, in percent (macOS's memory level, Linux's MemAvailable); undefined when unknown. */
 export function freeMemoryPercent(): number | undefined {
   try {
     if (process.platform === 'darwin') {
-      const n = Number(execFileSync('sysctl', ['-n', 'kern.memorystatus_level'], { encoding: 'utf8', timeout: 2000 }).trim());
+      const n = Number(execFileSync('sysctl', ['-n', 'kern.memorystatus_level'], { windowsHide: true, encoding: 'utf8', timeout: 2000 }).trim());
       return Number.isFinite(n) && n > 0 ? n : undefined;
     }
     if (process.platform === 'linux') {
@@ -354,29 +423,77 @@ const aliveNow = (pid: number): boolean => {
   }
 };
 
-/** The heavy commands holding a slot now (a dead holder's slot doesn't count). */
-export function runningHeavy(dir = slotsDir()): HeavyRun[] {
-  let names: string[] = [];
+const SLOT_FILE = /^slot-[\w.-]+\.json$/;
+const WAIT_FILE = /^wait-[\w-]+\.json$/;
+
+/** A gate's file, read as an object (undefined when gone, torn or its process is gone). */
+function liveRecord(file: string): Record<string, unknown> | undefined {
   try {
-    names = readdirSync(dir).filter((n) => /^slot-\d+\.json$/.test(n));
+    const rec = JSON.parse(readFileSync(file, 'utf8')) as unknown;
+    if (!rec || typeof rec !== 'object') return undefined;
+    const pid = (rec as { pid?: unknown }).pid;
+    return typeof pid === 'number' && aliveNow(pid) ? (rec as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The kind, targets and worktree a gate recorded, checked (it's a file anyone here could write). */
+function whatOf(raw: unknown): HeavyWhat | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const { kind, targets, where } = raw as { kind?: unknown; targets?: unknown; where?: unknown };
+  if (typeof kind !== 'string' || !(HEAVY_KINDS as readonly string[]).includes(kind) || typeof where !== 'string') return undefined;
+  const list = Array.isArray(targets) ? targets.filter((t): t is string => typeof t === 'string').map((t) => t.slice(0, 120)).slice(0, 20) : [];
+  return { kind: kind as HeavyKind, targets: list, where: where.slice(0, 120) };
+}
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+const num = (v: unknown): number => (typeof v === 'number' ? v : 0);
+
+function filesIn(dir: string, pattern: RegExp): string[] {
+  try {
+    return readdirSync(dir).filter((n) => pattern.test(n));
   } catch {
     return [];
   }
-  return names.flatMap((name) => {
-    try {
-      const slot = JSON.parse(readFileSync(path.join(dir, name), 'utf8')) as { pid?: unknown; label?: unknown; since?: unknown };
-      if (typeof slot.pid !== 'number' || !aliveNow(slot.pid)) return [];
-      return [{ label: typeof slot.label === 'string' ? slot.label : '', since: typeof slot.since === 'number' ? slot.since : 0 }];
-    } catch {
-      return [];
-    }
-  });
 }
 
-/** Heavy work on this computer now, for Settings. */
+/** The heavy commands holding a slot now (a dead holder's slot doesn't count). */
+export function runningHeavy(dir = slotsDir()): HeavyRun[] {
+  return filesIn(dir, SLOT_FILE).flatMap((name) => {
+    const slot = liveRecord(path.join(dir, name));
+    if (!slot) return [];
+    const what = whatOf(slot.what);
+    return [{ label: str(slot.label), since: num(slot.since), ...(str(slot.id) ? { id: str(slot.id) } : {}), ...(what ? { what } : {}), ...(slot.extra === true ? { extra: true } : {}) }];
+  }).sort((a, b) => a.since - b.since);
+}
+
+/** The heavy commands waiting for a turn now. */
+export function waitingHeavy(dir = slotsDir()): HeavyWaiting[] {
+  return filesIn(dir, WAIT_FILE).flatMap((name) => {
+    const rec = liveRecord(path.join(dir, name));
+    if (!rec || !str(rec.id)) return [];
+    const what = whatOf(rec.what);
+    return [{ id: str(rec.id), label: str(rec.label), since: num(rec.since), reason: rec.reason === 'memory' ? ('memory' as const) : ('turns' as const), ...(what ? { what } : {}) }];
+  }).sort((a, b) => a.since - b.since);
+}
+
+/**
+ * Run now (BLG-1427): the waiting command for this tool call starts at once, past the limit (its
+ * gate sees the go file within a second). False when nothing waits for it any more.
+ */
+export function runHeavyNow(toolUseId: string, dir = slotsDir()): boolean {
+  const id = gateId(toolUseId);
+  if (!waitingHeavy(dir).some((w) => w.id === id)) return false;
+  writeFileSync(path.join(dir, `go-${id}`), String(Date.now()), { mode: 0o600 });
+  return true;
+}
+
+/** Heavy work on this computer now, for Settings and the chat. */
 export function heavyStatus(pref: HeavyWork = setting ?? HEAVY_WORK_DEFAULT, home = belugaHome()): HeavyStatus {
   const size = machineSize();
   const budget = heavyBudget(pref, size);
   const free = freeMemoryPercent();
-  return { size: { memGB: Math.round(size.memGB), cores: size.cores }, ...(budget ? { budget } : {}), ...(free !== undefined ? { freeMemory: free } : {}), running: runningHeavy(slotsDir(home)) };
+  const dir = slotsDir(home);
+  return { size: { memGB: Math.round(size.memGB), cores: size.cores }, ...(budget ? { budget } : {}), ...(free !== undefined ? { freeMemory: free } : {}), running: runningHeavy(dir), waiting: waitingHeavy(dir) };
 }

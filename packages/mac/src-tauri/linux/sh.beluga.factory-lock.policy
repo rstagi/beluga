@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  The factory's device lock (BLG-1585): Beluga's app on the factory's own screen runs
+  `beluga factory lock`, `harden` and `unlock` through pkexec. Only an administrator, at the
+  device's own seat, with their password each time. Remote and inactive sessions get nothing.
+-->
+<policyconfig>
+  <vendor>Beluga</vendor>
+  <vendor_url>https://github.com/beluga-labs/beluga</vendor_url>
+  <action id="sh.beluga.factory-lock">
+    <description>Change this factory's device lock</description>
+    <message>Beluga needs an administrator to change this factory's device lock.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/beluga-node</annotate>
+  </action>
+</policyconfig>

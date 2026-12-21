@@ -8,6 +8,7 @@ import type { UiState } from './keymap.js';
 import type { UiAction } from './workspace-models.js';
 import type { Effort } from '../shared/settings-schema.js';
 import type { AgentRef } from '../protocol.js';
+import type { RunsWith } from '../shared/factory.js';
 
 /**
  * A new chat's own agent, model and effort, picked on its page (unset: Settings'; 'auto': its agent
@@ -17,6 +18,12 @@ export interface NewPick {
   readonly agent?: AgentRef;
   readonly model?: string;
   readonly effort?: Effort | 'auto';
+  /** The starter prompts left on in its box, by id (unset: the ones that are on; BLG-1510). */
+  readonly starters?: string[];
+  /** Advanced Planning picked on its page: the new chat starts as a draft plan's home. */
+  readonly tasks?: boolean;
+  /** On a factory: what it runs with there (BLG-1572), kept on the factory with the chat. */
+  readonly runsWith?: RunsWith;
 }
 
 export interface SubmitContext {
@@ -71,7 +78,7 @@ export function submitTyped(c: SubmitContext, typed: string, urgent = false, pic
     const view = latest.view;
     const plan = latest.planMode.draft === true;
     const start = (prompt: string): void => {
-      const opts = { ...(terminal ? { terminal } : {}), ...(plan ? { plan } : {}), ...(pick.agent ? { agent: pick.agent } : {}), ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) };
+      const opts = { ...(terminal ? { terminal } : {}), ...(plan ? { plan } : {}), ...(pick.tasks ? { tasks: true } : {}), ...(pick.agent ? { agent: pick.agent } : {}), ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}), ...(pick.starters ? { starters: pick.starters } : {}), ...(pick.runsWith ? { runsWith: pick.runsWith } : {}) };
       void (Object.keys(opts).length ? api.workspaces.startChat(view.projectId, prompt, view.dir ?? null, opts) : api.workspaces.startChat(view.projectId, prompt, view.dir));
     };
     const command = text.startsWith('/') ? parseInput(text, latest.selfId, latest.peers) : undefined;

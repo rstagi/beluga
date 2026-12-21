@@ -879,11 +879,14 @@ pub fn update_set_mode(app: AppHandle, mode: Mode) {
     });
 }
 
-/// The sheet's buttons: Restart Now ("now"), Update When Idle ("idle"), Later ("quit").
+/// The sheet's buttons: Restart Now ("now"), Update When Idle ("idle"), Later ("quit"); and
+/// Update It from your other device ("remote").
 #[tauri::command]
 pub async fn update_choose(app: AppHandle, choice: String) -> Result<(), String> {
     let choice = match choice.as_str() {
         "now" => return install_and_relaunch(&app, false).await,
+        // Your other device asked (BLG-1433): it comes back without its window, not taking focus.
+        "remote" => return install_and_relaunch(&app, true).await,
         "idle" => Choice::Idle,
         "quit" => Choice::Quit,
         _ => return Err("Unknown choice".into()),

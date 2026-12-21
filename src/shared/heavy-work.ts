@@ -78,10 +78,49 @@ export function heavyBudget(pref: HeavyWork, size: MachineSize): HeavyBudget | u
   }
 }
 
+/** What kind of heavy command it is, for the words people read. */
+export const HEAVY_KINDS = ['tests', 'e2e', 'build', 'typecheck', 'lint', 'check'] as const;
+export type HeavyKind = (typeof HEAVY_KINDS)[number];
+
+const KIND_WORDS: Readonly<Record<HeavyKind, string>> = {
+  tests: 'Tests',
+  e2e: 'E2E tests',
+  build: 'Build',
+  typecheck: 'Type check',
+  lint: 'Lint',
+  check: 'Checks',
+};
+
+/** A heavy command, said plainly (BLG-1427): what it is, what it runs, in which worktree. */
+export interface HeavyWhat {
+  readonly kind: HeavyKind;
+  /** The test files or specs it names ("one-you.spec.ts"); empty: the whole suite or build. */
+  readonly targets: readonly string[];
+  /** The worktree or folder it runs in. */
+  readonly where: string;
+}
+
 /** One heavy command running now (the gate's slot). */
 export interface HeavyRun {
+  /** The raw label ("worktree: command"), kept for slots taken by an older gate. */
   readonly label: string;
   readonly since: number;
+  /** The tool call it runs for (its tool_use id). */
+  readonly id?: string;
+  readonly what?: HeavyWhat;
+  /** Started past the limit: a short targeted run, or Run now. */
+  readonly extra?: boolean;
+}
+
+/** One heavy command waiting for a turn. */
+export interface HeavyWaiting {
+  /** The tool call it waits for (its tool_use id): Run now names it. */
+  readonly id: string;
+  readonly label: string;
+  readonly since: number;
+  readonly what?: HeavyWhat;
+  /** Why: every turn is taken, or memory is low (one at a time). */
+  readonly reason: 'turns' | 'memory';
 }
 
 /** Heavy work on this computer now (heavyWork.status). */
@@ -92,6 +131,38 @@ export interface HeavyStatus {
   /** Free memory now, in percent (macOS: the kernel's memory level). */
   readonly freeMemory?: number;
   readonly running: readonly HeavyRun[];
+  readonly waiting: readonly HeavyWaiting[];
+}
+
+/** A status from an older computer (no `waiting` yet), read as one with nothing waiting. */
+export const withWaiting = (status: HeavyStatus): HeavyStatus => ({ ...status, waiting: Array.isArray(status.waiting) ? status.waiting : [] });
+
+/** "E2E tests · one-you.spec.ts" (or the old label when the gate didn't say). */
+export function heavyTitle(run: Pick<HeavyRun, 'label' | 'what'>): string {
+  if (!run.what) return run.label.replace(/^[^:]*:\s*/, '').slice(0, 60);
+  const { kind, targets } = run.what;
+  const first = targets[0];
+  const target = first ? ` · ${first}${targets.length > 1 ? ` and ${targets.length - 1} more` : ''}` : kind === 'build' || kind === 'typecheck' || kind === 'lint' ? '' : ' · all';
+  return `${KIND_WORDS[kind]}${target}`;
+}
+
+/** The worktree it runs in ("blg-1426-two-your-dev"). */
+export const heavyWhere = (run: Pick<HeavyRun, 'label' | 'what'>): string => run.what?.where ?? run.label.split(':')[0] ?? '';
+
+/** "4 min", "12 s": how long it has run or waited. */
+export function heavyFor(since: number, now: number): string {
+  const s = Math.max(0, Math.round((now - since) / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+/** Why a command waits, in a sentence. */
+export function heavyWaitReason(status: Pick<HeavyStatus, 'budget' | 'freeMemory' | 'running'>, reason: HeavyWaiting['reason']): string {
+  const free = status.freeMemory !== undefined ? `${status.freeMemory}% memory free` : 'memory unknown';
+  if (reason === 'memory') return `Memory is low (${status.freeMemory ?? '?'}% free), so heavy work runs one at a time.`;
+  const runs = status.budget?.runs ?? status.running.length;
+  return `${status.running.length} of ${runs} turns are taken (${free}).`;
 }
 
 /** The line Settings shows: "3 at once, 4 workers each (24 GB, 14 cores)". */

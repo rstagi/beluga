@@ -95,9 +95,11 @@ New Claude models (a new Opus) come with a newer Claude Code, and Beluga keeps i
 - A minute after it starts, then every six hours, Beluga asks npm for the newest Claude Code package in the line the build pinned (`0.3.x` for a build pinned to `0.3.301`). Another line waits for a Beluga update, since the build's Agent SDK may not speak to it.
 - A newer one is downloaded next to the pinned one and checked against npm's sha512 integrity, the same check as the pinned download.
 - It's then started once with the build's own SDK, asking for its models, with no message sent. Only one that answers is used. One that doesn't is noted in `~/.beluga/claude-code/skipped.json` and never tried again.
-- From then on each new run, the Terminal view and sign-in use it (`~/.beluga/claude-code/current.json` names it), and the model picker asks it for its models again. A run already going finishes on the one it started with. The pinned Claude Code always stays on disk as the fallback.
+- From then on each new run, the Terminal view and sign-in use it (`~/.beluga/claude-code/current.json` names it), and the model picker asks it for its models again. A run already going finishes on the one it started with. Only that one stays on disk (#891): the pinned one is removed, and downloaded again only if the newer one goes missing. A copy that couldn't be removed (Windows keeps a running .exe) goes at the next check.
 
 Setting `BELUGA_CLAUDE_CODE_UPDATES=off`, or running your own Claude Code with `BELUGA_CLAUDE_PATH`, turns this off.
+
+**Your own Claude Code from PATH (#891).** Settings › Advanced › *Use Claude Code from PATH* runs the `claude` you installed instead of Beluga's copy (`src/agent/claude-code-path.ts`). It's off until you turn it on, and it stays on this computer (not synced). Beluga first starts it once with its own SDK, the same check as above. Only one that answers is used. Beluga's copies are then removed, and nothing is downloaded or updated beside it. If it isn't found or doesn't answer, Beluga's own copy runs and a message says why. On Windows only `claude.exe` counts: npm's `claude.cmd` can't be started directly.
 
 ## Your other computers
 
@@ -106,6 +108,13 @@ is still listed, read-only, with a line saying which side to update: **Update It
 computer is the older one. Update It runs `beluga update` there, which restarts that computer's
 Beluga, so it never stops work by surprise: when something runs there (an agent working, a program
 in a terminal) it says what, and you choose to update once that's done or now.
+
+Your other Mac or PC with the app has **Update It** too. It asks first in the same way. Then that
+device's own app looks for the update, downloads it and installs it, and comes back without its
+window. Settings › Your Computers shows how far it is ("downloading Beluga 0.8.0: 40%"), and once it
+runs your version it is back in Runs on. Beluga's window must be open on that device: it is what
+runs the app's updater. A device whose Beluga is older than this feature says "open Beluga there
+and update it" instead.
 
 Each release's `latest.json` says which protocol it speaks (`ipc`). When an update would leave a
 computer unable to connect, the update sheet names it and offers **Update … First**.

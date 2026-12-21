@@ -19,10 +19,9 @@ export function needRoute(id: string): { readonly on: string; readonly id: strin
 }
 
 /**
- * Your Mac's items and every computer's, each thing once. Your Always On's friends' requests are
- * also on your Mac while it shows that network: with the Mac's link open its copy is kept (as
- * before); with it closed, the computer's, so the answer goes where it can be taken now instead of
- * waiting for the Mac (BLG-857).
+ * Your Mac's items and every computer's, each thing once. The same item on your Mac and on another
+ * computer: with the Mac's link open its copy is kept (as before); with it closed, the computer's,
+ * so the answer goes where it can be taken now instead of waiting for the Mac (BLG-857).
  */
 export function mergeNeeds(mac: readonly NeedsYou[] | undefined, theirs: readonly NeedsYou[], macOpen: boolean): NeedsYou[] {
   const mine = mac ?? [];

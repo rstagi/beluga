@@ -20,12 +20,15 @@ export interface LogState {
   /** More to load (scroll down). */
   readonly more: boolean;
   readonly loadMore: () => void;
+  /** The upstream the incoming and outgoing marks compare with ("origin/main"). */
+  readonly upstream?: string;
 }
 
 /** The first page as kept between visits (its cursor only when it's the whole of what was read). */
 interface KeptLog {
   readonly commits: readonly CommitInfo[];
   readonly next?: string;
+  readonly upstream?: string;
 }
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -42,6 +45,7 @@ export function useLog(target: string, query: LogQuery, pageSize: number, versio
   const seenKey = `git.log:${key}`;
   const [commits, setCommits] = useState<readonly CommitInfo[]>(() => lastSeen<KeptLog>(seenKey)?.commits ?? []);
   const [next, setNext] = useState<string | undefined>(() => lastSeen<KeptLog>(seenKey)?.next);
+  const [upstream, setUpstream] = useState<string | undefined>(() => lastSeen<KeptLog>(seenKey)?.upstream);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const token = useRef(0);
@@ -59,6 +63,7 @@ export function useLog(target: string, query: LogQuery, pageSize: number, versio
       const kept = lastSeen<KeptLog>(seenKey);
       setCommits(kept?.commits ?? []);
       setNext(kept?.next);
+      setUpstream(kept?.upstream);
       loaded.current = 0;
     }
     setError(undefined);
@@ -72,8 +77,9 @@ export function useLog(target: string, query: LogQuery, pageSize: number, versio
           if (mine !== token.current) return;
           setCommits(page.commits);
           setNext(page.next);
+          setUpstream(page.upstream);
           loaded.current = page.commits.length;
-          keepSeen(seenKey, { commits: page.commits.slice(0, pageSize), ...(page.commits.length > pageSize ? {} : page.next ? { next: page.next } : {}) } satisfies KeptLog);
+          keepSeen(seenKey, { commits: page.commits.slice(0, pageSize), ...(page.commits.length > pageSize ? {} : page.next ? { next: page.next } : {}), ...(page.upstream ? { upstream: page.upstream } : {}) } satisfies KeptLog);
         },
         (err: unknown) => mine === token.current && setError(errorText(err)),
       )
@@ -103,7 +109,7 @@ export function useLog(target: string, query: LogQuery, pageSize: number, versio
       .finally(() => mine === token.current && setLoading(false));
   }, [key]);
 
-  return { commits, loading, ...(error ? { error } : {}), more: Boolean(next) && !error, loadMore };
+  return { commits, loading, ...(error ? { error } : {}), more: Boolean(next) && !error, loadMore, ...(upstream ? { upstream } : {}) };
 }
 
 /** Branches, tags and authors for the filters. */

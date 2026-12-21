@@ -6,6 +6,8 @@ import type { Board } from '../board/board.js';
 import type { LogItem, Store } from '../store.js';
 import type { WorkspaceController } from '../workspace-controller.js';
 import { commitAll, tryGit } from '../../workspaces/git.js';
+import { packScratch, packWip } from '../worktree-carry.js';
+import { type CarriedWork, CarriedWorks, type PlanCarry } from './carry.js';
 import { boardFor } from './apply.js';
 import { fromLegacy } from './legacy.js';
 import { type Plan, type PlanMove, allTasks, filedUnder, planPlaces } from './model.js';
@@ -31,6 +33,8 @@ export interface PlanMoverDeps {
   /** The plan's epics brought up to date, and the pilot told. */
   readonly settle: (planId: string) => void;
   readonly me: () => Actor;
+  /** What its open milestones' worktrees carried, kept here until their next agents start (BLG-1447). */
+  readonly carry: PlanCarry;
   readonly now?: () => number;
 }
 
@@ -42,7 +46,7 @@ const GIT = z.union([z.object({ branches: z.array(z.string().regex(/^[\w./-]+$/)
 /** What a landing package must look like (it's from your own computer, but it's checked like any input). */
 const Package = z
   .object({
-    version: z.literal(1),
+    version: z.union([z.literal(1), z.literal(2)]),
     plan: z.object({ id: z.string().min(1).max(60), projectId: z.string(), home: z.string(), status: z.enum(['draft', 'active', 'done']), runs: z.record(z.string(), z.unknown()), activity: z.array(z.unknown()) }).passthrough(),
     home: z.object({ name: z.string().max(200), items: z.array(z.object({ id: z.string(), channel: z.string(), type: z.string() }).passthrough()).max(50_000) }),
     issues: z.array(z.object({ id: z.string(), key: z.string(), number: z.number(), status: z.string(), blockedBy: z.array(z.string()), related: z.array(z.string()), proof: z.array(z.unknown()), activity: z.array(z.unknown()) }).passthrough()).max(2000),
@@ -50,6 +54,7 @@ const Package = z
     project: PROJECT,
     git: GIT.optional(),
     others: z.array(z.object({ id: z.string().min(1).max(200), project: PROJECT, git: GIT.optional() })).max(100).optional(),
+    carry: CarriedWorks.optional(),
   })
   .passthrough();
 
@@ -93,16 +98,17 @@ export class PlanMover {
   }
 
   /**
-   * Packed to go (nothing here changes, but for `commit`: changes not committed in its worktrees,
-   * committed as you said). Refused while anything runs in it, or with changes you weren't asked about.
+   * Packed to go: nothing here changes. Its open milestones' worktrees' changes not committed and
+   * scratch folders go along as they are (BLG-1447, like a worktree's BLG-1413); `commit` (from an older
+   * app) commits them on their branches first. Refused while anything runs in it.
    */
   async pack(id: string, opts: { readonly commit?: boolean; readonly to: string }): Promise<PlanPackage> {
     const plan = this.deps.plans.need(id);
     const c = await this.check(id);
     if (c.blocked) throw new Error(c.blocked);
     if (c.running.length) throw new Error(`${upFirst(c.running.join(', '))} ${c.running.length === 1 ? 'is' : 'are'} at work: pause the plan and let ${c.running.length === 1 ? 'it' : 'them'} finish first`);
-    if (c.dirty.length && !opts.commit) throw new Error(`${c.dirty.join(', ')} ${c.dirty.length === 1 ? 'has' : 'have'} changes not committed`);
-    for (const w of this.worktrees(plan)) await commitAll(w.dir, `Work in progress, before the plan moved to ${opts.to}`, { orAsBeluga: true }).catch(() => false);
+    if (opts.commit) for (const w of this.worktrees(plan)) await commitAll(w.dir, `Work in progress, before the plan moved to ${opts.to}`, { orAsBeluga: true }).catch(() => false);
+    const carry = await this.carryOut(plan);
     const issues = planIssueIds(plan).flatMap((i) => this.deps.board.get(i) ?? []);
     const git = async (project: string): Promise<{ readonly git?: PlanBranches }> => {
       const root = this.root(project);
@@ -122,7 +128,22 @@ export class PlanMover {
       project: c.project,
       ...(first ? await git(first) : {}),
       ...(others.length ? { others } : {}),
+      ...(carry.length ? { version: 2 as const, carry } : {}),
     };
+  }
+
+  /** Each open milestone worktree's changes not committed and scratch folder, as they are. */
+  private async carryOut(plan: Plan): Promise<CarriedWork[]> {
+    const out: CarriedWork[] = [];
+    for (const w of this.worktrees(plan)) {
+      // Only a worktree git sees changes in (a missing folder has none to lose).
+      const changed = (await tryGit(w.dir, ['--no-optional-locks', 'status', '--porcelain']))?.trim();
+      const wip = changed ? await packWip(w.dir) : undefined;
+      const scratch = packScratch(w.dir);
+      if (!wip && !scratch.files.length) continue;
+      out.push({ milestone: w.milestone, project: w.project, ...(wip ? { wip } : {}), ...(scratch.files.length ? { scratch: scratch.files } : {}), ...(scratch.left ? { scratchLeft: scratch.left } : {}) });
+    }
+    return out;
   }
 
   /**
@@ -162,10 +183,15 @@ export class PlanMover {
       tasks = moved.issues;
       const branches = new Map(work.map((w) => [w.project, w.git.branches] as const));
       const landed = this.deps.plans.adopt(landPlan(plan, { ...(home ? { projectId: home } : {}), projects: map, ...(board ? { board } : {}), home: `${WS}${ws.id}`, ids: moved.ids, branches, from, by }));
+      // Kept for each milestone's next agent, in the project it lands in here.
+      this.deps.carry.put(landed.id, (pkg.carry ?? []).flatMap((c) => (map.has(c.project) ? [{ ...c, project: map.get(c.project)! }] : [])));
       this.deps.settle(landed.id);
       return this.deps.plans.need(landed.id);
     } catch (err) {
-      if (this.deps.plans.get(pkg.plan.id)?.movedFrom) this.deps.plans.remove(pkg.plan.id);
+      if (this.deps.plans.get(pkg.plan.id)?.movedFrom) {
+        this.deps.plans.remove(pkg.plan.id);
+        this.deps.carry.drop(pkg.plan.id);
+      }
       this.deps.board.dropMoved(tasks.map((t) => t.id));
       if (chat) await ctl.archive(chat, false, { quiet: true }).catch(() => undefined);
       if (board && isOwnBoard(board) && !boards.has(board)) this.deps.board.removeBoard(board, by);
@@ -194,6 +220,7 @@ export class PlanMover {
     const plan = this.deps.plans.get(id);
     if (!plan?.movedFrom || plan.movedTo) throw new Error('That plan didn’t move here');
     this.deps.plans.remove(id);
+    this.deps.carry.drop(id);
     this.deps.board.dropMoved(planIssueIds(plan));
     if (plan.home.startsWith(WS)) await this.deps.controller?.archive(plan.home.slice(WS.length), false, { quiet: true }).catch(() => undefined);
   }
@@ -217,8 +244,8 @@ export class PlanMover {
     return { name, ...(origin ? { origin } : {}) };
   }
 
-  /** The worktrees of its milestones not passed yet that are here: their folders and what they're called. */
-  private worktrees(plan: Plan): Array<{ readonly dir: string; readonly name: string }> {
+  /** The worktrees of its milestones not passed yet that are here: their folders, what they're called, their milestone and project. */
+  private worktrees(plan: Plan): Array<{ readonly dir: string; readonly name: string; readonly milestone: string; readonly project: string }> {
     const m = this.deps.controller?.manager;
     if (!m || !plan.body) return [];
     return plan.body.milestones.flatMap((ms) => {
@@ -228,7 +255,7 @@ export class PlanMover {
         const ws = m.find(id);
         if (!ws || ws.archived) return [];
         const where = i ? ` in ${this.deps.store.getState().projects.find((p) => p.id === ws.projectId)?.name ?? 'another project'}` : '';
-        return [{ dir: ws.path, name: `“${ms.title}”${where}` }];
+        return [{ dir: ws.path, name: `“${ms.title}”${where}`, milestone: ms.id, project: ws.projectId }];
       });
     });
   }

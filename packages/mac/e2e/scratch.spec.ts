@@ -32,7 +32,7 @@ test('Scratch: .beluga/scratch/ live, newest first, followed by the preview', as
   await row.click();
   await expect(composer(page)).toHaveAttribute('placeholder', /webhook-retries/);
 
-  await page.keyboard.press('Meta+Alt+6');
+  await page.keyboard.press('Meta+Alt+1');
   await expect(tab(page, 'Scratch')).toHaveAttribute('aria-selected', 'true');
   const finder = panel(page).getByRole('button', { name: 'Show in Finder' });
   await expect(finder).toBeVisible();
@@ -118,7 +118,7 @@ test('Scratch: a calm empty state before anything lands, saying when Claude work
   if (!(await row.isVisible())) await sidebar(page).getByRole('button', { name: 'bob-api' }).first().click({ position: { x: 60, y: 10 } });
   await row.click();
   await expect(composer(page)).toHaveAttribute('placeholder', /add-auth/);
-  await page.keyboard.press('Meta+Alt+6');
+  await page.keyboard.press('Meta+Alt+1');
   await expect(tab(page, 'Scratch')).toHaveAttribute('aria-selected', 'true');
 
   // Nothing yet, Claude idle: a calm empty state (not a loading outline), no list of folder paths.
@@ -157,7 +157,7 @@ test('Scratch: viewable files first, a web page drawn in a sandbox, and ← → 
   const row = sidebar(page).getByRole('button', { name: 'webhook-retries', exact: true });
   if (!(await row.isVisible())) await sidebar(page).getByRole('button', { name: 'bob-api' }).first().click({ position: { x: 60, y: 10 } });
   await row.click();
-  await page.keyboard.press('Meta+Alt+6');
+  await page.keyboard.press('Meta+Alt+1');
   test.skip(!retriesDir, 'needs the first test’s folder (run the whole file)');
   const sub = path.join(retriesDir!, 'blg111');
   mkdirSync(sub, { recursive: true });
@@ -238,7 +238,7 @@ test('Scratch: what you sent the agent is listed apart, behind Sent by You (BLG-
   const row = sidebar(page).getByRole('button', { name: 'webhook-retries', exact: true });
   if (!(await row.isVisible())) await sidebar(page).getByRole('button', { name: 'bob-api' }).first().click({ position: { x: 60, y: 10 } });
   await row.click();
-  await page.keyboard.press('Meta+Alt+6');
+  await page.keyboard.press('Meta+Alt+1');
   test.skip(!retriesDir, 'needs the first test’s folder (run the whole file)');
   const list = panel(page).getByRole('listbox', { name: 'Scratch files' });
   await expect(list.getByRole('option').first()).toBeVisible();

@@ -11,7 +11,10 @@ import type { GitHubRepo } from '../../workspaces/github.js';
  * can check that guess (it's how they'd match it if they had it).
  */
 
-/** "github.com/acme/api": the same for https, ssh and any case. */
+/**
+ * "github.com/acme/api": the same for https, ssh and any case. A Plastic project's key is made
+ * elsewhere (WorkspaceManager.plasticTeamRepo: "plastic-guid:<guid>") and never equals a GitHub one.
+ */
 export const repoKey = (repo: Pick<GitHubRepo, 'host' | 'owner' | 'repo'>): string => `${repo.host}/${repo.owner}/${repo.repo}`.toLowerCase();
 
 /** What a project's repository is called on screen: "acme/api" (with its host when it isn't github.com). */

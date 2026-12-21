@@ -2,6 +2,10 @@
  * The limits on what agents send between chats. Pure: no I/O, the clock is an input, and the state
  * goes in and comes out. The limits exist because nothing else counts these sends: a chain has no
  * hop count of its own, and ask_agent skips the gateway's limit (core/gateway/gateway.ts).
+ *
+ * A send between two of your own chats (`own`) has no rate limit: it protects nobody else, and the
+ * hop, chain and queue limits still stop a loop. The rate limits stay where another person is on
+ * one side: a chat they share with you, or their chat sending into yours.
  */
 
 export const MAX_HOPS = 4;
@@ -30,6 +34,8 @@ export interface GuardAsk {
   /** How many messages wait at the target now. */
   readonly queued: number;
   readonly now: number;
+  /** Both chats are your own, on this computer: no pair or target rate, and it counts in no rate window. */
+  readonly own?: boolean;
 }
 
 export type GuardDecision =
@@ -72,7 +78,7 @@ export function checkSend(before: GuardState, ask: GuardAsk): { readonly state: 
   const chain = state.chains[ask.chainId];
   return {
     state: {
-      sent: [...state.sent, { at: ask.now, source: ask.source, target: ask.target, chainId: ask.chainId }],
+      sent: ask.own ? state.sent : [...state.sent, { at: ask.now, source: ask.source, target: ask.target, chainId: ask.chainId }],
       chains: { ...state.chains, [ask.chainId]: { messages: (chain?.messages ?? 0) + 1, baseHop: chain?.baseHop ?? 0, highestHop: Math.max(chain?.highestHop ?? 0, hop), at: ask.now } },
       receipts: { ...state.receipts, [key]: { messageId: ask.messageId, hop, at: ask.now } },
     },
@@ -121,11 +127,20 @@ function refusalOf(state: GuardState, ask: GuardAsk): { readonly code: GuardRefu
   if (ask.source === ask.target) return { code: 'self' };
   const chain = chainRefusal(state, ask);
   if (chain) return { code: chain };
+  if (!ask.own) {
+    const rate = rateRefusal(state, ask);
+    if (rate) return rate;
+  }
+  if (ask.queued >= MAX_QUEUED_PER_TARGET) return { code: 'queue_full' };
+  return undefined;
+}
+
+/** The rate limits of a send that another person is part of: per pair, and per target. */
+function rateRefusal(state: GuardState, ask: GuardAsk): { readonly code: GuardRefusal; readonly retryAt: number } | undefined {
   const pair = rateLimit(state.sent.filter((s) => s.source === ask.source && s.target === ask.target), MAX_PAIR_MESSAGES, PAIR_WINDOW_MS, ask.now);
   if (pair) return { code: 'pair_rate', retryAt: pair };
   const target = rateLimit(state.sent.filter((s) => s.target === ask.target), MAX_TARGET_MESSAGES, TARGET_WINDOW_MS, ask.now);
   if (target) return { code: 'target_rate', retryAt: target };
-  if (ask.queued >= MAX_QUEUED_PER_TARGET) return { code: 'queue_full' };
   return undefined;
 }
 

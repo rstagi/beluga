@@ -167,8 +167,8 @@ describe('sentinel_test: a paused sentinel, tested without turning it on', () =>
     // Nothing ran after it.
     await new Promise((r) => setTimeout(r, 5));
     expect(s.sentinels.runsOf(after.id)).toEqual([]);
-    // sentinel_run still refuses a paused one (Claude never turns one on).
-    expect((await call(defs, 'sentinel_run', { id: made.id })).isError).toBe(true);
+    // The test left it paused: nothing turned it on.
+    expect(s.sentinels.get(made.id)!.paused).toBe(true);
   });
 
   it('says why a source failed, and counts no failure against the sentinel', async () => {

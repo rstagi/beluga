@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { canClone, freeSpace } from './clone-tree.js';
+import { walkSize } from './disk.js';
 import { fromGit, tryGit } from './git.js';
 import { indexEntries, indexTotals } from './index-stat.js';
 import { type FolderWeight, heavyFolders } from './lean-worktree.js';
@@ -17,6 +19,7 @@ import type { RepoWeight } from '../shared/worktree-copy.js';
 
 interface Kept {
   readonly ignoredBytes?: number;
+  readonly depBytes?: number;
   readonly measuredAt?: number;
   readonly fullSeconds?: number;
 }
@@ -32,11 +35,38 @@ function sizeWithoutGit(dir: string): Promise<number | undefined> {
   if (process.platform === 'win32') return Promise.resolve(undefined);
   const args = process.platform === 'darwin' ? ['-n', '19', 'du', '-sk', ...NOT_COUNTED.flatMap((n) => ['-I', n]), dir] : ['-n', '19', 'du', '-sk', ...NOT_COUNTED.map((n) => `--exclude=${n}`), dir];
   return new Promise((resolve) => {
-    execFile('nice', args, { timeout: DU_TIMEOUT, maxBuffer: 1024 * 1024 }, (_err, stdout) => {
+    execFile('nice', args, { windowsHide: true, timeout: DU_TIMEOUT, maxBuffer: 1024 * 1024 }, (_err, stdout) => {
       const kb = Number(/^(\d+)/.exec(stdout ?? '')?.[1]);
       resolve(Number.isFinite(kb) && kb > 0 ? kb * 1024 : undefined);
     });
   });
+}
+
+/** Dependency folders: each worktree installs them again, where they can't be cloned. */
+const DEPS = new Set(['node_modules', '.venv', 'venv']);
+/** How deep a package with dependencies of its own is looked for (dep-reuse.ts looks as deep). */
+const DEPS_DEPTH = 3;
+
+/**
+ * Bytes of dependencies in `root` and its packages (walked in Node). Windows only: the number
+ * decides one thing, whether a Dev Drive is worth offering (copy-choice.ts), and only Windows has those.
+ */
+export async function depsSize(root: string, platform: NodeJS.Platform = process.platform): Promise<number | undefined> {
+  if (platform !== 'win32') return undefined;
+  const deadline = Date.now() + DU_TIMEOUT;
+  let total = 0;
+  const pending: { dir: string; depth: number }[] = [{ dir: root, depth: 0 }];
+  while (pending.length && Date.now() < deadline) {
+    const { dir, depth } = pending.pop()!;
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name === '.git' || e.name === '.beluga') continue;
+      const p = path.join(dir, e.name);
+      if (DEPS.has(e.name)) total += (await walkSize(p, Math.max(1, deadline - Date.now()))) ?? 0;
+      else if (depth < DEPS_DEPTH) pending.push({ dir: p, depth: depth + 1 });
+    }
+  }
+  return total;
 }
 
 /**
@@ -66,6 +96,7 @@ export class RepoWeights {
     /** Where a project's worktrees go (Beluga's folder, or its own drive on Windows). */
     private readonly worktreesDir: (root: string) => string,
     private readonly measure: (dir: string) => Promise<number | undefined> = sizeWithoutGit,
+    private readonly measureDeps: (dir: string) => Promise<number | undefined> = depsSize,
   ) {
     try {
       this.kept = JSON.parse(readFileSync(file, 'utf8')) as Record<string, Kept>;
@@ -95,6 +126,7 @@ export class RepoWeights {
       trackedFiles: tracked.files,
       trackedBytes: tracked.bytes,
       ...(k.ignoredBytes !== undefined ? { ignoredBytes: k.ignoredBytes } : {}),
+      ...(k.depBytes !== undefined ? { depBytes: k.depBytes } : {}),
       freeBytes: freeSpace(this.worktreesDir(root)),
       canClone: clone.ok,
       ...(clone.why ? { cantClone: clone.why } : {}),
@@ -112,9 +144,10 @@ export class RepoWeights {
   private measureLater(root: string, trackedBytes: number): void {
     if (this.measuring.has(root)) return;
     this.measuring.add(root);
-    void this.measure(root)
-      .then((total) => {
-        if (total !== undefined) this.keep(root, { ignoredBytes: Math.max(0, total - trackedBytes), measuredAt: Date.now() });
+    void Promise.all([this.measure(root), this.measureDeps(root)])
+      .then(([total, deps]) => {
+        if (total === undefined && deps === undefined) return;
+        this.keep(root, { ...(total !== undefined ? { ignoredBytes: Math.max(0, total - trackedBytes) } : {}), ...(deps !== undefined ? { depBytes: deps } : {}), measuredAt: Date.now() });
       })
       .finally(() => this.measuring.delete(root));
   }

@@ -1,7 +1,8 @@
 import { router } from 'expo-router';
-import { Check, ChevronLeft, ChevronRight, CircleCheck, Flag, Hand, Monitor, MessageCircleQuestion, PenLine, PhoneIncoming, SquareTerminal, X } from 'lucide-react-native';
+import { Check, ChevronLeft, ChevronRight, CircleCheck, Copy, ExternalLink, Flag, Hand, Monitor, MessageCircleQuestion, PenLine, PhoneIncoming, SquareTerminal, Wrench, X } from 'lucide-react-native';
+import * as Clipboard from 'expo-clipboard';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { FadeIn, interpolate, type SharedValue, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -21,7 +22,7 @@ import { Button, Card, haptic, IconBadge, More, Pill, Press, T, type Tone, toneB
  * card that says "Open on your Mac" (docs/companion.md, staying in step).
  */
 
-export const KNOWN = new Set(['approval', 'question', 'request', 'decision', 'confirm', 'call']);
+export const KNOWN = new Set(['approval', 'question', 'request', 'decision', 'confirm', 'call', 'setup']);
 
 export const kindOf = (kind: string): { label: string; tone: Tone; Icon: typeof Monitor } => {
   switch (kind) {
@@ -38,6 +39,9 @@ export const kindOf = (kind: string): { label: string; tone: Tone; Icon: typeof 
     // Someone rings you (BLG-706): swipe right answers on your Mac, left declines.
     case 'call':
       return { label: 'Call', tone: 'mint', Icon: PhoneIncoming };
+    // Set Up on one of your computers (1.70, BLG-1408): a sign-in to open here.
+    case 'setup':
+      return { label: 'Set Up', tone: 'sky', Icon: Wrench };
     default:
       return { label: `On ${store.words().your}`, tone: 'plain', Icon: Monitor };
   }
@@ -91,7 +95,8 @@ export function answer(n: NeedsYou, tone: 'main' | 'danger' | 'plain'): void {
 const openDetail = (n: NeedsYou) => router.push(`/need/${encodeURIComponent(n.id)}`);
 
 /** The card's face (also used whole on the need/[id] sheet). */
-export function NeedFace({ item, full = false, onAnswered, more }: { readonly item: ShownNeed; readonly full?: boolean; /** After a choice was sent (the card can leave). */ readonly onAnswered?: () => void; readonly more?: boolean }) {
+export { openDetail };
+export function NeedFace({ item, full = false, onAnswered, more, bare = false }: { readonly item: ShownNeed; readonly full?: boolean; /** After a choice was sent (the card can leave). */ readonly onAnswered?: () => void; readonly more?: boolean; /** Without its kind row: the conversation's dock draws its own (components/ConvChrome.tsx). */ readonly bare?: boolean }) {
   const w = useComputerWords();
   const k = kindOf(item.kind);
   // Known kinds, and anything the Mac gave buttons or an answer template for, can be answered here.
@@ -111,6 +116,7 @@ export function NeedFace({ item, full = false, onAnswered, more }: { readonly it
   };
   return (
     <View style={{ gap: 10 }}>
+      {bare ? null : (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <IconBadge Icon={k.Icon} tone={k.tone} size={34} />
         <View style={{ flex: 1 }}>
@@ -131,6 +137,7 @@ export function NeedFace({ item, full = false, onAnswered, more }: { readonly it
           </>
         ) : null}
       </View>
+      )}
       <GroupNav item={item} />
       <T v="heading" numberOfLines={full ? undefined : 3} style={{ fontSize: 18, lineHeight: 24 }}>
         {item.title}
@@ -140,6 +147,7 @@ export function NeedFace({ item, full = false, onAnswered, more }: { readonly it
           {full ? item.detail : item.detail.replace(/\s*\n+\s*/g, ' · ')}
         </T>
       ) : null}
+      {item.link ? <SignInLink link={item.link} /> : null}
       {item.skipped ? <T v="caption">You skipped this one. Answer it here if you change your mind.</T> : null}
       {item.given !== undefined ? (
         <View style={{ padding: 12, borderRadius: 14, backgroundColor: color.sunken }}>
@@ -193,6 +201,27 @@ export function NeedFace({ item, full = false, onAnswered, more }: { readonly it
           {multi ? <Button label={`${item.answer?.label ?? 'Send'}${picked.length ? ` · ${picked.length}` : ''}`} Icon={Check} disabled={!picked.length} onPress={() => sendOwn(item, picked) && onAnswered?.()} /> : null}
         </View>
       ) : null}
+    </View>
+  );
+}
+
+/** A sign-in for one of your computers (1.70): gh's code, to copy, and its page to open here. */
+function SignInLink({ link }: { readonly link: NonNullable<NeedsYou['link']> }) {
+  const copy = (code: string) => {
+    haptic.tap();
+    void Clipboard.setStringAsync(code).then(() => store.toast({ text: 'Code copied', tone: 'info' }));
+  };
+  return (
+    <View style={{ gap: 10 }}>
+      {link.code ? (
+        <Press onPress={() => copy(link.code!)} accessibilityRole="button" accessibilityLabel={`Copy the code ${link.code}`} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingVertical: 12, borderRadius: 14, backgroundColor: color.sunken }}>
+          <T v="heading" c={color.text} style={{ fontSize: 22, letterSpacing: 2, fontVariant: ['tabular-nums'] }}>
+            {link.code}
+          </T>
+          <Copy color={color.text2} size={16} />
+        </Press>
+      ) : null}
+      <Button quiet Icon={ExternalLink} label={link.label} onPress={() => (link.code ? void Clipboard.setStringAsync(link.code) : undefined, void Linking.openURL(link.url))} />
     </View>
   );
 }

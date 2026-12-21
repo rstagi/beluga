@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FETCH_EVERY_DEFAULT, fetchEveryMinutes } from '../src/shared/background-fetch.js';
 import { Settings } from '../src/shared/settings-schema.js';
+import { waitFor } from './helpers.js';
 import { PrefsPatch } from '../src/ipc/api.js';
 
 /**
@@ -25,12 +26,16 @@ const MIN = 60_000;
 const T0 = Date.UTC(2026, 10, 12);
 const project = { id: 'p1', root: '/code/app', base: 'origin/main', sync: { upstream: 'origin/main', remote: 'origin' } };
 
-function make(opts: { every?: () => number; saving?: () => boolean } = {}) {
+function make(opts: { every?: () => number; saving?: () => boolean; list?: ReadonlyArray<{ readonly id: string }>; checkPlastic?: () => Promise<unknown>; cm?: (dir: string, args: readonly string[]) => Promise<string> } = {}) {
   let now = T0;
+  const list = opts.list ?? [project];
   const sync = new MainSync({
     manager: {
-      list: [project],
-      repoProject: () => project,
+      list,
+      repoProject: (id: string) => list.find((p) => p.id === id),
+      ...(opts.checkPlastic ? { checkPlastic: opts.checkPlastic } : {}),
+      setPlastic: () => undefined,
+      turnLine: () => ({}),
       setFetchState: () => undefined,
       learnRemoteDefault: () => undefined,
       remoteOf: async () => undefined,
@@ -47,6 +52,7 @@ function make(opts: { every?: () => number; saving?: () => boolean } = {}) {
     now: () => now,
     ...(opts.every ? { fetchEvery: opts.every } : {}),
     ...(opts.saving ? { saving: opts.saving } : {}),
+    ...(opts.cm ? { cm: opts.cm as never } : {}),
   });
   return { sync, at: (minutes: number) => void (now = T0 + minutes * MIN) };
 }
@@ -94,6 +100,25 @@ describe('background fetches (#479)', () => {
     at(91);
     await sync.backgroundPass();
     expect(fetched).toHaveLength(3);
+  });
+
+  it('a Plastic server that never answers doesn’t hold up a git project’s fetch', async () => {
+    const plastic = { id: 'p2', root: '/code/game', base: '/main', plastic: { native: true }, workspaces: [] };
+    const { sync } = make({ list: [plastic, project], checkPlastic: () => new Promise(() => undefined) });
+    void sync.backgroundPass();
+    await waitFor(() => fetched.includes(project.root));
+  });
+
+  it('Update main on an up-to-date Plastic project answers without waiting for every task’s check, and runs no cm update (B2-128)', async () => {
+    const plastic = { id: 'p2', root: '/code/game', base: '/main', plastic: { native: true }, workspaces: [] };
+    const asked: string[][] = [];
+    let checked = false;
+    const cm = async (_dir: string, args: readonly string[]) => (asked.push([...args]), '/main@game@team (cs:9 - head)\n');
+    const { sync } = make({ list: [plastic], cm, checkPlastic: () => ((checked = true), new Promise(() => undefined)) });
+    expect(await sync.update(plastic.id, { quiet: true })).toMatchObject({ kind: 'up_to_date', branch: '/main' });
+    expect(asked.some((a) => a[0] === 'update')).toBe(false);
+    // The tasks' numbers are still asked, after the answer.
+    await waitFor(() => checked);
   });
 
   it('a new choice applies at the next look, with no restart', async () => {

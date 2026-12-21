@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './fixtures.js';
-import { expectPicked } from './helpers.js';
+import { expectPicked, newWorktreeNoChat } from './helpers.js';
 
 /** The Mac ways in: Stop, the toolbar's main action, right-click menus, the new worktree form, Find. */
 
@@ -88,7 +88,7 @@ test('files: a tree in the panel, a preview, and a right-click menu that mention
 test('a new worktree: pick the branch, name it, Create Worktree; then one click starts Claude', async ({ page }) => {
   const project = sidebar(page).getByRole('button', { name: 'bob-api' }).first();
   await project.hover();
-  await sidebar(page).getByRole('button', { name: 'New worktree in bob-api', exact: true }).click();
+  await newWorktreeNoChat(page, 'bob-api');
   await expect(toolbar(page)).toContainText('New Worktree');
   await expect(toolbar(page)).toContainText('bob-api');
   const base = page.getByRole('combobox', { name: 'Based on' });

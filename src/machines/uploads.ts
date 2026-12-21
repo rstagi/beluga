@@ -117,6 +117,8 @@ export interface DownPiece {
   readonly b64: string;
   readonly total: number;
   readonly eof: boolean;
+  /** When the file last changed there (ms), so a kept copy can tell it's still the same (BLG-1417); older computers leave it out. */
+  readonly mtime?: number;
 }
 
 /** On the computer: the piece of `file` at `off` (a file, never a secret, up to MAX_UPLOAD_BYTES). */
@@ -135,7 +137,7 @@ export async function readPieceHere(file: string, off: number): Promise<DownPiec
   } finally {
     await handle.close();
   }
-  return { b64: bytes.toString('base64'), total: info.size, eof: off + length >= info.size };
+  return { b64: bytes.toString('base64'), total: info.size, eof: off + length >= info.size, mtime: Math.floor(info.mtimeMs) };
 }
 
 /**
@@ -145,9 +147,17 @@ export async function readPieceHere(file: string, off: number): Promise<DownPiec
 export async function downloadThere(call: (method: string, args: readonly unknown[]) => Promise<unknown>, file: string, dir: string): Promise<string> {
   await mkdir(dir, { recursive: true });
   const to = await uniquePath(dir, safeFileName(path.posix.basename(file.replace(/\\/g, '/'))));
+  await pullTo(call, file, to);
+  return to;
+}
+
+/** A file on one of your devices, copied a piece at a time to `to` here → its size. A half-done one is removed; `signal` stops it. */
+export async function pullTo(call: (method: string, args: readonly unknown[]) => Promise<unknown>, file: string, to: string, signal?: AbortSignal): Promise<number> {
   const tmp = `${to}.part`;
   try {
-    for (let off = 0; ; ) {
+    let off = 0;
+    for (;;) {
+      if (signal?.aborted) throw new Error('Cancelled');
       const piece = (await call('machines.download.piece', [file, off])) as DownPiece;
       const bytes = Buffer.from(piece.b64, 'base64');
       await appendFile(tmp, bytes, { mode: 0o600 });
@@ -156,7 +166,7 @@ export async function downloadThere(call: (method: string, args: readonly unknow
       if (!bytes.length) throw new Error('The download stopped moving; try again');
     }
     await rename(tmp, to);
-    return to;
+    return off;
   } catch (err) {
     await rm(tmp, { force: true });
     throw err;

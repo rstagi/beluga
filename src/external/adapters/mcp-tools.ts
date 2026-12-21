@@ -20,7 +20,7 @@ import { scrubbed } from './tools/read.js';
 /** What a call acts on, once its arguments are checked against what exists. */
 export type Resolved =
   /** `target`: the resolved id ("chat:abc"), empty when it touches no one thing. */
-  | { readonly target: string; readonly inScope: boolean; /** A chat this agent didn't start: at level ask, each call has a card with no Always. */ readonly foreign?: boolean; /** A setting of yours wants a card here, at every level. */ readonly mustAsk?: boolean; /** What its card shows, when the target alone doesn't say. */ readonly detail?: string; /** What the card says the agent wants, in plain words. */ readonly wants?: string; /** The project it acts in: what an ask-project Always holds for. */ readonly project?: { readonly id: string; readonly name: string } }
+  | { readonly target: string; readonly inScope: boolean; /** A chat this agent didn't start: at level ask, each call has a card with no Always. */ readonly foreign?: boolean; /** A setting of yours wants a card here, at every level. */ readonly mustAsk?: boolean; /** This call does more than its tool's class: a card at every level, whose Always holds for `project` until Beluga quits. */ readonly askProject?: boolean; /** What its card shows, when the target alone doesn't say. */ readonly detail?: string; /** What the card says the agent wants, in plain words. */ readonly wants?: string; /** The project it acts in: what an ask-project Always holds for. */ readonly project?: { readonly id: string; readonly name: string }; /** A card of its own kind within the tool: its Always holds only for calls with the same word. */ readonly alwaysAs?: string; /** It cannot go now, for no fault of the agent (the worktree is busy): this is the result, with no card and no run, and it counts as no refusal. Read only once the scope allowed the call. */ readonly settled?: unknown }
   | { readonly denial: Denial; readonly message: string };
 
 /** A result with more than data in it, like a picture. */
@@ -46,7 +46,8 @@ export interface ExternalToolDef {
   handsOver?(args: Record<string, unknown>): ExternalToolDef | undefined;
 }
 
-export type AskAnswer = 'yes' | 'no' | 'always';
+/** full: no card was shown, because too many wait already. */
+export type AskAnswer = 'yes' | 'no' | 'always' | 'full';
 
 /** Who a card is for: the agent, and the chat it holds up when the call names one. */
 export interface CardFor {
@@ -74,6 +75,8 @@ export interface ToolDeps {
   readonly cardKeepMs?: number;
   /** A call of this grant was refused, for this reason. */
   readonly denied?: (grant: Grant, denial: Denial) => void;
+  /** Beluga is still loading its projects: every tool would answer from an empty list. */
+  readonly starting?: () => boolean;
 }
 
 /** One card, whether or not a call is waiting on it now. */
@@ -159,16 +162,22 @@ async function gatedCall(def: ExternalToolDef, args: Record<string, unknown>, gr
   const byLevel = decide({ operation, level: grant.level, inScope: true });
   if (byLevel.outcome === 'deny') return refuse('', byLevel.denial, `This agent's level doesn't allow ${def.name}.`);
 
+  // Before its projects load, "No such worktree" or an empty list would read as gone (B2-131).
+  if (deps.starting?.()) return refuse('', 'rate_limited', 'Beluga is starting and still loads its projects, so nothing can be found yet. Wait a minute, then call again.');
   const resolved = safeResolve(def, args, grant);
   if ('denial' in resolved) return refuse('', resolved.denial, resolved.message);
   const { target } = resolved;
   const decided = decide({ operation, level: grant.level, inScope: resolved.inScope, route: grant.route });
   if (decided.outcome === 'deny') return refuse(target, decided.denial, 'That is outside the projects this agent was given.');
-  const decision = (resolved.foreign && grant.level === 'ask') || resolved.mustAsk || (decided.outcome === 'ask-project' && !resolved.project) ? { outcome: 'ask-once' as const } : decided;
+  if (resolved.settled !== undefined) {
+    record(target, 'allow', 'rule', 'ok');
+    return { content: [{ type: 'text', text: JSON.stringify(resolved.settled) }] };
+  }
+  const decision = (resolved.foreign && grant.level === 'ask') || resolved.mustAsk || ((decided.outcome === 'ask-project' || resolved.askProject) && !resolved.project) ? { outcome: 'ask-once' as const } : resolved.askProject ? { outcome: 'ask-project' as const } : decided;
 
   let decidedBy: 'rule' | 'person' = 'rule';
   const perProject = decision.outcome === 'ask-project' ? resolved.project : undefined;
-  const key = perProject ? `${grant.id} ${def.name} project:${perProject.id}` : `${grant.id} ${def.name}`;
+  const key = `${grant.id} ${def.name}${resolved.alwaysAs ? `:${resolved.alwaysAs}` : ''}${perProject ? ` project:${perProject.id}` : ''}`;
   if (decision.outcome !== 'allow' && !((decision.outcome === 'ask' || perProject) && deps.always.has(key))) {
     const once = decision.outcome === 'ask-once';
     const always = perProject ? ` (Always: for ${perProject.name}, until Beluga quits)` : '';
@@ -177,6 +186,7 @@ async function gatedCall(def: ExternalToolDef, args: Record<string, unknown>, gr
     if (answer === 'waiting') return refuse(target, 'waiting_for_owner', WAITING, 'rule', decision.outcome);
     // No person's no: it doesn't count toward a suspension.
     if (answer === 'replaced') return refuse(target, 'invalid_request', 'A newer call took the place of this card. Nothing ran.', 'rule', decision.outcome);
+    if (answer === 'full') return refuse(target, 'rate_limited', 'Too many cards from this agent wait for its owner already, so no card was shown and nothing ran. Wait for those answers, then call again.', 'rule', decision.outcome);
     decidedBy = 'person';
     // A revoke closes its open cards: that no is the grant's end, not a person's word.
     if (answer === 'no' && !deps.live(grant.id)) return refuse(target, 'grant_gone', "This agent's grant has ended.", 'person', decision.outcome);
@@ -215,6 +225,8 @@ async function cardAnswer(key: string, slot: string, ask: (signal: AbortSignal) 
   if (answer === 'waiting' || held.taken) return 'waiting';
   held.taken = true;
   if (deps.cards.get(key) === held) deps.cards.delete(key);
+  // Nothing was asked: the next call asks again, not this answer.
+  if (answer === 'full') held.drop();
   return answer;
 }
 

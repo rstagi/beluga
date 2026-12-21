@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkDrop, receivePiece, sendPiece } from '../src/machines/uploads.js';
+import { placeFolder, safeRel, walkFolder } from '../src/machines/upload-folders.js';
 import { UPLOAD_PIECE } from '../src/shared/uploads.js';
 import { type Sending, envAsk, planDrop, sendFiles, sentShare } from '../packages/mac/src/chat/attachments.js';
 
@@ -170,5 +171,46 @@ describe('a file dropped on a chat on a computer', () => {
     const ask = envAsk(plan.ask, 'build-box', () => undefined);
     expect(ask).toMatchObject({ title: 'Send .env to build-box?', confirm: 'Send Once', cancel: 'Don’t Send' });
     expect(JSON.stringify(ask)).not.toContain('sk_live');
+  });
+});
+
+describe('a folder sent to a computer (BLG-1436)', () => {
+  it('walks here without secrets or .git, goes file by file, and lands as the folder there', async () => {
+    const here = tmp();
+    const dir = path.join(here, 'shots');
+    mkdirSync(path.join(dir, 'sub'), { recursive: true });
+    mkdirSync(path.join(dir, '.git'));
+    writeFileSync(path.join(dir, 'a.txt'), 'a');
+    writeFileSync(path.join(dir, 'sub', 'b.png'), 'b');
+    writeFileSync(path.join(dir, '.gitignore'), 'x');
+    writeFileSync(path.join(dir, '.env'), 'SECRET=1');
+    writeFileSync(path.join(dir, '.git', 'HEAD'), 'ref');
+    const walked = await walkFolder(dir);
+    expect(walked.name).toBe('shots');
+    expect(walked.files.map((f) => f.rel)).toEqual(['.gitignore', 'a.txt', 'sub/b.png']);
+    expect(walked.left).toBe(2);
+
+    const call = computer({});
+    const sent = [];
+    for (const [i, f] of walked.files.entries()) sent.push({ path: (await sendPiece(call, 100 + i, f.path, 0)).path!, rel: f.rel });
+    const placed = await placeFolder(walked.name, sent);
+    expect(path.basename(placed.path)).toBe('shots');
+    expect(readFileSync(path.join(placed.path, 'sub', 'b.png'), 'utf8')).toBe('b');
+    expect(readFileSync(path.join(placed.path, '.gitignore'), 'utf8')).toBe('x');
+  });
+
+  it('moves only files in the uploads, to safe places', async () => {
+    const outside = path.join(tmp(), 'x.txt');
+    writeFileSync(outside, 'x');
+    await expect(placeFolder('f', [{ path: outside, rel: 'x.txt' }])).rejects.toThrow(/not a file you sent/);
+    expect(safeRel('../x')).toBeUndefined();
+    expect(safeRel('a//b')).toBeUndefined();
+    expect(safeRel('a/b:c.txt')).toEqual(['a', 'b_c.txt']);
+  });
+
+  it('refuses a credential folder', async () => {
+    const keys = path.join(tmp(), '.ssh');
+    mkdirSync(keys);
+    await expect(walkFolder(keys)).rejects.toThrow(/stays on/);
   });
 });

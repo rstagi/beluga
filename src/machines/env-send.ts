@@ -8,6 +8,10 @@ import { type EnvSendAlways, type EnvSendAsk, type EnvSendChoice, MAX_ENV_SEND_B
 
 export type { EnvSendAlways, EnvSendAsk, EnvSendChoice } from '../shared/env-send.js';
 import { isEnvFileName, scanEnvFiles } from '../workspaces/env.js';
+import { gitEnv } from '../workspaces/git.js';
+import { type CmRunner, runCm } from '../workspaces/plastic.js';
+import { identityAt } from '../workspaces/plastic-tasks.js';
+import { repoKey } from '../shared/repo-key.js';
 import { THIS_COMPUTER } from '../shared/assistant.js';
 
 /**
@@ -135,6 +139,7 @@ async function nearestThere(dir: string): Promise<string> {
 
 /** "git@github.com:o/r.git", "https://github.com/o/r" → "github.com/o/r", to match a project across computers. */
 export function sameRepoKey(url: string): string {
+  if (url.trim().startsWith('plastic:')) return repoKey(url)!;
   return url
     .trim()
     .replace(/\.git\/?$/, '')
@@ -145,10 +150,12 @@ export function sameRepoKey(url: string): string {
     .toLowerCase();
 }
 
-/** A project's origin URL (none: no git, or no origin). */
-export function originOf(root: string): Promise<string | undefined> {
+/** A project's origin URL, or a Plastic project's identity (none: no git, or no origin). */
+export async function originOf(root: string, cm: CmRunner = runCm): Promise<string | undefined> {
+  const plastic = await identityAt(cm, root);
+  if (plastic) return plastic;
   return new Promise((resolve) => {
-    const child = execFile('git', ['config', '--get', 'remote.origin.url'], { cwd: root, timeout: 5_000, encoding: 'utf8' }, (err, out) => resolve(err ? undefined : out.trim() || undefined));
+    const child = execFile('git', ['config', '--get', 'remote.origin.url'], { windowsHide: true, cwd: root, env: { ...process.env, ...gitEnv(root) }, timeout: 5_000, encoding: 'utf8' }, (err, out) => resolve(err ? undefined : out.trim() || undefined));
     child.stdin?.end();
   });
 }
@@ -178,6 +185,8 @@ export interface EnvSendDeps {
   /** Names and counts only: a value never reaches it. */
   readonly log?: (line: string) => void;
   readonly now?: () => number;
+  /** A device of yours with the app that keeps the same .env files (BLG-1418): sent with no ask. */
+  readonly auto?: (machineId: string) => boolean;
 }
 
 export class EnvSend {
@@ -194,7 +203,7 @@ export class EnvSend {
     const theirs = new Set(here.files);
     const files = (await sendableEnvFiles(local.root)).filter((f) => !theirs.has(f));
     if (!files.length) return 'none';
-    if (this.always().some((a) => a.root === local.root)) {
+    if (this.deps.auto?.(machineId) || this.always().some((a) => a.root === local.root)) {
       await this.send(machineId, [workspaceId], local.root, files);
       return 'sent';
     }
@@ -260,10 +269,14 @@ export class EnvSend {
     if (theirs.remote) {
       const key = sameRepoKey(theirs.remote);
       const same: LocalProject[] = [];
+      const plastic: string[] = [];
       for (const p of projects) {
         const mine = await origin(p.root);
         if (mine && sameRepoKey(mine) === key) same.push(p);
+        else if (mine?.startsWith('plastic:')) plastic.push(mine);
       }
+      // Both sides' words, so a Plastic server named two ways can be found and fixed.
+      if (!same.length && plastic.length) this.deps.log?.(`env-send: no project here for ${theirs.remote}; Plastic projects here: ${plastic.join(', ')}`);
       return same.find((p) => p.name.toLowerCase() === theirs.name.toLowerCase()) ?? same[0];
     }
     for (const p of projects) if (p.name.toLowerCase() === theirs.name.toLowerCase() && !(await origin(p.root))) return p;

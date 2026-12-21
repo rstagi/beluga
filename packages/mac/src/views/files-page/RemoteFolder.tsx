@@ -8,6 +8,7 @@ import { ActionsContext, type ActionItem } from '../../components/SpecMenu.js';
 import { toast, useApi, useApp, useBeluga } from '../../lib/beluga.js';
 import { saveFile } from '../../lib/files.js';
 import { pickFiles } from '../../lib/projects.js';
+import { fileManager, thisComputer } from '../../lib/os-words.js';
 import { type Where, remoteCrumbs } from './files-page-model.js';
 import { LinkCard, LinkOffer, ReadOnlyNote } from './SyncCards.js';
 import { Crumbs } from './Crumbs.js';
@@ -110,7 +111,7 @@ export function RemoteFolder({ at, narrow, onGo }: { at: Remote; narrow: boolean
             <Empty
               icon="clock"
               title={`${at.ownerName}’s Mac is offline`}
-              detail={link ? 'Your copy on this Mac is still there. Changes sync when both Macs are online.' : 'Their files show here when their Mac is back online.'}
+              detail={link ? `Your copy on ${thisComputer()} is still there. Changes sync when you’re both online.` : 'Their files show here when their computer is back online.'}
               action={link ? <Button size="small" onClick={() => onGo({ kind: 'local', path: link.localRoot })}>Open Your Copy</Button> : undefined}
             />
           ) : browser.error && here ? (
@@ -128,7 +129,7 @@ export function RemoteFolder({ at, narrow, onGo }: { at: Remote; narrow: boolean
               </div>
             </ActionsContext>
           ))}
-          {here && !browser.loading && !rows.length && !browser.error ? <Empty icon="folder" title="This folder is empty" detail={sync ? 'Drop files here from Finder to add them.' : undefined} /> : null}
+          {here && !browser.loading && !rows.length && !browser.error ? <Empty icon="folder" title="This folder is empty" detail={sync ? `Drop files here from ${fileManager()} to add them.` : undefined} /> : null}
         </div>
       </div>
     </>

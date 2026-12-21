@@ -79,7 +79,7 @@ export function syncWords(link: SyncLinkView, now: number): SyncWords {
     case 'syncing':
       return { title: link.pending ? `Syncing ${files(link.pending)}…` : 'Checking for changes…', detail: `With ${link.ownerName}’s Mac`, tone: 'info', busy: true };
     case 'offline':
-      return { title: `Waiting for ${link.ownerName}`, detail: link.detail ?? `${link.ownerName}’s Mac is offline. Changes sync when both Macs are online.`, tone: 'warn' };
+      return { title: `Waiting for ${link.ownerName}`, detail: link.detail ?? `${link.ownerName}’s computer is offline. Changes sync when you’re both online.`, tone: 'warn' };
     case 'paused':
       return { title: 'Paused', detail: 'Changes on either Mac wait until you resume.', tone: 'muted' };
     case 'error':
@@ -94,7 +94,7 @@ export function syncWords(link: SyncLinkView, now: number): SyncWords {
 
 const VERBS: Record<SyncEvent['what'], string> = { added: 'added', changed: 'changed', removed: 'removed', conflict: 'kept both copies of', folder: 'made the folder' };
 
-/** "Bran added plan.md". */
+/** "Theo added plan.md". */
 export function eventWords(e: SyncEvent): string {
   const name = e.path.split('/').pop() ?? e.path;
   return `${e.who} ${VERBS[e.what]} ${name}`;
@@ -107,7 +107,7 @@ export function shareAt(mine: readonly MyShare[], p: string): MyShare | undefine
     .sort((a, b) => b.root.length - a.root.length)[0];
 }
 
-/** Who sees a folder you share: "Bran", "Bran and Mia", "everyone in the room". */
+/** Who sees a folder you share: "Theo", "Theo and Mia", "everyone in the room". */
 export function whoSees(share: MyShare, nameOf: (id: string) => string): string {
   if (!share.private) return 'everyone in the room';
   const names = (share.allowed ?? []).map(nameOf);
@@ -115,7 +115,7 @@ export function whoSees(share: MyShare, nameOf: (id: string) => string): string 
   return names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-/** Who keeps a copy of your synced folder, in words ("Bran keeps a copy · synced 2 min ago"). */
+/** Who keeps a copy of your synced folder, in words ("Theo keeps a copy · synced 2 min ago"). */
 export function peerWords(peer: SyncPeer, name: string, now: number): string {
   const has = peer.has;
   if (!has) return `${name} keeps a copy · synced ${ago(peer.lastSeen, now)}`;
@@ -136,7 +136,7 @@ export function behindFor(peers: readonly SyncPeer[], rel: string, nameOf: (id: 
   return peers.filter((p) => isBehind(p.has, rel)).map((p) => nameOf(p.peerId));
 }
 
-/** "Bran", "Bran and Mia", "Bran, Mia and 2 others". */
+/** "Theo", "Theo and Mia", "Theo, Mia and 2 others". */
 export function namesText(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? '';
   if (names.length === 2) return `${names[0]} and ${names[1]}`;

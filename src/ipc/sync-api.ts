@@ -40,4 +40,10 @@ export const SYNC_API = {
   'sync.pause': { args: z.tuple([id, share, z.boolean()]) },
   // Look for changes on both sides now.
   'sync.now': { args: z.tuple([id, share]) },
+  // Your account's shares (BLG-1485) → AccountShare[] { id, label, sync, writable, private, here?, on }: which of your computers keep each.
+  'sync.shares': { args: z.tuple([]) },
+  // Keep one of your synced shares on this computer too, in a folder here (made if it isn't there).
+  'sync.keepHere': { args: z.tuple([share, abs]) },
+  // Stop keeping it on this computer (the files here stay; your other computers keep it) → whether it was kept here.
+  'sync.leaveHere': { args: z.tuple([share]) },
 } as const;

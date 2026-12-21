@@ -7,7 +7,7 @@ const SHOTS = process.env.TASK_FILTER_SHOTS;
 async function openTasks(page: Page): Promise<void> {
   await page.goto('/');
   await expect(page.getByRole('navigation', { name: 'Sidebar' }).getByRole('button', { name: 'bob-api', exact: true })).toBeVisible();
-  await page.keyboard.press('Meta+K');
+  await page.keyboard.press('ControlOrMeta+K');
   await page.keyboard.type('Go to Tasks');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('tablist', { name: 'Show' })).toBeVisible();
@@ -26,8 +26,18 @@ test('the Labels filter shows only the tasks with the labels picked, and is kept
     await page.screenshot({ path: `${SHOTS}/01-list-quiet.png` });
   }
 
+  // Every label starts ticked: unticking one hides its tasks, ticking it again brings them back.
   await page.getByRole('button', { name: 'Labels: All labels' }).click();
+  await expect(page.getByRole('menuitem', { name: /^Bug/ })).toHaveAttribute('data-checked', 'true');
   await page.getByRole('menuitem', { name: /^Bug/ }).click();
+  await expect(page.getByRole('button', { name: 'Labels: All but Bug' })).toBeVisible();
+  await expect(list.getByRole('row', { name: /Idempotent webhook retries/ })).toHaveCount(0);
+  await expect(list.getByRole('row', { name: /Rate-limit the login endpoint/ })).toBeVisible();
+  await page.getByRole('menuitem', { name: /^Bug/ }).click();
+  await expect(page.getByRole('button', { name: 'Labels: All labels' })).toBeVisible();
+  // Only This leaves that one label ticked.
+  await page.getByRole('menuitem', { name: /^Bug/ }).hover();
+  await page.getByRole('button', { name: 'Only This: Bug' }).click();
   if (SHOTS) {
     await page.waitForTimeout(300);
     await page.screenshot({ path: `${SHOTS}/02-labels-menu.png` });
@@ -46,7 +56,7 @@ test('the Labels filter shows only the tasks with the labels picked, and is kept
   await openTasks(page);
   await expect(page.getByRole('button', { name: 'Labels: Bug' })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Labels: Bug' }).click();
-  await page.getByRole('menuitem', { name: 'Show All Labels' }).click();
+  await page.getByRole('menuitem', { name: 'All Labels', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Labels: All labels' })).toBeVisible();
 });
 

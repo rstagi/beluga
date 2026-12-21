@@ -140,6 +140,14 @@ export function retryMachine(id: string, home: SocketClient, windowUi: UiStore):
   if (entry) entry.state = { ui: entry.state.ui };
   ensureMachine(id, home, windowUi);
   emit();
+  // Asleep: wake it on this network as starting work there does (BLG-1426), then dial it again once it answers.
+  void home.call('machines.reach', id).then(
+    () => {
+      const now = entries.get(id);
+      if (now && !now.state.client) ensureMachine(id, home, windowUi);
+    },
+    () => undefined,
+  );
 }
 
 /** Hear screens open and close (the lists of every computer's work follow them). */
@@ -148,6 +156,12 @@ export const onMachines = subscribe;
 /** Which computer a screen is on (and this Mac's own screen beside it); undefined for this Mac's. */
 export function machineOfClient(client: object): { readonly id: string; readonly home: SocketClient } | undefined {
   for (const [id, e] of entries) if (e.state.client === client && e.home) return { id, home: e.home };
+  return undefined;
+}
+
+/** The computer whose screen's api `api` is (BLG-1417: a picture its chat shows is copied to this Mac through `home`). */
+export function machineOfApi(api: object): { readonly id: string; readonly home: SocketClient } | undefined {
+  for (const [id, e] of entries) if (e.state.client?.api === api && e.home) return { id, home: e.home };
   return undefined;
 }
 

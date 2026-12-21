@@ -121,8 +121,8 @@ describe('your settings on every computer', () => {
     expect(Date.now() - t0).toBeLessThan(5_000);
 
     // On the computer (what its phone's Settings does): the Mac follows.
-    box.store.dispatch({ type: 'prefs', prefs: { runOn: 'best', tunnel: 'none' } });
-    await waitFor(() => app.store.getState().prefs.runOn === 'best', 5_000);
+    box.store.dispatch({ type: 'prefs', prefs: { effort: 'low', tunnel: 'none' } });
+    await waitFor(() => app.store.getState().prefs.effort === 'low', 5_000);
     // Its web access stays its own.
     expect(app.store.getState().prefs.tunnel).toBe('auto');
   }, 120_000);

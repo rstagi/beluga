@@ -1,5 +1,6 @@
 import { rmSync } from 'node:fs';
 import type { FoundConversation } from '../agent/runtime/claude/claude-sessions.js';
+import type { ImportedConversation } from '../agent/imports/messages.js';
 import type { ConversationSummary } from '../agent/transcript.js';
 import type { WorktreeCreator } from '../agent/runtime/claude/worktree-creators.js';
 import type { ConductorWorkspace } from '../workspaces/conductor.js';
@@ -19,8 +20,17 @@ export interface OtherTools {
   conversations(dir: string): Promise<readonly ConversationSummary[]>;
   /** Those that ran in a folder or any folder inside it (BLG-321). */
   conversationsUnder(dir: string): Promise<readonly FoundConversation[]>;
+  /** Codex's or Gemini CLI's that ran in a folder or any folder inside it, each with its file (BLG-1597). */
+  appConversationsUnder?(app: 'codex' | 'gemini', dir: string): Promise<readonly AppConversation[]>;
+  /** One of those, as messages. */
+  readAppConversation?(app: 'codex' | 'gemini', file: string): Promise<ImportedConversation | undefined>;
   conductor(): Promise<readonly ConductorWorkspace[]>;
   creators(paths: readonly string[], since: number): Promise<ReadonlyMap<string, WorktreeCreator>>;
+}
+
+/** A Codex or Gemini CLI conversation on this computer, with the file it's kept in. */
+export interface AppConversation extends FoundConversation {
+  readonly file: string;
 }
 
 export interface WorktreeInfo extends WorktreeFacts {

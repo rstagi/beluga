@@ -1,13 +1,14 @@
 import path from 'node:path';
-import { IDENTITY_FILE, NETWORK_DIRS, NETWORK_FILES, STANDBY } from '../machines/always-on-bundle.js';
+import { IDENTITY_FILE, LEASE_FOLDERS, NETWORK_DIRS, NETWORK_FILES } from '../machines/network-files.js';
 import { STANDBY_IDENTITY } from '../machines/identity-load.js';
 
 /**
  * Which of ~/.beluga's files are your account and which are this device's (BLG-1344).
  *
- * The account: your identity (and the stand-in key), the friends network's files and folders, the
- * device set, your phones, your computers and their caches, the friends mirror, Always On and its
- * replica, settings sync, and the carried settings out of settings.json. Everything else is the
+ * The account: your identity (and this computer's copy of it), the friends network's files and
+ * folders, your account's computers on the network, the device set, your phones, your computers and
+ * their caches, what the lease era left (cleared once the network runs), settings sync, and the
+ * carried settings out of settings.json. Everything else is the
  * device's: projects, worktrees, the board, plans, the device's own settings, and device-key.json
  * (the binding to this hardware stays with the hardware).
  *
@@ -25,12 +26,15 @@ export const ACCOUNT_ENTRIES: readonly string[] = [
   'machines.json',
   'cache/computer-state',
   'cache/computer-files',
+  'cache/computer-copies',
   'friends-mirror.json',
   'always-on.json',
   'standin-settings.json',
   'settings-sync.json',
-  STANDBY,
-  'always-on-incoming',
+  // Your account's computers on the network, and the people's you know (net/mesh/device-book.ts, BLG-1482).
+  'account-devices.json',
+  'device-lists.json',
+  ...LEASE_FOLDERS,
 ];
 
 export const ACCOUNTS_DIR = 'accounts';

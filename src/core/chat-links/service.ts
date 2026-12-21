@@ -45,7 +45,18 @@ export interface SentinelReceipt {
   readonly delivery: Delivered['delivery'];
 }
 
-export type MessageState = 'queued' | 'working' | 'answered' | 'failed' | 'lost';
+/** A job from your agent on another device of yours, for a chat here (see deliverFromDevice). */
+export interface DeviceDelivery {
+  /** The asking device and its chat: `ref` and `title` show on the card, `agent` is the asking agent. */
+  readonly from: { readonly id: string; readonly ref: string; readonly title: string; readonly agent: AgentRef };
+  /** The asking side's task id: the same one delivers once. */
+  readonly requestId: string;
+  /** A chat of yours here. */
+  readonly channel: string;
+  readonly text: string;
+}
+
+export type MessageState ='queued' | 'working' | 'answered' | 'failed' | 'lost';
 
 export interface ChatSendDeps {
   readonly store: Pick<Store, 'getState' | 'subscribe'>;
@@ -59,6 +70,8 @@ export interface ChatSendDeps {
   readonly agentIn: (channel: string) => AgentRef;
   readonly terminalDriving: (channel: string) => boolean;
   readonly load: (channel: string) => void;
+  /** Bring an archived workspace chat of yours back (the app's Restore); throws why when it stays archived. */
+  readonly restore?: (workspaceId: string) => Promise<void>;
   readonly system: (channel: string, text: string, level: 'info' | 'warn') => void;
   /** Ask you about a chain at a limit, on Mac and phone: true for Continue. */
   readonly askChain: (title: string, detail: string, channel: string) => Promise<boolean>;
@@ -103,7 +116,7 @@ const MAX_KEPT = 500;
 
 const WORDS: Readonly<Record<SendRefusal, string>> = {
   ...REFUSAL_WORDS,
-  chat_archived: 'that chat is archived. Beluga does not restore it for a message. Tell your user.',
+  chat_archived: 'that chat is archived, and only its owner restores it. Tell your user.',
   not_found: 'no such chat, or it is not shared with you.',
   chat_loading: 'Beluga is still loading your projects. Try again in a minute.',
   terminal_driving: 'its terminal is driving that chat, so it takes no message now.',
@@ -114,8 +127,8 @@ const WORDS: Readonly<Record<SendRefusal, string>> = {
   self: 'that is this chat. Do the work here.',
   hop_limit: `too many agents in a row passed this on. ${STOP}`,
   chain_limit: `this chain has sent too many messages. ${STOP}`,
-  pair_rate: 'this chat sent that chat too many messages in a short time. Not sent: do not retry it in this turn.',
-  target_rate: `that chat got too many messages in a short time. ${STOP}`,
+  pair_rate: 'this chat sent that shared chat too many messages in a short time. Not sent: do not retry it in this turn. Sends between your own chats have no such limit.',
+  target_rate: `that shared chat got too many messages in a short time. ${STOP}`,
   queue_full: 'too many messages wait at that chat already. Not sent: do not retry it in this turn.',
   not_yours: 'a sentinel sends only to your own chats, not to a chat another person shared with you.',
   shared_contributor: 'that chat is shared with a contributor, and a sentinel wakes only a chat that is yours alone.',
@@ -165,7 +178,7 @@ export class ChatSendService {
   private async send(run: SendingRun, refText: string, text: string, opts: Parameters<ChatTools['send']>[2]): Promise<string> {
     const state = this.deps.store.getState();
     const self = this.deps.selfId();
-    const { parsed, chat, remote, target } = this.targetOf(state, run.requester, refText);
+    const { parsed, chat, remote, target } = this.targetOf(state, run.requester, refText, { restorable: true });
     if (!parseChatRef(`${self}/${run.channel}`)) throw refused('source_not_addressable');
 
     const chain = run.chain();
@@ -181,6 +194,8 @@ export class ChatSendService {
       // What waits at another person's chat, their computer counts.
       queued: remote ? 0 : this.deps.queuedFromChats(target),
       now: this.now(),
+      // Your run, to a chat of yours alone: no rate limit (guard.ts). A shared chat keeps them.
+      own: !remote && run.requester === self && !wakeRefusal(state, target),
     };
     const { state: guard, decision } = checkSend(this.guard, ask);
     this.guard = guard;
@@ -193,6 +208,8 @@ export class ChatSendService {
       return receipt(decision.messageId, this.stateOf(decision.messageId), message?.delivered.delivery ?? 'queued');
     }
 
+    // An archived chat of yours comes back first, as the app's Restore does, then takes the message.
+    if (chat.state === 'archived') await this.restore(target);
     if (!remote) this.deps.load(target);
     const source = resolveChat(state, { owner: self, channel: run.channel });
     const request: BodyOf<'agent_request'> = {
@@ -272,6 +289,46 @@ export class ChatSendService {
     return { messageId: decision.messageId, channel: target, delivery: delivered.delivery };
   }
 
+  /**
+   * A job your agent on another device of yours hands to a chat here (BLG-1420, its ask_person). It
+   * reads as a message from an agent in another chat (it is one, on your other device), wanting a
+   * reply, with the same checks and limits as a send to that chat. Its answer: `outcome`.
+   */
+  async deliverFromDevice(delivery: DeviceDelivery): Promise<string> {
+    const state = this.deps.store.getState();
+    const self = this.deps.selfId();
+    const { chat, remote, target } = this.targetOf(state, self, `${self}/${delivery.channel}`);
+    if (remote) throw refused('not_yours');
+    const source = `device:${delivery.from.id}`;
+    const chainId = `${source}:${delivery.requestId}`;
+    const asked = randomUUID();
+    const ask = { requestId: chainId, messageId: asked, source, target, chainId, hop: 0, queued: this.deps.queuedFromChats(target), now: this.now() };
+    const { state: guard, decision } = checkSend(this.guard, ask);
+    this.guard = guard;
+    if (!decision.allow) throw refused(decision.code, decision.retryAt);
+    if (decision.repeat) return decision.messageId;
+
+    this.deps.load(target);
+    const request: BodyOf<'agent_request'> = {
+      kind: 'agent_request',
+      requestId: decision.messageId,
+      prompt: delivery.text,
+      viaAgent: false,
+      channel: target,
+      urgent: false,
+      plan: state.planMode[target] === true,
+      origin: { ref: delivery.from.ref, title: oneLine(delivery.from.title, 200), agent: delivery.from.agent, chainId, hop: decision.hop, messageId: decision.messageId, replyWanted: true },
+    };
+    this.keep(decision.messageId, { source, owner: self, target, title: chat.title ?? target, fromSentinel: true, delivered: { delivery: 'queued' } });
+    const delivered = await this.deps.deliver(request, false);
+    if (!delivered) {
+      this.sent.delete(decision.messageId);
+      throw refused('not_delivered');
+    }
+    this.sent.get(decision.messageId)!.delivered = delivered;
+    return decision.messageId;
+  }
+
   /** A sentinel's prompt, until its turn ends, `ms` pass, or `signal` aborts: its state, and its answer once it ended. */
   async outcome(messageId: string, ms: number, signal: AbortSignal): Promise<{ readonly state: MessageState; readonly answer?: string }> {
     const done = (): boolean => signal.aborted || isFinal(this.stateOf(messageId));
@@ -284,7 +341,7 @@ export class ChatSendService {
    * Where a message to `refText` goes, or why it can't: the checks on the target that every
    * delivery shares (who may send, archived, loading, gone, offline, a terminal driving it).
    */
-  private targetOf(state: ReturnType<ChatSendDeps['store']['getState']>, requester: string, refText: string): { readonly parsed: ChatRef; readonly chat: ResolvedChat; readonly remote: boolean; readonly target: string } {
+  private targetOf(state: ReturnType<ChatSendDeps['store']['getState']>, requester: string, refText: string, opts: { readonly restorable?: boolean } = {}): { readonly parsed: ChatRef; readonly chat: ResolvedChat; readonly remote: boolean; readonly target: string } {
     const ref = refOf(refText);
     const parsed = parseChatRef(ref);
     const access = chatAccessOf(state, { requester, ref, action: 'send' });
@@ -294,7 +351,9 @@ export class ChatSendService {
     if (!parsed || !chat) throw refused('not_addressable');
     // A chat shared with you: its owner's computer decides the rest, with their trust in you.
     const remote = chat.ownership === 'shared';
-    if (chat.state === 'archived') throw refused('chat_archived');
+    // `restorable`: a workspace chat of yours, which send restores (a shared chat is its owner's).
+    const restorable = opts.restorable && !remote && chat.view?.kind === 'workspace' && this.deps.restore !== undefined;
+    if (chat.state === 'archived' && !restorable) throw refused('chat_archived');
     if (chat.state === 'loading') throw refused('chat_loading');
     // A main checkout is no conversation of its own: its chat if it moved to one, else nowhere to run.
     const target = remote ? parsed.channel : chat.view?.kind === 'workspace' ? `ws:${chat.view.id}` : chat.view?.kind === 'project' ? undefined : parsed.channel;
@@ -316,6 +375,15 @@ export class ChatSendService {
     const { state, decision } = checkSend(this.guard, ask);
     if (opts.count !== false) this.guard = state;
     return decision.allow ? { allow: true, hop: decision.hop } : { allow: false, text: refused(decision.code, decision.retryAt).message };
+  }
+
+  /** Restore the archived workspace chat `target` (`ws:<id>`): a refusal that says why when it stays archived. */
+  private async restore(target: string): Promise<void> {
+    try {
+      await this.deps.restore!(target.slice('ws:'.length));
+    } catch (err) {
+      throw new Error(`chat_archived: that chat is archived, and Beluga could not restore it: ${err instanceof Error ? err.message : String(err)} Tell your user.`);
+    }
   }
 
   /** One question per chain, however many sends it refuses meanwhile. */

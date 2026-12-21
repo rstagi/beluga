@@ -73,7 +73,7 @@ export function worktreeSharedWith(state: ShareState, wsId: string): readonly Sh
   return people;
 }
 
-/** What a shared worktree's mark says: "Shared with Bran", "Shared with Bran and Mia", "Shared with Bran and 2 others". */
+/** What a shared worktree's mark says: "Shared with Theo", "Shared with Theo and Mia", "Shared with Theo and 2 others". */
 export function sharedWithWords(people: readonly Pick<SharedWithPerson, 'name'>[]): string {
   const names = people.map((p) => p.name);
   if (names.length <= 2) return `Shared with ${names.join(' and ')}`;

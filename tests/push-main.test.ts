@@ -119,4 +119,27 @@ describe('push main', () => {
     git(repo, 'remote', 'remove', 'origin');
     expect(await pushDefault(repo, 'main')).toMatchObject({ kind: 'no_upstream' });
   });
+
+  it('merges origin in when main has a merge of its own, keeping that merge (BLG-1428)', async () => {
+    git(repo, 'checkout', '-qb', 'work');
+    commit(repo, 'w.txt', 'work\n');
+    git(repo, 'checkout', '-q', 'main');
+    git(repo, 'merge', '-q', '--no-ff', '--no-edit', 'work');
+    matePushes('m.txt', 'mate\n');
+    expect(await pushDefault(repo, 'origin/main')).toMatchObject({ kind: 'pushed' });
+    expect(onOrigin('w.txt')).toBe('work');
+    expect(onOrigin('m.txt')).toBe('mate');
+    git(origin, 'merge-base', '--is-ancestor', git(repo, 'rev-parse', 'work'), 'main');
+  });
+
+  it('merges origin in when main’s commits clash one by one but not all together (BLG-1428)', async () => {
+    // Changed and changed back: replayed one at a time, the first clashes with the teammate's line.
+    commit(repo, 'a.txt', 'mine\n');
+    commit(repo, 'a.txt', 'one\n');
+    commit(repo, 'b.txt', 'new\n');
+    matePushes('a.txt', 'mate\n');
+    expect(await pushDefault(repo, 'origin/main')).toMatchObject({ kind: 'pushed' });
+    expect(onOrigin('a.txt')).toBe('mate');
+    expect(onOrigin('b.txt')).toBe('new');
+  });
 });

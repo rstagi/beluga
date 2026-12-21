@@ -4,6 +4,7 @@ import { Store, initialState } from '../src/core/store.js';
 import type { TrustLevel } from '../src/core/trust.js';
 import { type AskedFrom, gistOf, isReportChat, isWorkChat } from '../src/shared/chat-work.js';
 import { checkoutOf, vetChatRun } from '../src/agent/orchestrate.js';
+import { STEERED_IN } from '../src/shared/claude-notices.js';
 
 /** Worktrees started from a chat report back to it, and who asked follows them (BLG-1172). */
 
@@ -77,6 +78,28 @@ describe('report-back', () => {
     store.dispatch({ type: 'agent_event', owner: 'p-me', requestId: 'r1', requester: 'p-me', event: 'text', text: 'All tests pass.', ts: 1, channel: 'ws:w1' });
     ended('r1', 'ws:w1', 'done', '');
     expect(posts).toEqual([['mac:assistant', 'The worktree fly-23-mobile-layout finished in `worktree:w1`. All tests pass.']]);
+  });
+
+  it('a message steered into the run is not the worktree finishing: it reports once the run itself ends', () => {
+    const { store, report, posts, ended } = setup();
+    report.started('w1', { chat: 'mac:assistant' });
+    const event = (requestId: string, event: 'started' | 'text', text = ''): void => store.dispatch({ type: 'agent_event', owner: 'p-me', requestId, requester: 'p-me', event, text, ts: 1, channel: 'ws:w1' });
+    event('run', 'started');
+    event('steer', 'started');
+    ended('steer', 'ws:w1', 'done', STEERED_IN);
+    expect(posts).toEqual([]);
+    ended('run', 'ws:w1', 'done', 'Setup runs in the background now.');
+    expect(posts).toEqual([['mac:assistant', 'The worktree fly-23-mobile-layout finished in `worktree:w1`. Setup runs in the background now.']]);
+  });
+
+  it('a card that ends while another run still works there says nothing; the last one reports', () => {
+    const { store, report, posts, ended } = setup();
+    report.started('w1', { chat: 'room' });
+    store.dispatch({ type: 'agent_event', owner: 'p-me', requestId: 'next', requester: 'p-me', event: 'started', text: '', ts: 1, channel: 'ws:w1' });
+    ended('first', 'ws:w1', 'error', 'Stopped by you');
+    expect(posts).toEqual([]);
+    ended('next', 'ws:w1', 'done', 'All done.');
+    expect(posts).toEqual([['room', 'The worktree fly-23-mobile-layout finished in `worktree:w1`. All done.']]);
   });
 });
 

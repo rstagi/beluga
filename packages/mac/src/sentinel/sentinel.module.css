@@ -1176,3 +1176,45 @@ button.chatName:hover {
   margin-top: 2px;
 }
 
+
+/* The sidebar in Sentinel mode (SentinelSidebar.tsx): an empty list's line, and when a run started. */
+.sideNone {
+  padding: 4px 8px;
+  color: var(--text-3);
+}
+.sideWhen {
+  color: var(--text-3);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sideMore {
+  color: var(--text-3);
+}
+/* One sentinel and, when opened, its runs: a little air between sentinels. */
+.sideList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sideGroup {
+  display: flex;
+  flex-direction: column;
+}
+.sideTrail {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+/* A paused sentinel: its icon and name a step quieter. */
+.sidePaused {
+  color: var(--text-2);
+}
+/* Runs under an opened sentinel: quieter than the sentinel itself. */
+.sideRun {
+  color: var(--text-2);
+  font-size: 0.92em;
+}
+.sideMore {
+  font-size: 0.92em;
+}

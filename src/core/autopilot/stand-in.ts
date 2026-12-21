@@ -5,7 +5,6 @@ import type { Approval, Store } from '../store.js';
 import type { PendingQuestion } from '../collab-store.js';
 import {
   type StandInDecision,
-  STAND_IN_SYSTEM,
   answeredLine,
   choreOf,
   approvalPrompt,
@@ -16,6 +15,7 @@ import {
   readPlan,
   readQuestion,
   standInContext,
+  standInSystem,
   standsInFor,
   yoursWhy,
 } from './model.js';
@@ -138,7 +138,7 @@ export class AutopilotStandIn {
   /** The stand-in's reply, or why it couldn't give one. */
   private async decide(prompt: string, channel: string, plan: Plan | undefined): Promise<{ readonly raw?: string; readonly trouble?: string }> {
     try {
-      return { raw: await this.deps.ask({ prompt, system: STAND_IN_SYSTEM, channel, ...(plan ? { plan } : {}) }) };
+      return { raw: await this.deps.ask({ prompt, system: standInSystem(this.deps.store.getState().prefs.standInNote), channel, ...(plan ? { plan } : {}) }) };
     } catch (err) {
       return { trouble: err instanceof Error ? err.message : String(err) };
     }

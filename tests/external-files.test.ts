@@ -71,10 +71,31 @@ describe('the file and terminal tools', () => {
     }
   });
 
+  it('while Beluga still loads its projects, a call says to call again, never that the thing is not there (B2-131)', async () => {
+    const deps = { audit, ask: async () => answer, now: Date.now, always: new Set<string>(), live: () => true, cards: new Map(), starting: () => true };
+    const res = await callTool(tools.find((t) => t.name === 'file_read')!, { where: 'c1', path: 'a.txt' }, grant('full'), deps);
+    expect(JSON.parse((res.content[0] as { text: string }).text)).toMatchObject({ error: 'rate_limited', message: expect.stringContaining('call again') });
+  });
+
   it('reads and lists inside a folder the grant reaches', async () => {
-    expect((await use('file_read', { where: 'c1', path: 'a.txt' })).result?.text).toContain('hello needle');
-    expect((await use('file_read', { where: 'api', path: 'a.txt' })).result?.text).toContain('hello needle');
+    expect(JSON.stringify((await use('file_read', { where: 'c1', path: 'a.txt' })).result?.text)).toContain('hello needle');
+    expect(JSON.stringify((await use('file_read', { where: 'api', path: 'a.txt' })).result?.text)).toContain('hello needle');
     expect((await use('file_list', { where: 'c1' })).result?.text).toContain('a.txt');
+  });
+
+  it('a file longer than one result reads to its end in pages, each saying where the next starts (B2-131)', async () => {
+    const line = `${'"'.repeat(98)}é\n`;
+    writeFileSync(path.join(root, 'big.txt'), line.repeat(6000));
+    let offset = 0;
+    let joined = '';
+    for (let pages = 0; pages < 100; pages++) {
+      const page = (await use('file_read', { where: 'c1', path: 'big.txt', offset })).result as unknown as { text: { text: string }; next: number; eof: boolean };
+      joined += page.text.text;
+      if (page.eof) break;
+      expect(page.next).toBeGreaterThan(offset);
+      offset = page.next;
+    }
+    expect(joined).toBe(line.repeat(6000));
   });
 
   it('refuses a link inside a project to a file outside it, and does not list it', async () => {
@@ -117,7 +138,7 @@ describe('the file and terminal tools', () => {
 
   it('a remote grant reaches only its projects\' files', async () => {
     const remote = grant('trusted', { route: 'remote' });
-    expect((await use('file_read', { where: 'c1', path: 'a.txt' }, remote)).result?.text).toContain('hello');
+    expect(JSON.stringify((await use('file_read', { where: 'c1', path: 'a.txt' }, remote)).result?.text)).toContain('hello');
     for (const where of ['c2', 'p2', 'web']) expect((await use('file_read', { where, path: 'b.txt' }, remote)).error).toBe('project_denied');
     expect((await use('file_search', { where: 'c2', query: 'needle' }, remote)).error).toBe('project_denied');
     expect((await use('file_list', { where: 'nope' }, remote)).error).toBe('not_found');

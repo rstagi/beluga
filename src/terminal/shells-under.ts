@@ -22,6 +22,6 @@ export function shellChildren(listing: string, pid: number): number {
 export function hasShellUnder(pid: number | undefined): Promise<boolean> {
   if (!pid || process.platform === 'win32') return Promise.resolve(true);
   return new Promise((resolve) => {
-    execFile('ps', ['-A', '-o', 'pid=,ppid=,comm='], { timeout: 5_000, maxBuffer: 8 * 1024 * 1024 }, (err, out) => resolve(err ? true : shellChildren(out, pid) > 0));
+    execFile('ps', ['-A', '-o', 'pid=,ppid=,comm='], { windowsHide: true, timeout: 5_000, maxBuffer: 8 * 1024 * 1024 }, (err, out) => resolve(err ? true : shellChildren(out, pid) > 0));
   });
 }

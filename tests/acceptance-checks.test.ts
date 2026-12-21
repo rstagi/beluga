@@ -47,6 +47,12 @@ describe('criteria: ticked, explained, or open', () => {
     expect(criterionLine(criteria(text)[1]!)).toBe('- [ ] Two — deferred: suites run at the end of the plan');
   });
 
+  it('no acceptance section, or one with no checklist: no criteria', () => {
+    expect(criteria(undefined)).toEqual([]);
+    expect(criteria('')).toEqual([]);
+    expect(criteria('Ship it when it works.\n- a plain bullet')).toEqual([]);
+  });
+
   it('reads the other words agents explain a criterion with', () => {
     const text = [
       '- [ ] A — not verified: WebKit never showed the jump',
@@ -93,20 +99,8 @@ describe('criteria: ticked, explained, or open', () => {
 });
 
 describe('a task goes to review only with every criterion met or explained', () => {
-  it('task_update to in_review is refused while one is neither, and its Claude is told which', () => {
+  it('task_update to in_review goes through with criteria still open', () => {
     const { board, tools, key } = setup();
-    expect(() => tools.update(undefined, { status: 'in_review' })).toThrow(/can't go to review yet: 2 criteria[\s\S]*- The network e2e passes\n- Expired sessions rejected/);
-    expect(board.need(key)).toMatchObject({ status: 'in_progress', needsChecks: true });
-    // Other changes still work.
-    expect(tools.update(undefined, { priority: 'high' })).toContain('priority high');
-  });
-
-  it('allowed once each is ticked or given a reason', () => {
-    const { board, tools, key } = setup();
-    tools.editBrief(undefined, 'acceptance', '- [x] Routes use it\n- [ ] The network e2e passes — deferred: suites run at the end of the plan\n- [ ] Expired sessions rejected');
-    expect(() => tools.update(undefined, { status: 'in_review' })).toThrow(/this criterion is neither ticked nor explained:\n- Expired sessions rejected/);
-    tools.editBrief(undefined, 'acceptance', '- [x] Routes use it\n- [ ] The network e2e passes — deferred: suites run at the end of the plan\n- [x] Expired sessions rejected');
-    expect(board.need(key).needsChecks).toBeUndefined();
     expect(tools.update(undefined, { status: 'in_review' })).toContain('in_review');
     expect(board.need(key).status).toBe('in_review');
   });
@@ -147,7 +141,8 @@ describe('a task goes to review only with every criterion met or explained', () 
 
   it('a person moving it clears the hold', () => {
     const { board, tools, key } = setup();
-    expect(() => tools.update(undefined, { status: 'in_review' })).toThrow();
+    board.prChanged('w1', pr());
+    expect(board.need(key).needsChecks).toBe(true);
     board.update(key, { status: 'in_review' }, { kind: 'person', id: 'p-me', name: 'Kay' } as never);
     expect(board.need(key).needsChecks).toBeUndefined();
   });

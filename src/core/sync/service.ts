@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { BodyInput, BodyOf } from '../../protocol.js';
 import { readJson, writeJson } from '../../net/mesh/files.js';
-import { type ShareService, isNeverSent, isSecretPath } from '../shares.js';
+import { type ShareConfig, type ShareService, isNeverSent, isSecretPath } from '../shares.js';
+import { ATTACHMENT_SHARE } from '../attachment-share.js';
 import { HashIndex } from './hashes.js';
 import { type HostRequest, SyncHost } from './host.js';
 import { type LinkRecord, type Requester, SyncLink, pushFile, safeRel } from './link.js';
@@ -12,6 +13,9 @@ import { scanTree } from './fs-ops.js';
 import type { Base, BaseEntry } from './plan.js';
 import type { SyncAction } from './sync-store.js';
 import type { KnownFolder } from './known.js';
+import { ShareLedger } from './ledger.js';
+import { OwnSync } from './own.js';
+import { THIS_COMPUTER } from '../../shared/assistant.js';
 
 /** A folder you share, as it's saved so it's shared again after a restart. */
 export interface SavedShare {
@@ -22,6 +26,19 @@ export interface SavedShare {
 }
 
 export type { KnownFolder } from './known.js';
+
+/** One of your account's shares, as the Files page can show it (BLG-1485). */
+export interface AccountShare {
+  readonly id: string;
+  readonly label: string;
+  readonly sync: boolean;
+  readonly writable: boolean;
+  readonly private: boolean;
+  /** Where it is on this computer, when this one keeps it. */
+  readonly here?: string;
+  /** The names of your computers that keep it. */
+  readonly on: readonly string[];
+}
 
 export interface FolderSyncDeps {
   /** Where links, bases and your shared folders are kept (left out: nothing is saved, as in tests). */
@@ -35,6 +52,8 @@ export interface FolderSyncDeps {
   readonly nameOf: (peerId: string) => string;
   /** Friends' folders you can see now, to tell a synced one and its name. */
   readonly folders: () => readonly KnownFolder[];
+  /** This computer's name ("Studio"): in a conflict copy's name, and to your other computers (BLG-1485). */
+  readonly computerName?: () => string;
   readonly trash?: string;
   /** Watch folders for changes (tests run by hand). */
   readonly watch?: boolean;
@@ -47,16 +66,113 @@ const inOrSame = (a: string, b: string): boolean => a === b || a.startsWith(b + 
 
 /**
  * Synced folders (BLG-1313): friends' folders kept in step with folders on this Mac (links), your
- * own synced folders served to them (the host), and the folders you share, saved so they're
- * shared again when Beluga starts.
+ * own synced folders served to them (the host), and the folders you share: your account's (the
+ * ledger, BLG-1485), each computer of yours keeping the ones placed on it, and a synced one kept
+ * the same on all of them (own.ts).
  */
 export class FolderSync {
   readonly host: SyncHost;
+  /** Your account's shares, in step with your other computers (BLG-1485). */
+  readonly ledger: ShareLedger;
+  /** Synced shares kept the same on your computers that keep them. */
+  readonly own: OwnSync;
   private readonly links = new Map<string, SyncLink>();
   private readonly indexes = new Map<string, HashIndex>();
+  /** The shares in ShareService that came from the ledger (by id). */
+  private placed = new Set<string>();
 
   constructor(private readonly deps: FolderSyncDeps) {
-    this.host = new SyncHost({ shares: deps.shares, selfId: deps.selfId, send: deps.send, dispatch: deps.dispatch, nameOf: deps.nameOf, index: (root) => this.index(root), ...(deps.trash ? { trash: deps.trash } : {}), ...(deps.settleMs !== undefined ? { settleMs: deps.settleMs } : {}) });
+    this.host = new SyncHost({ shares: deps.shares, selfId: deps.selfId, send: deps.send, dispatch: deps.dispatch, nameOf: deps.nameOf, index: (root) => this.index(root), changedHere: (share) => this.own.changedHere(share), ...(deps.trash ? { trash: deps.trash } : {}), ...(deps.settleMs !== undefined ? { settleMs: deps.settleMs } : {}) });
+    this.ledger = new ShareLedger(this.file('share-ledger.json'));
+    this.own = new OwnSync({
+      ledger: this.ledger,
+      shares: deps.shares,
+      host: this.host,
+      selfId: deps.selfId,
+      selfName: deps.selfName,
+      computerName: () => this.computerName(),
+      index: (root) => this.index(root),
+      loadBase: (key) => this.loadBase(key),
+      saveBase: (key, base) => this.saveBase(key, base),
+      dispatch: deps.dispatch,
+      ...(deps.trash ? { trash: deps.trash } : {}),
+      ...(deps.settleMs !== undefined ? { settleMs: deps.settleMs } : {}),
+      ...(deps.watch !== undefined ? { watch: deps.watch } : {}),
+    });
+  }
+
+  /** This computer's name, as your other computers and conflict copies say it. */
+  computerName(): string {
+    return this.deps.computerName?.() ?? 'this computer';
+  }
+
+  // ---------------------------------------------------------------- your account's shares, kept here (BLG-1485)
+
+  /**
+   * The shares the ledger places on this computer, into ShareService (the ones it no longer places
+   * out of it); what else uses them (the host, links to your other computers) follows. A folder no
+   * longer on disk is skipped until it's back. → what came and went.
+   */
+  placeShares(exists: (root: string) => boolean = existsSync): { readonly added: readonly { readonly config: ShareConfig; readonly was?: ShareConfig }[]; readonly removed: readonly ShareConfig[] } {
+    const { shares } = this.deps;
+    const want = new Map<string, ShareConfig>();
+    // A folder shared here already some other way (given when Beluga started) stays as it is; a worktree's own share doesn't count.
+    const other = new Set(shares.configs.filter((c) => !this.placed.has(c.name) && !/^(ws|local)-/.test(c.name) && c.name !== ATTACHMENT_SHARE).map((c) => path.resolve(c.root)));
+    for (const { share, root } of this.ledger.here()) {
+      if (!exists(root) || (other.has(path.resolve(root)) && !shares.configs.some((c) => c.name === share.id))) continue;
+      want.set(share.id, { name: share.id, root, writable: share.writable, ...(share.private ? { private: true, allowed: [...share.allowed] } : {}), ...(share.sync ? { sync: true } : {}) });
+    }
+    const added: { config: ShareConfig; was?: ShareConfig }[] = [];
+    const removed: ShareConfig[] = [];
+    for (const id of this.placed) {
+      if (want.has(id)) continue;
+      const was = shares.configs.find((c) => c.name === id);
+      if (!was) continue;
+      shares.remove(id);
+      removed.push(was);
+    }
+    for (const [id, config] of want) {
+      const now = shares.configs.find((c) => c.name === id);
+      if (now && JSON.stringify(now) === JSON.stringify(config)) continue;
+      shares.upsert(config);
+      added.push({ config, ...(now ? { was: now } : {}) });
+    }
+    this.placed = new Set(want.keys());
+    this.host.refresh();
+    this.own.refresh();
+    return { added, removed };
+  }
+
+  /** Is this share one of your account's (the ledger's), placed here now? */
+  isPlaced(id: string): boolean {
+    return this.placed.has(id);
+  }
+
+  /** Your account's shares, which of your computers keep each, and where it is on this one. */
+  accountShares(): AccountShare[] {
+    const self = this.ledger.self;
+    return this.ledger.shares().map((s) => {
+      const holders = this.ledger.holders(s.id);
+      const here = holders.find((h) => h.device === self)?.root;
+      return { id: s.id, label: s.label, sync: s.sync, writable: s.writable, private: s.private, ...(here ? { here } : {}), on: holders.map((h) => (h.device === self ? this.computerName() : h.host || 'another computer')) };
+    });
+  }
+
+  /** Keep one of your synced shares on this computer too, in `dir` (made if it isn't there): it stays the same as on the others. */
+  async keepHere(id: string, dir: string): Promise<void> {
+    const share = this.ledger.get(id);
+    if (!share) throw new Error('That folder isn’t shared any more');
+    if (!share.sync) throw new Error('Only a synced folder can be kept on more than one computer');
+    const root = path.resolve(dir);
+    this.checkRoot(root, '');
+    if (existsSync(root) && !statSync(root).isDirectory()) throw new Error(`${root} is a file, not a folder`);
+    await fs.mkdir(root, { recursive: true });
+    this.ledger.place(id, root, this.computerName());
+  }
+
+  /** Stop keeping a share on this computer (the files here stay; your other computers keep it). */
+  leaveHere(id: string): boolean {
+    return this.ledger.unplace(id);
   }
 
   /** The content ids of a folder's files (BLG-1373), one index per folder, saved under `hash/`. */
@@ -127,7 +243,7 @@ export class FolderSync {
   private checkRoot(root: string, key: string): void {
     if (!path.isAbsolute(root)) throw new Error('Pick a folder');
     if (root === path.parse(root).root || root === path.resolve(home())) throw new Error('Pick a folder of its own, not your whole home or disk');
-    if (isNeverSent(root) || isSecretPath(root)) throw new Error('That folder is private to this Mac');
+    if (isNeverSent(root) || isSecretPath(root)) throw new Error(`That folder is private to ${THIS_COMPUTER}`);
     for (const l of this.links.values()) if (l.key !== key && inOrSame(path.resolve(l.record.localRoot), root)) throw new Error(`${l.record.label} is already synced there`);
     for (const c of this.deps.shares.configs) if (c.sync && inOrSame(path.resolve(c.root), root)) throw new Error('That folder is one you share to sync');
   }
@@ -178,7 +294,7 @@ export class FolderSync {
     let sent = 0;
     for (const src of sources) {
       const abs = path.resolve(src);
-      if (isNeverSent(abs) || isSecretPath(abs)) throw new Error(`${path.basename(abs)} is private to this Mac`);
+      if (isNeverSent(abs) || isSecretPath(abs)) throw new Error(`${path.basename(abs)} is private to ${THIS_COMPUTER}`);
       const top = into ? `${into}/${path.basename(abs)}` : path.basename(abs);
       if (!safeRel(top)) throw new Error(`${path.basename(abs)} can’t be synced`);
       if (!statSync(abs).isDirectory()) {
@@ -233,6 +349,7 @@ export class FolderSync {
       watchLocal: this.deps.watch !== false,
       index: this.index(record.localRoot),
       send: (body, opts) => void this.deps.send(body, opts),
+      ...(this.deps.computerName ? { computerName: this.deps.computerName } : {}),
     });
     this.links.set(key, link);
     link.start();
@@ -271,6 +388,7 @@ export class FolderSync {
 
   async stop(): Promise<void> {
     await Promise.all([...this.links.values()].map((l) => l.stop()));
+    await this.own.stop();
     await this.host.stop();
   }
 }

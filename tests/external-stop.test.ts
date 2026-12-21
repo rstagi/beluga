@@ -81,7 +81,7 @@ function fixture(opts: { wedged?: boolean } = {}) {
   });
   const answer: { value: 'yes' | 'no' } = { value: 'yes' };
   attachExternal(session, service);
-  host.setExternalAgents(grantLookup(service.grants, Date.now));
+  host.setExternalAgents(grantLookup(service.grants, Date.now, () => service.status().paused === true));
   const grant = (level: 'ask' | 'trusted' = 'trusted') => service.grants.create({ name: 'GrokBot', clientId: 'c', redirectHost: '127.0.0.1', route: 'local', level, projects: ['p1'], expiresAt: Date.now() + 60_000 });
   const status = () => store.getState().log.find((l) => l.type === 'agent' && l.channel === CHANNEL) as { status: string; text: string; requesterName: string } | undefined;
   const started = async (id: string): Promise<AgentRunInput> => {
@@ -234,6 +234,35 @@ describe('stopping an external agent', () => {
     await waitFor(() => f.status()?.status === 'error');
   });
 
+  it('what its owner did to agents is in the activity log, as a person\'s decision', async () => {
+    const { grant } = f.grant();
+    await f.started(grant.id);
+    f.service.stopAgent(grant.id);
+    f.service.setPaused(true);
+    f.service.setPaused(false);
+    f.service.revoke(grant.id);
+    expect(f.service.activity().map((r) => [r.tool, r.decidedBy, r.agentId])).toEqual([
+      ['revoked', 'person', grant.id],
+      ['unpaused', 'person', undefined],
+      ['paused', 'person', undefined],
+      ['stopped', 'person', grant.id],
+    ]);
+  });
+
+  it('a run of an agent that waits for a free slot counts toward its cap, and a full queue takes no new run', async () => {
+    f.store.dispatch({ type: 'prefs', prefs: { parallelRuns: 1 } });
+    const { grant } = f.grant();
+    const ext = externalRequester(grant.id);
+    await f.started(grant.id);
+    expect(f.host.runExternal(ext, 'ws:second', 'more')).toBe('queued');
+    expect(f.host.externalRunChannels(ext)).toEqual([CHANNEL, 'ws:second']);
+    expect(f.host.takesNewRun()).toBe(true);
+    for (let i = 0; i < 9; i++) f.host.runExternal(ext, `ws:q${i}`, 'more');
+    expect(f.host.takesNewRun()).toBe(false);
+    expect(f.host.runExternal(ext, 'ws:last', 'more')).toBe('denied');
+    f.service.stopAgent(grant.id);
+  });
+
   it('stop all reaches every agent', async () => {
     const one = f.grant().grant;
     f.grant();
@@ -265,17 +294,32 @@ describe('stopping an external agent', () => {
     expect(f.asks[0]).toEqual({ title: 'GrokBot wants to use beluga_chat_send', agent: 'GrokBot' });
   });
 
-  it('pause refuses every agent and keeps the grants; it survives a restart of the listener', async () => {
-    const { token } = f.grant();
+  it('pause refuses every agent, stops their runs and keeps the grants; it survives a restart of the listener', async () => {
+    const { token, grant } = f.grant();
     const c = await connect(token);
     await expect(c.callTool({ name: 'beluga_chat_read', arguments: {} })).resolves.toBeTruthy();
+    await f.started(grant.id);
     expect(f.service.setPaused(true).paused).toBe(true);
-    await expect(c.callTool({ name: 'beluga_chat_read', arguments: {} })).rejects.toThrow();
+    // The run it started does not work on while paused.
+    await waitFor(() => f.status()?.status === 'error');
+    // 403 `paused`, not 401: an OAuth client must not start a new sign-in for a grant that stays.
+    await expect(c.callTool({ name: 'beluga_chat_read', arguments: {} })).rejects.toMatchObject({ code: 403, message: expect.stringContaining('"error":"paused"') });
     expect(f.service.grants.list()).toHaveLength(1);
     expect(f.service.setPaused(false).paused).toBeUndefined();
     await client?.close();
     const again = await connect(token);
     await expect(again.callTool({ name: 'beluga_chat_read', arguments: {} })).resolves.toBeTruthy();
+  });
+
+  it('a call let in before a pause starts no run after it (B2-131)', async () => {
+    const { grant } = f.grant();
+    // A launch passed the pause check, then made its chat while the pause stopped everything.
+    f.service.setPaused(true);
+    expect(f.host.runExternal(externalRequester(grant.id), CHANNEL, 'work')).toBe('denied');
+    await waitFor(() => f.status() !== undefined);
+    expect(f.status()?.status).not.toBe('working');
+    f.service.setPaused(false);
+    await f.started(grant.id);
   });
 });
 
@@ -289,7 +333,7 @@ describe('tool-call cards, through the real launch wiring', () => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'external-cards-'));
     vi.stubEnv('BELUGA_HOME', dir);
     vi.stubEnv('BELUGA_EXTERNAL_PORT', '0');
-    const store = new Store({ ...initialState('room', 'ask'), projects: [{ id: 'p1', name: 'api', root: '/tmp/p', workspaces: [WS] }] } as never);
+    const store = new Store({ ...initialState('room', 'ask'), projectsLoaded: true, projects: [{ id: 'p1', name: 'api', root: '/tmp/p', workspaces: [WS] }] } as never);
     const setTrust = vi.fn();
     const runs: AgentRunInput[] = [];
     const host = new AgentHost({
@@ -394,7 +438,8 @@ describe('tool-call cards, through the real launch wiring', () => {
     const b = await w.connect('Other');
     for (let i = 0; i < 3; i++) void a.chats(i);
     await waitFor(() => w.cards().length === 3);
-    expect(JSON.parse((await a.chats(3)).content[0]!.text).error).toBe('declined');
+    // No card was shown, so no person said no: the caller hears it and may try again later.
+    expect(JSON.parse((await a.chats(3)).content[0]!.text)).toMatchObject({ error: 'rate_limited', message: expect.stringContaining('Too many cards') });
     expect(w.cards()).toHaveLength(3);
     void b.list();
     await waitFor(() => w.cards().length === 4);

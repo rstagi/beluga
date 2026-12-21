@@ -19,14 +19,14 @@ export type NativeSheet =
   | { readonly kind: 'fork_carry'; readonly wsId: string }
   /** A command to run on a friend's computer (`peerId` unset: pick who). */
   | { readonly kind: 'peer_run'; readonly peerId?: string }
-  /** A new template (Name, Prompt, Plan first). */
-  | { readonly kind: 'template' }
   /** A worktree on a friend's computer, with the project already picked. */
   | { readonly kind: 'remote'; readonly peerId: string; readonly project?: string }
   /** "Are you sure?" before a menu option that removes something; Confirm picks it. */
   | { readonly kind: 'confirm_option'; readonly menu: MenuKind; readonly index: number; readonly id: string }
   /** "Are you sure?" for something that isn't a menu option (from the palette). */
   | { readonly kind: 'confirm'; readonly title: string; readonly message: string; readonly confirm: string; readonly cancel?: string; readonly destructive?: boolean; /** The chats an archive or a delete is about: it says what goes with them (FamilyNotice.tsx). */ readonly family?: { readonly ids: readonly string[]; readonly action: 'archive' | 'delete'; /** The picked worktrees' own losses are named too (a sidebar batch). */ readonly own?: boolean }; /** `told`: the threads whose losses the dialog named. */ readonly run: (told: readonly string[]) => void }
+  /** Surface check: a program clicked in the chat, with Run, Show in its folder and Copy Path (lib/link-check.ts). */
+  | { readonly kind: 'surface_check'; readonly path: string }
   /** At Send, in a chat another person owns, when the words name chats of yours: give their agent a copy, or not (BLG-152). */
   | { readonly kind: 'share_copy'; readonly titles: readonly string[]; readonly person: string; readonly share: () => void; readonly without: () => void }
   /** What a workspace action that starts Claude or changes git will do, before it does (see work-confirm.ts). */
@@ -36,7 +36,7 @@ export type NativeSheet =
   /** A project's worktrees made outside Beluga that can go, ticked, before removing them. */
   | { readonly kind: 'clean_up_worktrees'; readonly projectId: string }
   /** Import from Claude Code…: one had outside Beluga, continued in a new worktree (BLG-321). */
-  | { readonly kind: 'import_conversation'; readonly projectId: string }
+  | { readonly kind: 'import_conversation'; readonly projectId?: string }
   /** Share with…: a project with friends over the network (pick who, and whether they work there or follow). */
   | { readonly kind: 'share_project'; readonly projectId: string }
   /** Delete Project…: out of Beluga with the worktrees it made (archived); the project's folder is never touched. */
@@ -78,8 +78,12 @@ export type NativeSheet =
   /** How a running plan runs (its mode), with what a change means from now on. */
   | { readonly kind: 'plan_mode'; readonly planId: string }
   | { readonly kind: 'plan_settings'; readonly planId: string }
+  /** A Plastic task in pending changes mode: the comment for checking in, from the main folder, what it put there. */
+  | { readonly kind: 'checkin_pending'; readonly wsId: string; readonly into: string }
   /** A GitHub step couldn't reach GitHub: why, in plain words, and its fixes (see git-trouble.ts). */
-  | { readonly kind: 'git_trouble'; readonly wsId: string; readonly trouble: import('../../../../src/shared/git-trouble.js').GitTrouble; readonly retry: import('./git-trouble.js').GitRetry };
+  | { readonly kind: 'git_trouble'; readonly wsId: string; readonly trouble: import('../../../../src/shared/git-trouble.js').GitTrouble; readonly retry: import('./git-trouble.js').GitRetry }
+  /** A branch step didn't go (BLG-1428): what it said, and Fix with Your Agent (see lib/step-attempt.ts). */
+  | { readonly kind: 'step_failed'; readonly wsId: string; readonly step: string; readonly label: string; readonly error: string; readonly reason?: string };
 
 type Listener = () => void;
 

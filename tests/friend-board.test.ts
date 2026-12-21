@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AgentBackend, AgentRunInput } from '../src/agent/types.js';
+import { createBoardToolDefs } from '../src/agent/board-tools.js';
 import { decideTool } from '../src/agent/policy.js';
 import { AgentHost } from '../src/core/agent-host.js';
 import { Board } from '../src/core/board/board.js';
@@ -21,14 +22,14 @@ import { waitFor } from './helpers.js';
  */
 
 const ME = 'p-me';
-const BRAN = 'p-bran';
+const THEO = 'p-theo';
 const TREE = 'ws:w1';
 
 function hostSetup(trust: TrustLevel | undefined, opts: { guest?: boolean } = {}) {
   const store = new Store(initialState('room', 'ask'));
   store.dispatch({ type: 'welcome', self: { peerId: ME, name: 'Kayra', agent: true, shares: [] } });
   // Saved on an earlier day, never in the room: only `remembered` knows them.
-  if (trust) store.dispatch({ type: 'remembered', people: { [BRAN]: { name: 'Bran', trust } } });
+  if (trust) store.dispatch({ type: 'remembered', people: { [THEO]: { name: 'Theo', trust } } });
   const dir = mkdtempSync(path.join(os.tmpdir(), 'beluga-friend-board-'));
   const runs: AgentRunInput[] = [];
   const agent: AgentBackend = {
@@ -58,7 +59,7 @@ function hostSetup(trust: TrustLevel | undefined, opts: { guest?: boolean } = {}
     },
     isGuest: () => Boolean(opts.guest),
   });
-  const ask = async (from = BRAN, channel = TREE): Promise<AgentRunInput | undefined> => {
+  const ask = async (from = THEO, channel = TREE): Promise<AgentRunInput | undefined> => {
     const before = runs.length;
     await host.onAgentRequest(from, { kind: 'agent_request', requestId: `r-${from}-${before}`, prompt: 'open a task', viaAgent: false, channel, urgent: false, plan: false });
     // Ample for a slow runner (Windows took over 500ms); every caller expects a run, so it's only waited when one is late.
@@ -74,7 +75,7 @@ describe('a friend’s run and your board (BLG-701)', () => {
     const run = (await t.ask())!;
     expect(run.board).toBeDefined();
     expect(run.boardAsks).toBeUndefined();
-    expect(t.boards.at(-1)).toEqual({ from: BRAN, friend: { id: BRAN, name: 'Bran' } });
+    expect(t.boards.at(-1)).toEqual({ from: THEO, friend: { id: THEO, name: 'Theo' } });
     // A command in their run runs without asking you (it asked before: they read as "Ask me each time").
     expect(await run.canUseTool('Bash', { command: 'npm test' })).toBe(true);
     expect(t.store.getState().approvals).toHaveLength(0);
@@ -148,17 +149,17 @@ function boardSetup() {
   const board = new Board({ store, dir: null, projectName: (id) => store.getState().projects.find((p) => p.id === id)?.name });
   const work = new BoardWork({ store, board, selfId: () => ME, selfName: () => 'Kayra', askClaude: () => undefined });
   const mine = board.create({ projectId: 'beluga', title: 'Reactions', status: 'todo' }, work.me());
-  const secret = board.create({ projectId: 'beluga', title: 'Surprise for Bran', status: 'todo', private: true }, work.me());
+  const secret = board.create({ projectId: 'beluga', title: 'Surprise for Theo', status: 'todo', private: true }, work.me());
   const elsewhere = board.create({ projectId: 'other', title: 'Other repo', status: 'todo' }, work.me());
-  const tools = work.forRun(TREE, BRAN, { friend: { id: BRAN, name: 'Bran' } })!.tools!;
+  const tools = work.forRun(TREE, THEO, { friend: { id: THEO, name: 'Theo' } })!.tools!;
   return { board, work, tools, mine, secret, elsewhere };
 }
 
 describe('the board a friend’s run reaches', () => {
   it('needs the friend named: a friend’s run without it has none', () => {
     const { work } = boardSetup();
-    expect(work.forRun(TREE, BRAN)).toBeUndefined();
-    expect(work.forRun(TREE, BRAN, { friend: { id: 'p-someone-else', name: 'X' } })).toBeUndefined();
+    expect(work.forRun(TREE, THEO)).toBeUndefined();
+    expect(work.forRun(TREE, THEO, { friend: { id: 'p-someone-else', name: 'X' } })).toBeUndefined();
   });
 
   it('opens a task on this repo’s board, recorded as your Claude for them', () => {
@@ -168,7 +169,7 @@ describe('the board a friend’s run reaches', () => {
     const made = board.state().issues.find((i) => i.title === 'Emoji reactions')!;
     expect(made.projectId).toBe('beluga');
     const by = made.activity[0]!.by;
-    expect(by).toMatchObject({ kind: 'claude', owner: ME, for: { id: BRAN, name: 'Bran' } });
+    expect(by).toMatchObject({ kind: 'claude', owner: ME, for: { id: THEO, name: 'Theo' } });
   });
 
   it('lists and reads this board only, never a private task', () => {
@@ -191,12 +192,22 @@ describe('the board a friend’s run reaches', () => {
     expect(() => tools.note(elsewhere.key, 'hi')).toThrow(/only use this repo's board/);
     expect(() => tools.relate(mine.key, 'blocked_by', elsewhere.key)).toThrow(/only use this repo's board/);
     expect(() => tools.update(mine.key, { project: 'other' })).toThrow(/another repo/);
-    expect(tools.note(mine.key, 'Bran was here')).toMatch(/^Noted on/);
+    expect(tools.note(mine.key, 'Theo was here')).toMatch(/^Noted on/);
+  });
+
+  it('never archives or deletes a task: only your own runs get task_archive and task_delete', () => {
+    const { work, tools, mine } = boardSetup();
+    const theirs = createBoardToolDefs(tools).map((d) => d.name);
+    expect(theirs).not.toContain('task_archive');
+    expect(theirs).not.toContain('task_delete');
+    const own = work.forRun(TREE, ME)!.tools!;
+    expect(createBoardToolDefs(own).map((d) => d.name)).toEqual(expect.arrayContaining(['task_archive', 'task_delete']));
+    expect(own.remove!(mine.key)).toMatch(/^Deleted/);
   });
 
   it('teammates’ boards carry who it was for; a bad one is dropped, not the line', () => {
     const peer = 'a'.repeat(32);
-    expect(ActorSchema.parse({ kind: 'claude', owner: peer, ownerName: 'Kayra', for: { id: 'b'.repeat(32), name: 'Bran' } })).toMatchObject({ for: { name: 'Bran' } });
+    expect(ActorSchema.parse({ kind: 'claude', owner: peer, ownerName: 'Kayra', for: { id: 'b'.repeat(32), name: 'Theo' } })).toMatchObject({ for: { name: 'Theo' } });
     expect(ActorSchema.parse({ kind: 'claude', owner: peer, ownerName: 'Kayra', for: { id: 3 } })).toEqual({ kind: 'claude', owner: peer, ownerName: 'Kayra' });
   });
 });

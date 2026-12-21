@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { ShareInput, ShareTools } from '../agent/types.js';
 import { isNeverSent, isSecretPath } from './shares.js';
 import type { MyShare } from './store.js';
+import { THIS_COMPUTER } from '../shared/assistant.js';
 
 /**
  * Your shared folders as your agent's tools (agent/share-tools.ts, server `beluga_shares`): list
@@ -43,7 +44,7 @@ export function shareRootProblem(root: string, home = userHome()): string | unde
   if (!path.isAbsolute(root)) return 'Give a full path (/… or ~/…)';
   const resolved = path.resolve(root);
   if (resolved === path.parse(resolved).root || resolved === path.resolve(home)) return 'Pick a folder of its own, not your whole home or disk';
-  if (isNeverSent(resolved) || isSecretPath(resolved)) return 'That folder is private to this Mac and is never shared';
+  if (isNeverSent(resolved) || isSecretPath(resolved)) return `That folder is private to ${THIS_COMPUTER} and is never shared`;
   if (!existsSync(resolved)) return `${resolved} doesn't exist`;
   if (!statSync(resolved).isDirectory()) return `${resolved} is a file, not a folder`;
   return undefined;

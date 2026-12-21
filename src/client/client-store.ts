@@ -2,7 +2,7 @@ import type { Intent } from '../core/intents.js';
 import { nothingAhead, withAhead } from '../core/optimistic.js';
 import type { AppState, Attention, DomainState, ScreenState, WorkspaceTab } from '../core/store.js';
 import type { Workspace } from '../workspaces/types.js';
-import { type ScreenAction, attentionOf, compose, initialScreen, intentToScreen, reconcileScreen, reduceScreen } from './screen.js';
+import { type ScreenAction, attentionOf, compose, withBeside, initialScreen, intentToScreen, reconcileScreen, reduceScreen } from './screen.js';
 
 /** Where a client's copy of the shared state comes from (the core's own store, or a replica fed by the daemon). */
 export interface DomainSource {
@@ -169,9 +169,19 @@ export class ClientStore {
     this.publish();
   }
 
+  /** Conversations this screen also shows beside its page (the Mac's chats side by side). */
+  private beside: readonly string[] = [];
+
+  /** Conversations on screen beside the page: seen there too (see withBeside). */
+  setBeside = (channels: readonly string[]): void => {
+    if (channels.join('\n') === this.beside.join('\n')) return;
+    this.beside = channels;
+    this.tellAttention();
+  };
+
   /** Tell the core what this screen looks at now, when that changed. */
   private tellAttention(): boolean {
-    const attention = attentionOf(this.screen, this.shown);
+    const attention = withBeside(attentionOf(this.screen, this.shown), this.beside);
     if (sameAttention(attention, this.attention)) return false;
     this.attention = attention;
     this.onAttention(attention);

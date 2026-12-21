@@ -1,5 +1,6 @@
 import { SocketClient } from '../../../src/ipc/socket-client.js';
 import { expect, test, type Page } from './fixtures.js';
+import { newWorktreeNoChat } from './helpers.js';
 
 /**
  * A chat answers what its threads ask (threads/ThreadAsks.tsx): a card above its box for each
@@ -26,7 +27,7 @@ test('a chat answers its thread’s question, plan and approval in a card above 
   await page.goto('/');
   await expect(sidebar(page)).toBeVisible();
   await sidebar(page).getByRole('button', { name: 'bob-api' }).first().hover();
-  await sidebar(page).getByRole('button', { name: 'New worktree in bob-api', exact: true }).click();
+  await newWorktreeNoChat(page, 'bob-api');
   await page.getByLabel('Worktree name').fill('e2e-lead');
   await composer(page).fill('start threads: kid-one=claude:keep working; kid-two=claude:finish now; kid-three=claude:finish now');
   await page.getByRole('button', { name: /Create Worktree/ }).click();
@@ -45,7 +46,6 @@ test('a chat answers its thread’s question, plan and approval in a card above 
   await expect(cards(page)).toContainText('A thread needs you', { timeout: 30_000 });
   await expect(cards(page)).toContainText('kid-two');
   await expect(cards(page)).toContainText('Which session store should auth use?');
-  await expect(page.getByTestId('waiting-elsewhere')).toHaveCount(0);
   await expect(lead(inbox)).toContainText('Input');
   await shot(page, '01-thread-question');
 

@@ -68,6 +68,29 @@ describe('log', () => {
     execFileSync('git', ['reset', '-q', '--hard', 'HEAD~2'], { cwd: clone });
     const page = await log(clone, { branch: 'current' });
     expect(page.commits.filter((c) => c.incoming).map((c) => c.subject)).toEqual(['Rename the readme', 'Merge feat/auth', 'Add sessions']);
+    expect(page.upstream).toBe('origin/main');
+    expect(page.commits.some((c) => c.outgoing)).toBe(false);
+  });
+
+  it('marks what HEAD has that the upstream doesn’t ("current"): not pushed', async () => {
+    const clone = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'klaud-hist-ahead-')));
+    execFileSync('git', ['clone', '-q', repo, clone]);
+    execFileSync('git', ['switch', '-q', '-c', 'task', '--track', 'origin/main'], { cwd: clone });
+    git(clone, 'Ada', 'commit', '-q', '--allow-empty', '-m', 'Local only');
+    const page = await log(clone, { branch: 'current' });
+    expect(page.upstream).toBe('origin/main');
+    expect(page.commits.filter((c) => c.outgoing).map((c) => c.subject)).toEqual(['Local only']);
+    expect(page.commits.some((c) => c.incoming)).toBe(false);
+    // A merged pull request's head (a squash merge keeps it off main) counts as pushed.
+    const shippedAt = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: clone }).toString().trim();
+    git(clone, 'Ada', 'commit', '-q', '--allow-empty', '-m', 'After the merge');
+    const after = await log(clone, { branch: 'current' }, { branch: 'main', upstream: 'origin/main', shipped: shippedAt });
+    expect(after.commits.filter((c) => c.outgoing).map((c) => c.subject)).toEqual(['After the merge']);
+    // No upstream: nothing to compare with.
+    execFileSync('git', ['switch', '-q', '-c', 'loose'], { cwd: clone });
+    const loose = await log(clone, { branch: 'current' });
+    expect(loose.upstream).toBeUndefined();
+    expect(loose.commits.some((c) => c.outgoing)).toBe(false);
   });
 });
 
@@ -139,6 +162,25 @@ describe('the default branch’s history', () => {
     const page = await log(clone, { branch: 'default' }, { branch: 'main', upstream: 'origin/main' });
     expect(page.commits[0]!.subject).toBe('Rename the readme');
     expect(page.commits.filter((c) => c.incoming).map((c) => c.subject)).toEqual(['Rename the readme', 'Merge feat/auth', 'Add sessions']);
+    expect(page.commits.some((c) => c.outgoing)).toBe(false);
+    // Main ahead of origin/main: its own commits are marked not pushed.
+    execFileSync('git', ['switch', '-q', 'main'], { cwd: clone });
+    execFileSync('git', ['reset', '-q', '--hard', 'origin/main'], { cwd: clone });
+    git(clone, 'Ada', 'commit', '-q', '--allow-empty', '-m', 'Merged here, not pushed');
+    const ahead = await log(clone, { branch: 'default' }, { branch: 'main', upstream: 'origin/main' });
+    expect(ahead.upstream).toBe('origin/main');
+    expect(ahead.commits.filter((c) => c.outgoing).map((c) => c.subject)).toEqual(['Merged here, not pushed']);
+    expect(ahead.commits.filter((c) => c.localMain).map((c) => c.subject)).toEqual(['Merged here, not pushed']);
+    // A worktree on a branch of its own: its commits are in main here only once merged.
+    execFileSync('git', ['switch', '-q', '-c', 'wt', '--track', 'origin/main'], { cwd: clone });
+    git(clone, 'Ada', 'commit', '-q', '--allow-empty', '-m', 'Worktree work');
+    const refs = { branch: 'main', upstream: 'origin/main' };
+    const before = await log(clone, { branch: 'current' }, refs);
+    expect(before.commits.filter((c) => c.outgoing).map((c) => c.subject)).toEqual(['Worktree work']);
+    expect(before.commits.some((c) => c.localMain)).toBe(false);
+    execFileSync('git', ['branch', '-q', '-f', 'main', 'wt'], { cwd: clone });
+    const merged = await log(clone, { branch: 'current' }, refs);
+    expect(merged.commits.filter((c) => c.localMain).map((c) => c.subject)).toEqual(['Worktree work']);
     // Without the project's refs it falls back to what's checked out.
     expect((await log(clone, { branch: 'default' })).commits[0]!.subject).not.toBe('Rename the readme');
   });

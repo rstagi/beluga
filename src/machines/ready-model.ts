@@ -6,6 +6,8 @@
  * tested on its own (tests/machines-ready.test.ts). Browser-safe: the app draws the same steps.
  */
 
+import type { SetupProgress } from '../shared/setup-progress.js';
+
 export type ReadyPlatform = 'macos' | 'linux' | 'windows';
 export type PackageManager = 'brew' | 'apt' | 'dnf' | 'apk';
 
@@ -282,6 +284,18 @@ export function cloneTrouble(output: string, computer: string, gh: 'signed_in' |
   return { words: last ? `Cloning failed on ${computer}: ${last.slice(0, 200)}` : `Cloning failed on ${computer}` };
 }
 
+/** cm's trouble making a Plastic project's workspace, in plain words with what to do. */
+export function plasticTrouble(output: string, computer: string, rep: string): { readonly words: string } {
+  const again = 'then Get Ready again';
+  if (/isn['’]t on this computer|ENOENT|not recognized|command not found/i.test(output)) return { words: `Unity Version Control (cm) isn’t installed on ${computer}: install it there and sign in, ${again}` };
+  if (/repository couldn['’]t be found|handle is invalid|access denied|permission/i.test(output)) return { words: `${computer}’s Unity Version Control sign-in can’t get at ${rep}: ask its owner for access, ${again}` };
+  if (/credential|unauthori[sz]ed|log ?in|sign ?in|authenticat/i.test(output)) return { words: `${computer} isn’t signed in to Unity Version Control: sign in there, ${again}` };
+  if (/timed out|timeout|could not connect|connection|unreachable|resolve/i.test(output)) return { words: `${computer} can’t reach the Plastic server right now` };
+  if (/no space left|not enough space/i.test(output)) return { words: `${computer} is out of disk space` };
+  const last = output.trim().split('\n').filter(Boolean).pop();
+  return { words: last ? `Getting ${rep} from Plastic failed on ${computer}: ${last.slice(0, 200)}` : `Getting ${rep} from Plastic failed on ${computer}` };
+}
+
 export type StepState = 'todo' | 'active' | 'done' | 'failed' | 'asking' | 'skipped';
 export type StepId = 'folder' | 'clone' | 'tools' | 'setup';
 
@@ -295,15 +309,26 @@ export interface ReadyStep {
   /** What went wrong, in plain words. */
   readonly error?: string;
   readonly fix?: { readonly words: string; readonly command?: string };
+  /** A running setup's progress (BLG-1457): its step, since when, its last lines, its log there. */
+  readonly progress?: SetupProgress;
 }
 
 /** One run of getting a project ready there, as the app follows it (machines.ready.status). */
+export interface PlasticReady {
+  readonly branch: string;
+  readonly codeOnly?: boolean;
+}
+
 export interface ReadyRun {
   readonly id: string;
   /** The computer's own name (for "Getting build-box ready"). */
   readonly computer: string;
   readonly project: string;
   readonly origin: string;
+  /** On a factory: the member who asked for it (BLG-1576); their GitHub token clones it. */
+  readonly askedBy?: string;
+  /** A Plastic project's (origin "plastic:<rep>"): the branch to put the workspace on, and whether it leaves the art out. */
+  readonly plastic?: PlasticReady;
   readonly state: 'running' | 'asking' | 'done' | 'failed';
   readonly steps: readonly ReadyStep[];
   /** Waiting on you: what's missing there and how each would be installed (Install them, or not). */
@@ -313,11 +338,18 @@ export interface ReadyRun {
   readonly path?: string;
   /** The setup new worktrees run there (worked out for that system, kept on that computer). */
   readonly setup?: string;
+  /** Setup couldn't be made to work there (BLG-1419): ready without it, in words. Its agent is told. */
+  readonly setupTrouble?: string;
+  /**
+   * Ready, with its setup still running there (BLG-1457): the work starts now, and its worktree's
+   * own setup waits for this one.
+   */
+  readonly setupRunning?: boolean;
 }
 
-export const firstSteps = (project: string): ReadyStep[] => [
+export const firstSteps = (project: string, plastic = false): ReadyStep[] => [
   { id: 'folder', label: 'Projects folder', state: 'todo' },
-  { id: 'clone', label: `Cloning ${project}`, state: 'todo' },
+  { id: 'clone', label: plastic ? `Getting ${project} from Plastic` : `Cloning ${project}`, state: 'todo' },
   { id: 'tools', label: 'Tools it needs', state: 'todo' },
   { id: 'setup', label: 'Setup', state: 'todo' },
 ];
@@ -329,7 +361,8 @@ export function withStep(run: ReadyRun, id: StepId, patch: Partial<Omit<ReadySte
 
 /** What it's doing, said once: "Getting build-box ready: cloning, Node 20, npm ci". */
 export function readyLine(run: Pick<ReadyRun, 'computer' | 'steps' | 'state'>): string {
-  if (run.state === 'done') return `${run.computer} is ready`;
+  if (run.state === 'done' && run.steps.some((st) => st.id === 'setup' && st.state === 'active')) return `${run.computer} is ready. Its setup goes on in the background`;
+  if (run.state === 'done') return `${run.computer} is ready${run.steps.some((st) => st.id === 'setup' && st.state === 'failed') ? ', without its setup' : ''}`;
   const failed = run.steps.find((s) => s.state === 'failed');
   if (failed) return `${run.computer} couldn’t get ready: ${failed.error ?? failed.label}`;
   if (run.state === 'asking') return `${run.computer} needs tools installed first`;
@@ -338,7 +371,7 @@ export function readyLine(run: Pick<ReadyRun, 'computer' | 'steps' | 'state'>): 
 }
 
 const stepWord = (s: ReadyStep): string => {
-  if (s.id === 'clone') return 'cloning';
+  if (s.id === 'clone') return s.label.startsWith('Getting ') ? 'getting it from Plastic' : 'cloning';
   if (s.id === 'folder') return 'its folder';
   if (s.id === 'tools') return s.label === 'Tools it needs' ? 'tools' : s.label;
   return s.label.startsWith('Setup: ') ? s.label.slice(7) : 'setup';

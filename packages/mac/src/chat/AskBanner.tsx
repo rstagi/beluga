@@ -1,57 +1,31 @@
 import { activityOf, findWorkspace } from '@beluga/ui/workspace-models.js';
 import { Icon } from '../components/Icon.js';
-import { Button, Dot, Tip } from '../components/ui.js';
+import { Dot } from '../components/ui.js';
 import { useApp } from '../lib/beluga.js';
-import { openSheet } from '../lib/sheets.js';
 import s from './ask.module.css';
 
-const HINT = 'This chat becomes a worktree from the latest origin; your agent goes on in it';
-
 /**
- * What asking for a change does in a main folder's chat, as it is now: a thread with Agent threads
- * on, the thread offer while you haven't picked (core/thread-offer.ts), else the chat moves.
+ * What asking for a change does in a main folder's chat, as it is now: the chat gets a
+ * worktree, at once or after asking you (Settings › Agent, core/move-question.ts).
  */
 export function useChangeWords(): string {
-  return useApp((st) => (st.prefs.agentThreads ? 'Ask for a change and a thread makes it in a worktree. This chat stays.' : st.prefs.threadOffer === 'move' ? 'Ask for a change and this chat becomes a worktree.' : 'Ask for a change and Beluga asks you how.'));
-}
-
-/** "Continue in New Worktree…": the way out of a questions-only chat (opens its sheet). */
-export function ContinueButton({ wsId, className, variant = 'primary' }: { wsId: string; className?: string; variant?: 'primary' | 'plain' }) {
-  return (
-    <Tip label={HINT}>
-      <Button size="small" variant={variant} icon="branch" className={className} onClick={() => openSheet({ kind: 'continue_worktree', wsId })}>
-        Continue in New Worktree…
-      </Button>
-    </Tip>
-  );
+  return useApp((st) => (st.prefs.moveToWorktree === 'ask' ? 'Ask for a change and Beluga asks you before this chat gets a worktree.' : 'Ask for a change and this chat gets a worktree of its own.'));
 }
 
 /**
- * Above the message box of a chat in a project's main folder: it's for questions, and the
- * button moves the conversation somewhere Claude can work. (Asking Claude for a change there
- * moves it too.)
+ * Above the message box of a chat in a project's main folder: only while it's the conversation
+ * where your agent brings main up to date. Otherwise a main folder's chat looks like any chat;
+ * asking for a change gives it a worktree (core/agent-host.ts work_in_project).
  */
 export function AskBanner({ wsId }: { wsId: string }) {
   const sync = useApp((st) => findWorkspace(st.projects, wsId)?.purpose === 'sync_main');
   const running = useApp((st) => activityOf(st.log, `ws:${wsId}`).running);
-  const change = useChangeWords();
-  if (sync) return <SyncBanner running={running} />;
-  return (
-    <div className={s.wrap}>
-      <div className={s.banner} role="note" aria-label="Questions only">
-        <Icon name="eye" size={13} className={s.icon} />
-        <span className={s.text}>
-          <span className={s.lead}>Questions only</span> — your agent won’t change anything in main. {change}
-        </span>
-        <ContinueButton wsId={wsId} variant="plain" className={s.button} />
-      </div>
-    </div>
-  );
+  return sync ? <SyncBanner running={running} /> : null;
 }
 
 /**
  * A conversation where Claude brings main up to date ("Let Claude handle it" on the project
- * home): that one run may sync git in the main folder; afterwards it's questions only again.
+ * home): that one run may sync git in the main folder; afterwards it's a plain chat again.
  */
 function SyncBanner({ running }: { running: boolean }) {
   return (

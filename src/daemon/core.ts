@@ -19,7 +19,7 @@ import { AUTO_MODEL } from '../agent/runtime/copilot/status.js';
 import { createAntigravityRuntime } from '../agent/runtime/antigravity/index.js';
 import { ScriptedAgy } from '../agent/runtime/antigravity/scripted.js';
 import { findConversation } from '../agent/runtime/claude/claude-sessions.js';
-import { otherTools } from '../agent/other-tools.js';
+import { otherToolsFor } from '../agent/other-tools.js';
 import { copyNative, pasteText } from '../core/clipboard.js';
 import { DEFAULT_LINK } from '../core/project-invites.js';
 import { type SessionOptions, Session } from '../core/session.js';
@@ -29,17 +29,19 @@ import { gateNetwork, leaveNetwork, networkEnabled, networkSwitch, networkSwitch
 import { AccountEngine, attachAccount, signedOutAtStart } from '../account/engine.js';
 import { DemoAccounts } from '../account/demo.js';
 import { placeSignedIn } from '../account/second-device.js';
-import { enrolHere, readLeaseOnce, thisComputerName, thisDeviceKey } from '../account/lease-read.js';
+import { enrolHere, readLeaseOnce, readWhereOnce, thisComputerName, thisDeviceKey } from '../account/lease-read.js';
 import { launchBoard } from '../core/board/launch.js';
 import { launchReportBack } from '../core/chat-work/launch.js';
 import { launchDialogues } from '../core/dialogues/launch.js';
 import { launchSentinel } from '../core/sentinel/launch.js';
+import { launchSlack } from '../core/slack/launch.js';
 import { launchTriage, sendAutomatic } from '../core/triage/launch.js';
 import { AutoContinue } from '../core/auto-continue.js';
 import { launchAssistant } from '../core/assistant/launch.js';
 import { launchThreads, threadsOf } from '../core/threads/launch.js';
 import { launchChat } from '../core/chat/launch.js';
 import { launchFriendAsks } from '../core/friend-asks.js';
+import { launchMoves } from '../core/moves.js';
 import { launchCalls } from '../core/calls/launch.js';
 import { launchGateway } from '../core/gateway/launch.js';
 import { launchFriendShares } from '../core/friend-share/launch.js';
@@ -53,12 +55,15 @@ import { launchStats } from '../core/stats/counter.js';
 import { launchLeaderboard } from '../core/leaderboard/launch.js';
 import { claudeHome, launchClaudeCode } from '../core/claude-code/launch.js';
 import { launchCompanion } from '../companion/launch.js';
+import { keepAwakeWhileWorking } from '../core/awake-while-working.js';
 import { launchExternal } from '../external/launch.js';
 import { swappableIdentity } from '../core/identity.js';
 import { identitiesAtStart } from '../machines/identity-load.js';
 import { hardwareMarkHere, startUnlessCopied } from '../machines/copy-check.js';
 import { closePreviews } from '../preview/off.js';
 import { Store, initialState, prefsFrom } from '../core/store.js';
+import { attachFactoryExtension, attachFactoryHost } from '../factory/host.js';
+import { demoFactoryHost } from '../machines/demo-scene.js';
 import { createDemoFolders, createDemoWorkspaces, seedDemoContext, seedDemoOneYou, seedDemoTeamPlan, startDemoFriend, startDemoGuest } from '../demo.js';
 import { type Identity, deriveKeys, generateIdentity, generateSecret } from '../net/crypto.js';
 import { type GuestAccess, type GuestGate, type Hub, startHub } from '../net/hub.js';
@@ -70,9 +75,9 @@ import { WorkspaceManager } from '../workspaces/manager.js';
 import { belugaHome } from '../workspaces/store.js';
 import { belugaEnv } from '../core/beluga-env.js';
 import { loadDismissedNeeds } from '../core/dismissed-needs.js';
-import { claudeCodeReady } from '../agent/claude-code.js';
 import { updateClaudeCode } from '../agent/claude-code-updates.js';
 import { claudeCodeWorks } from '../agent/runtime/claude/probe.js';
+import { followClaudeFromPath } from '../agent/claude-code-path.js';
 
 /**
  * Everything Beluga is apart from its screens: your identity, the room (hosted or joined),
@@ -274,7 +279,7 @@ async function publish(config: Config, room: Room, session: Session, isClosing: 
 }
 
 /** What only a screen (or the process showing it) can do for the core. */
-export type CoreHooks = Pick<SessionOptions, 'copy' | 'desktopNotify' | 'deviceNotify' | 'zoom' | 'raise' | 'open' | 'openPage' | 'drawPreview' | 'shutdown'>;
+export type CoreHooks = Pick<SessionOptions, 'copy' | 'desktopNotify' | 'deviceNotify' | 'adminsNotify' | 'zoom' | 'raise' | 'open' | 'openPage' | 'drawPreview' | 'shutdown'>;
 
 export interface Core {
   readonly config: Config;
@@ -298,11 +303,9 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   let config = input;
   const demo = config.mode === 'demo' ? createDemoFolders() : undefined;
   if (demo) config = { ...config, tunnel: 'none', policyChosen: true, shares: [{ name: 'landing', root: demo.mine, writable: true }] };
-  // The Mac app's first launch: fetch Claude Code now, so it's usually there before the first message (BLG-384).
-  if (!demo && config.agent && !belugaEnv('CLAUDE_PATH')) void claudeCodeReady().catch(() => {});
   // Your own key, kept between runs: friends recognize you, and the trust they gave you comes back.
-  // Rooms sign as you even after your identity moved to your Always On (BLG-846: this Mac's standby copy, never its stand-in key);
-  // who this install is on the network can move there and back (BLG-796): the parts that follow it read `you`.
+  // Rooms sign as your account on every computer of yours (BLG-846: its copy of the account's key, never a key of its own);
+  // a sign-in or a copy's choice swaps identity.json while Beluga runs: the parts that follow it read `you`.
   // Signed out (BLG-1345): a one-off key nobody knows, never saved, and nothing of the account starts.
   const signedOut = signedOutAtStart(belugaHome());
   const oneOff = signedOut ? generateIdentity() : undefined;
@@ -316,6 +319,16 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   const store = new Store(initialState(room.room, config.policy, { ...prefsFrom(saved), theme: config.theme, mouse: config.mouse, tunnel: config.tunnel, selfApproval: config.selfApproval }));
   if (room.invite) store.dispatch({ type: 'invite', invite: room.invite });
   store.dispatch({ type: 'needs_dismissed', ids: loadDismissedNeeds() });
+  // Claude Code: yours from PATH when Settings › Advanced says so and it checks out (#891), else the
+  // managed one, fetched now so it's usually there before the first message (BLG-384).
+  let saidFromPath: ((text: string) => void) | undefined;
+  if (!demo && config.agent && !belugaEnv('CLAUDE_PATH')) {
+    const fromPath = followClaudeFromPath(() => store.getState().prefs.claudeFromPath, {
+      works: (bin) => claudeCodeWorks(bin),
+      said: (outcome) => ('why' in outcome ? (console.warn(`claude code from PATH: ${outcome.why}`), saidFromPath?.(outcome.why)) : console.warn(`claude code from PATH: ${outcome.bin}`)),
+    });
+    store.subscribe(() => fromPath.changed());
+  }
 
   const client = new PeerClient({
     url: room.url,
@@ -414,7 +427,7 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     ...(demo ? {} : { commandTimesFile: path.join(belugaHome(), 'command-times.json') }),
     // The demo keeps its synced folders to itself (its folders are made fresh each run).
     ...(demo ? { filesHome: demo.home } : { syncDir: path.join(belugaHome(), 'sync') }),
-    ...(readsClaude ? { findConversation, otherTools } : {}),
+    ...(readsClaude ? { findConversation, otherTools: otherToolsFor(Boolean(demo)) } : {}),
     ...(roomControl ? { room: roomControl } : {}),
   });
 
@@ -434,22 +447,38 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   let stopChat = (): void => undefined;
   let stopReportBack = (): void => undefined;
   let stopFriendAsks = (): void => undefined;
+  let stopMoves = (): void => undefined;
   let stopCalls = (): void => undefined;
   let stopFriendShares = (): void => undefined;
   let stopBoard = (): void => undefined;
   let stopDialogues = (): void => undefined;
   let stopSentinel = (): void => undefined;
+  let stopSlack = (): void => undefined;
   let stopTriage = (): void => undefined;
   let stopAutoContinue = (): void => undefined;
   let stopAssistant = (): void => undefined;
   let stopThreads = (): void => undefined;
   let stopCompanion = async (): Promise<void> => undefined;
   let stopExternal = async (): Promise<void> => undefined;
+  // Claude Code from PATH that didn't check out: the screen that turned it on hears why.
+  saidFromPath = (text) => session.toast(text, 'warn');
+  let stopAwake = (): void => undefined;
   const start = (): void => {
     session.start();
+    // The computer doesn't sleep while an agent works, unless Settings says so (core/awake-while-working.ts); never in the demo.
+    if (!demo) stopAwake = keepAwakeWhileWorking(store);
+    // The demo's factory (BLG-1521): in none until factory.join with the code Theo sent.
+    if (demo) {
+      const workspaces = () => store.getState().projects.flatMap((p) => p.workspaces);
+      const host = demoFactoryHost(Date.now, (name) => workspaces().find((w) => w.name === name)?.id, (factories) => store.dispatch({ type: 'factories', factories }));
+      attachFactoryHost(session, host);
+      // Work started with a Runs With joins the demo factory's queue (BLG-1544).
+      attachFactoryExtension(session, { handles: () => false, call: () => undefined, view: (v) => v, keepRunsWith: (key, runsWith) => host.started(key, runsWith, workspaces().find((w) => w.id === key)?.name ?? '') }, 'demo-queue');
+    }
     // Signed out (BLG-1345): the switch exists but starts off; signing in turns it on.
     const startNetwork = (): void => {
-      stopNetwork = networkSwitch({ session, store, identity: you.identity, name: saved.displayName ?? config.name, dir: belugaHome(), demo: Boolean(demo), warn: (text) => session.system(text, 'warn') }, signedOut ? { network: false } : saved).stop;
+      // Every computer of yours runs it with the account's key (BLG-1486); an older Beluga of yours that still holds the lease keeps the account's old address.
+      stopNetwork = networkSwitch({ session, store, identity: you.identity, name: saved.displayName ?? config.name, dir: belugaHome(), demo: Boolean(demo), warn: (text) => session.system(text, 'warn'), readLease: readLeaseOnce }, signedOut ? { network: false } : saved).stop;
     };
     const startCompanion = (): void => {
       stopCompanion = launchCompanion({ session, store, identity: you.identity, you, terminals, demo: Boolean(demo), log: (line) => console.warn(line) });
@@ -497,6 +526,8 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     if (opts.network) stopReportBack = launchReportBack({ session, store });
     // Friend requests over the network: from people you share a channel with, and friends of friends (BLG-1041/1042).
     if (opts.network) stopFriendAsks = launchFriendAsks({ session, store, notify: (e) => session.notifier.notify(e) });
+    // A friend's identity moved to another (BLG-1477): the trust level you chose follows them.
+    if (opts.network) stopMoves = launchMoves({ session, people: session.people });
     // Calls in a conversation with friends: ringing, who's in, and WebRTC setup between windows (core/calls).
     if (opts.network) stopCalls = launchCalls({ session, store, demo: Boolean(demo), identity: you.identity });
     // Projects, worktrees and folders shared with friends over the network, nobody hosting.
@@ -509,6 +540,8 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     if (opts.network) stopDialogues = launchDialogues({ session, store, demo: Boolean(demo) });
     // Sentinel: watchers that run on a schedule or by hand, do a few steps and leave a report (docs/sentinel.md).
     if (opts.network) stopSentinel = launchSentinel({ session, store, demo: Boolean(demo) });
+    // The Slack bot: a mention of @Beluga in your team's Slack starts work on your computer used last (docs/slack.md).
+    if (opts.network) stopSlack = launchSlack({ session, store, demo: Boolean(demo) });
     // A run that stopped on your usage limit is told to continue once the limit resets (shared/auto-continue.ts).
     if (opts.network) {
       // A child thread (core/threads) a stop reached is not sent on; one it sends on owes that turn to its parent.
@@ -544,8 +577,10 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
             stopCompanion = async (): Promise<void> => undefined;
             await stop();
           },
-          startAccount: async () => {
+          startAccount: async (how) => {
             startCompanion();
+            // Only to join your devices (BLG-1402): this device isn't anyone on the network until it has joined.
+            if (how?.network === false) return;
             const now = loadSettings();
             const sw = networkSwitchOf(session);
             sw?.rename(now.displayName ?? now.name ?? config.name);
@@ -554,8 +589,8 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
           log: (line) => console.warn(line),
           here: thisComputerName(),
           // Live elsewhere, a file makes this one more device of yours (BLG-1347): it enrols itself as a peer
-          // (machines/enrol-self.ts, BLG-1335) and shows your network through the holder, never a second you.
-          placeFromFile: (identity, roster) => placeSignedIn({ readLease: readLeaseOnce, enrol: enrolHere(belugaHome()), selfDevice: () => thisDeviceKey(belugaHome()) }, identity, roster),
+          // (machines/enrol-self.ts, BLG-1335) and runs your network as one more of your computers (BLG-1486).
+          placeFromFile: (identity, roster) => placeSignedIn({ readLease: readLeaseOnce, readWhere: readWhereOnce, enrol: enrolHere(belugaHome()), selfDevice: () => thisDeviceKey(belugaHome()) }, identity, roster),
         }),
       );
     }
@@ -580,6 +615,8 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     seedDemoContext(store);
     seedDemoTeamPlan(store);
     seedDemoOneYou(session, store);
+    // BELUGA_DEMO_SCENE=threads (BLG-1688): threads on, so add-auth's threads show.
+    if (belugaEnv('DEMO_SCENE') === 'threads') store.dispatch({ type: 'prefs', prefs: { agentThreads: true } });
     setTimeout(() => {
       if (belugaEnv('DEMO_STATS') === 'sparse') return void session.updateUsage({ plan: 'pro', week: { pct: 38 } });
       session.updateUsage({ plan: 'max', fiveHour: { pct: 12 }, week: { pct: 38 } });
@@ -622,6 +659,7 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   const stop = async (): Promise<void> => {
     if (closing) return;
     closing = true;
+    stopAwake();
     closeAllTunnels();
     await stopExternal();
     await leaveNetwork(session);
@@ -630,9 +668,11 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     stopChat();
     stopReportBack();
     stopFriendAsks();
+    stopMoves();
     stopFriendShares();
     stopAssistant();
     stopThreads();
+    stopSlack();
     stopSentinel();
     stopTriage();
     stopAutoContinue();

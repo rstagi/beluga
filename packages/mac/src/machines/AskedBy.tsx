@@ -4,16 +4,13 @@ import type { Workspace } from '@beluga/workspaces/types.js';
 import { useState } from 'react';
 import { Icon } from '../components/Icon.js';
 import { Button } from '../components/ui.js';
-import { useActions } from '../lib/actions.js';
 import { toast, useApi, useApp, useBeluga, useMachine } from '../lib/beluga.js';
 import { sameDeep } from '../lib/stable.js';
-import { Section } from '../layout/sidebar-parts.js';
-import { WorkspaceRow } from '../layout/workspace-row.js';
 import c from './machines.module.css';
 
 /**
- * Work another device of yours asked for (BLG-1342), on the computer that runs it: it sits under
- * For Your Other Devices with the asker's mark, its toolbar says For <name>, and its conversation
+ * Work another device of yours asked for (BLG-1342), on the computer that runs it: it sits in its
+ * project (or Chats) with a laptop mark on its row, its toolbar says For <name>, and its conversation
  * is watch-only, with Take Over Here as the one action (which makes it this computer's own). The
  * asker's side is unchanged: inside a computer's pane (useMachine) none of this shows.
  */
@@ -43,6 +40,8 @@ export function AskedStrip({ id, by }: { id: string; by: AskedBy }) {
   const api = useApi();
   const { client } = useBeluga();
   const [taking, setTaking] = useState(false);
+  // Linked now: its questions ring there; otherwise they ring here (BLG-1426, core/notify.ts).
+  const linked = useApp((st) => st.askers?.[by.id] === true);
   const takeOver = (): void => {
     setTaking(true);
     api.workspaces.takeOver(id).then(
@@ -58,7 +57,7 @@ export function AskedStrip({ id, by }: { id: string; by: AskedBy }) {
       <Icon name="laptop" size={16} />
       <span className={c.askedWords}>
         <span className={c.askedTitle}>{by.name} asked for this</span>
-        <span className={c.askedSub}>You can watch it here. Its questions and approvals go to {by.name}.</span>
+        <span className={c.askedSub}>{linked ? `You can watch it here. Its questions and approvals go to ${by.name}.` : `You can watch it here. ${by.name} isn’t linked now, so its questions and approvals come here.`}</span>
       </span>
       <Button variant="primary" onClick={takeOver} disabled={taking}>
         Take Over Here
@@ -76,34 +75,5 @@ export function AskedTag() {
       <Icon name="laptop" size={12} />
       For {page.by.name}
     </span>
-  );
-}
-
-/** The sidebar's For Your Other Devices: asked work on this computer, each row with who asked. */
-export function ForOtherDevices() {
-  const machine = useMachine();
-  const actions = useActions();
-  const asked = useApp((st) => st.projects.flatMap((p) => p.workspaces.filter((w) => !w.archived && askedByOf(w.askedBy)).map((w) => ({ ws: w, project: p.root ? p.name : 'Chats' }))), sameDeep);
-  if (machine || !asked.length) return null;
-  return (
-    <Section id="for-other-devices" title="For Your Other Devices" count={asked.length}>
-      {asked.map(({ ws, project }) => (
-        <WorkspaceRow
-          key={ws.id}
-          ws={ws}
-          indent={0}
-          extras={{
-            label: ws.name,
-            where: `For ${askedByOf(ws.askedBy)!.name} · ${project}`,
-            trailing: (
-              <span className={c.askedMark} title={`${askedByOf(ws.askedBy)!.name} asked for this`}>
-                <Icon name="laptop" size={12} />
-              </span>
-            ),
-            open: () => actions.run({ type: 'view', view: { kind: 'workspace', id: ws.id, tab: 'chat' } }),
-          }}
-        />
-      ))}
-    </Section>
   );
 }

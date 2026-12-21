@@ -1,3 +1,4 @@
+import { onPlastic } from '@beluga/core/branch-state.js';
 import type { AppState } from '@beluga/core/store.js';
 import { RUNTIME_NAMES } from '@beluga/shared/agent-label.js';
 import { type StatRange, type StatsSnapshot, type TotalKey, type Totals, dayStart, previousRange, rangeStart, shiftDay, statDay, totalsBy, totalsOf } from '@beluga/shared/stats.js';
@@ -180,6 +181,8 @@ export interface GroupRow {
   readonly totals: Totals;
   /** The project's id, to draw its icon (projects only). */
   readonly projectId?: string;
+  /** Said after the number where the metric's own words don't fit: a Plastic project's pull requests are reviews. */
+  readonly unit?: string;
 }
 
 const AGENT_COLOR: Readonly<Record<string, string>> = { claude: 'var(--claude)', codex: 'var(--a-codex)', opencode: 'var(--a-opencode)', copilot: 'var(--a-copilot)', antigravity: 'var(--a-antigravity)', local: 'var(--a-local)' };
@@ -192,12 +195,30 @@ export function groupOf(key: string, by: GroupBy, projects: AppState['projects']
   return { name, color: `var(--series-${p ? slotOf(projects, p) : key ? 'other' : 'chats'})`, ...(p ? { projectId: p.id } : {}) };
 }
 
+/**
+ * The metrics in the words of the projects here (B2-83). When every project is kept on Plastic there
+ * are no pull requests: the same count is Plastic code reviews, and Plastic gives no line counts.
+ */
+export function metricsFor(projects: AppState['projects']): readonly MetricDef[] {
+  const real = projects.filter((p) => p.root);
+  if (!real.length || !real.every((p) => onPlastic(p))) return METRICS;
+  return METRICS.map((m) =>
+    m.id === 'prsMerged'
+      ? { ...m, label: 'Reviews merged', empty: (t) => (t.prsOpened ? undefined : 'No Plastic code review from Beluga’s tasks yet') }
+      : m.id === 'lines'
+        ? { ...m, aside: () => 'in merged reviews', empty: () => 'Plastic gives no line counts' }
+        : m,
+  );
+}
+
 /** Each project's (or agent's) number for a metric over a range, biggest first, with its name and colour. */
 export function groupRows(stats: StatsSnapshot, projects: AppState['projects'], by: GroupBy, metric: MetricDef, range: StatRange, now: number): GroupRow[] {
   const rows: GroupRow[] = [];
   for (const [key, totals] of totalsBy(stats, by, rangeStart(range, now))) {
     const value = metric.value(totals);
-    if (value > 0) rows.push({ key, value, totals, ...groupOf(key, by, projects) });
+    const p = by === 'project' && metric.id === 'prsMerged' ? projects.find((x) => x.root === key) : undefined;
+    const unit = p && onPlastic(p) ? (value === 1 ? 'review' : 'reviews') : undefined;
+    if (value > 0) rows.push({ key, value, totals, ...groupOf(key, by, projects), ...(unit ? { unit } : {}) });
   }
   return rows.sort((a, b) => b.value - a.value);
 }

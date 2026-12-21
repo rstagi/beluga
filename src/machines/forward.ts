@@ -1,4 +1,5 @@
 import net from 'node:net';
+import { Duplex } from 'node:stream';
 import type { MessageSocket } from '../net/transport.js';
 import type { PortForward, PortShare } from '../shared/forwards.js';
 
@@ -58,7 +59,8 @@ export const TUNNELS_HELLO = JSON.stringify({ t: 'tunnels', v: 1 } satisfies Fra
 export const isTunnelsHello = (text: string): boolean => parse(text)?.t === 'tunnels';
 
 interface Stream {
-  readonly sock: net.Socket;
+  /** A socket here, or this daemon's own end of a stream it opened (openPort). */
+  readonly sock: Duplex;
   /** The port it reaches (on whichever side). */
   readonly port: number;
   /** Bytes sent and not yet acked. */
@@ -100,6 +102,22 @@ export class TunnelMux {
     this.send({ t: 'open', id, port });
   }
 
+  /**
+   * One stream to the other side's localhost:<port>, for this daemon's own use (BLG-1521: SSH,
+   * models, a desktop). It closes when either end does.
+   */
+  open(port: number): Duplex {
+    const [mine, inner] = duplexPair();
+    if (this.closed || this.streams.size >= MAX_STREAMS) {
+      mine.destroy(new Error(this.closed ? 'The link closed' : 'Too many streams open'));
+      return mine;
+    }
+    const id = `${this.opts.side}${++this.seq}`;
+    this.attach(id, inner, port);
+    this.send({ t: 'open', id, port });
+    return mine;
+  }
+
   /** Ask the other side to listen on its localhost:<port> (or stop). */
   listen(port: number, on: boolean): Promise<void> {
     if (!on) {
@@ -130,10 +148,10 @@ export class TunnelMux {
     if (this.link.isOpen) this.link.send(JSON.stringify(frame));
   }
 
-  private attach(id: string, sock: net.Socket, port: number): void {
+  private attach(id: string, sock: Duplex, port: number): void {
     const stream: Stream = { sock, port, inflight: 0 };
     this.streams.set(id, stream);
-    sock.setNoDelay(true);
+    if (sock instanceof net.Socket) sock.setNoDelay(true);
     sock.on('data', (buf: Buffer) => {
       for (let at = 0; at < buf.length; at += CHUNK) {
         const piece = buf.subarray(at, at + CHUNK);
@@ -213,6 +231,45 @@ export class TunnelMux {
     for (const wait of this.listenWaits.values()) wait(false, why);
     this.listenWaits.clear();
   }
+}
+
+/**
+ * Two ends of a byte stream in memory: what one writes the other reads, a writer waits while the
+ * reader is full, and ending or destroying either ends both (no half-open streams).
+ */
+function duplexPair(): [Duplex, Duplex] {
+  const waiting: Array<((err?: Error | null) => void) | undefined> = [undefined, undefined];
+  const ends: Duplex[] = [];
+  const make = (me: 0 | 1): Duplex => {
+    const other = (): Duplex => ends[1 - me]!;
+    return new Duplex({
+      allowHalfOpen: false,
+      read() {
+        // Room here again: the other side's writer goes on.
+        const go = waiting[1 - me];
+        waiting[1 - me] = undefined;
+        go?.();
+      },
+      write(chunk: Buffer, _enc, cb) {
+        if (other().destroyed) return cb(new Error('The stream closed'));
+        if (other().push(chunk)) cb();
+        else waiting[me] = cb;
+      },
+      final(cb) {
+        if (!other().destroyed) other().push(null);
+        cb();
+      },
+      destroy(err, cb) {
+        const go = waiting[me];
+        waiting[me] = undefined;
+        go?.(err ?? undefined);
+        if (!other().destroyed) other().destroy();
+        cb(err);
+      },
+    });
+  };
+  ends.push(make(0), make(1));
+  return [ends[0]!, ends[1]!];
 }
 
 /** localhost:<port> here, IPv4 or IPv6, whichever answers (a dev server may take only ::1). */
@@ -340,6 +397,20 @@ export function serveTunnels(link: MessageSocket, opts: { readonly connect?: (po
     listening.clear();
   });
   return mux;
+}
+
+/**
+ * On a factory (BLG-1626): a member's app opened a tunnels link for the factory's local models.
+ * Only the ports `allowed` says now may be opened (its own local runners' loopback ports, read at
+ * each open), and the member can't ask it to listen.
+ */
+export function serveMemberModels(link: MessageSocket, allowed: () => ReadonlySet<number>, opts: { readonly connect?: (port: number) => net.Socket; readonly log?: (line: string) => void } = {}): TunnelMux {
+  return new TunnelMux(link, {
+    side: 'c',
+    mayOpen: (port) => allowed().has(port),
+    ...(opts.connect ? { connect: opts.connect } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+  });
 }
 
 export interface MachinePort {
@@ -471,6 +542,15 @@ export class Forwarder {
   tick(): Promise<void> {
     this.ticking ??= this.look().finally(() => (this.ticking = undefined));
     return this.ticking;
+  }
+
+  /**
+   * One stream to 127.0.0.1:<port> on a computer this app drives, for this daemon's own use
+   * (BLG-1521: SSH, local models, a desktop), not a port the computer reported. It closes when either end does.
+   */
+  async openPort(machineId: string, port: number): Promise<Duplex> {
+    if (!Number.isInteger(port) || port <= 0 || port >= 65536) throw new Error(`${port} isn’t a port`);
+    return (await this.mux(machineId)).open(port);
   }
 
   /** The tunnels link to a computer, opened when first needed and again after it drops. */

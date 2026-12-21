@@ -10,6 +10,13 @@ import { expect, test, type Page } from './fixtures.js';
 test.skip(process.env.BELUGA_DEMO_SCENE !== 'asked', 'needs BELUGA_DEMO_SCENE=asked');
 
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Sidebar' });
+
+/** The worktree the MacBook Air asked for, in bob-api: unfolded when the project is folded. */
+async function askedRow(page: Page) {
+  const row = sidebar(page).getByText('fix-login-redirect').first();
+  if (!(await row.isVisible())) await sidebar(page).getByRole('button', { name: 'bob-api' }).first().click({ position: { x: 60, y: 10 } });
+  return row;
+}
 const composer = (page: Page) => page.locator('main textarea:not(.xterm-helper-textarea)');
 const shot = (name: string): string => `../../.beluga/scratch/asked-work/${name}`;
 
@@ -27,11 +34,11 @@ test('asked work is watch-only here until Take Over Here', async ({ page }) => {
   test.setTimeout(90_000);
   await page.goto('/');
   await expect(sidebar(page)).toBeVisible();
-  const section = sidebar(page).getByRole('region', { name: 'For Your Other Devices' }).or(sidebar(page).locator('section', { hasText: 'For Your Other Devices' })).first();
-  await expect(section).toBeVisible({ timeout: 30_000 });
-  // Its second line (drawn from data-second) says who asked.
-  await expect(section.locator('[data-second*="For MacBook Air"]')).toHaveCount(1);
-  await section.getByText('fix-login-redirect').first().click();
+  // It sits in its project, its row marked with who asked.
+  const row = await askedRow(page);
+  const mark = sidebar(page).getByLabel('For MacBook Air');
+  await expect(mark).toBeVisible({ timeout: 30_000 });
+  await row.click();
 
   const strip = page.getByRole('status', { name: 'Work for MacBook Air' });
   await expect(strip).toBeVisible();
@@ -46,6 +53,7 @@ test('asked work is watch-only here until Take Over Here', async ({ page }) => {
   await expect(strip).toHaveCount(0);
   await expect(composer(page).last()).toBeVisible();
   await expect(page.locator('header').getByText('For MacBook Air')).toHaveCount(0);
-  await expect(sidebar(page).getByText('For Your Other Devices')).toHaveCount(0);
+  await expect(mark).toHaveCount(0);
+  await expect(row).toBeVisible();
   await both(page, 'taken-over');
 });

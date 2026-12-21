@@ -120,6 +120,8 @@ describe('the commands', () => {
     const wrong = await f.run('nope');
     expect(wrong.code).toBe(1);
     expect((await f.run('--help')).code).toBe(0);
+    expect((await f.run('-h')).code).toBe(0);
+    expect((await f.run('start', '--help')).code).toBe(0);
   });
 });
 

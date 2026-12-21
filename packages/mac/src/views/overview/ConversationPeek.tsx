@@ -6,7 +6,9 @@ import { Icon } from '../../components/Icon.js';
 import { ProjectIcon } from '../../components/ProjectIcon.js';
 import { Empty, cx } from '../../components/ui.js';
 import { useApi } from '../../lib/beluga.js';
-import { useFamilyNotice } from '../../dialogs/native/FamilyNotice.js';
+import { useDeletePlans, useFamilyNotice } from '../../dialogs/native/FamilyNotice.js';
+import { count } from '../../dialogs/native/pick.js';
+import m from '../../dialogs/native/menus.module.css';
 import type { OverviewItem } from './overview-model.js';
 import f from '../../components/form.module.css';
 import s from './peek.module.css';
@@ -96,6 +98,11 @@ export function DeleteArchivedAlert({ item, onCancel, onDelete }: { item: Overvi
   const w = item.ws;
   const family = useFamilyNotice(w.id, 'delete');
   const branch = w.kind === 'worktree' && w.branch && !w.external;
+  // A Plastic task's branch stays with what is checked in: what goes is the task that would merge it (B2-85).
+  const plastic = Boolean(branch && w.plasticTask && !w.plasticTask.pendingMode);
+  const { plans, done } = useDeletePlans(plastic ? [w.id] : []);
+  const found = plans.get(w.id);
+  const lose = found && found !== 'unknown' ? found : undefined;
   return (
     <Alert
       icon="alert"
@@ -104,7 +111,17 @@ export function DeleteArchivedAlert({ item, onCancel, onDelete }: { item: Overvi
       message={
         <>
           <p>
-            {branch ? (
+            {plastic ? (
+              lose ? (
+                <>
+                  <strong>{count(lose.unpushed, 'changeset')}</strong> on <code>{lose.branch}</code> {lose.unpushed === 1 ? 'isn’t' : 'aren’t'} merged into <code>{lose.into}</code>. {lose.unpushed === 1 ? 'It stays' : 'They stay'} on the branch in Plastic. Deleting loses the task and the conversation.
+                </>
+              ) : (
+                <>
+                  This deletes the task and the conversation. What is checked in on <code>{w.branch}</code> stays on Plastic.
+                </>
+              )
+            ) : branch ? (
               <>
                 This deletes its branch <code>{w.branch}</code> and the conversation. Commits that aren’t on another branch are lost.
               </>
@@ -112,10 +129,18 @@ export function DeleteArchivedAlert({ item, onCancel, onDelete }: { item: Overvi
               'This deletes the conversation and removes it from Beluga.'
             )}
           </p>
+          {lose?.subjects.length ? (
+            <ul className={m.subjects}>
+              {lose.subjects.map((subject, i) => (
+                <li key={i}>{subject}</li>
+              ))}
+            </ul>
+          ) : null}
           <p>You can’t undo this.</p>
+          {plastic && !done ? <p className={m.muted}>Checking for changesets that aren’t merged…</p> : null}
         </>
       }
-      confirm={{ label: family.loses ? 'Delete Anyway' : 'Delete', destructive: true, disabled: !family.checked, onClick: () => onDelete(family.told) }}
+      confirm={{ label: family.loses || lose ? 'Delete Anyway' : 'Delete', destructive: true, disabled: !family.checked || (plastic && !done), onClick: () => onDelete(family.told) }}
       onCancel={onCancel}
     >
       {family.box}

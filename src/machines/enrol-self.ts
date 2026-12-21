@@ -1,17 +1,18 @@
 import path from 'node:path';
+import { parkIdentity } from './identity-park.js';
 import { z } from 'zod';
 import { hex, kindOf, newSeed } from '../companion/device-crypto.js';
 import { deviceId } from '../companion/devices.js';
 import { companionKeyPair } from '../companion/host.js';
 import type { DeviceCert, DeviceSetSync } from '../companion/protocol.js';
-import { type Identity, generateIdentity, saveIdentity } from '../net/crypto.js';
+import { type Identity, saveIdentity } from '../net/crypto.js';
 import { readJson, writeJson } from '../net/mesh/files.js';
-import { whereabouts, writeAlwaysOn } from './always-on-state.js';
 import { MachineBook } from './book.js';
 import { DeviceSet } from './controllers.js';
 import { loadDeviceKeys } from './device-key.js';
-import { IDENTITY_FILE, STANDBY_IDENTITY, readIdentityFile } from './identity-load.js';
+import { BEFORE_ENROL_IDENTITY, IDENTITY_FILE, STANDBY_IDENTITY, readIdentityFile } from './identity-load.js';
 import { TAKEOVER_MS, type Lease } from './lease.js';
+import { WHERE_KEEP_MS, type Where } from './where.js';
 import type { MachinePlatform } from './machines.js';
 
 /**
@@ -24,11 +25,11 @@ import type { MachinePlatform } from './machines.js';
  *  2. Your identity signs a peer certificate for it, and the set is signed again with it. The install
  *     it was copied from is signed in as a peer too (it was an app), so the two drive each other.
  *  3. The install it was copied from goes in this one's book at the address this one had, so the
- *     first sync reaches it and it lists this one back (the sync's `reach`). Without a copy, the
- *     lease names the holder and where it is dialed.
- *  4. Your identity stays here as the standby copy. When another install holds a fresh lease (or,
- *     with no lease, another app of yours may run your network), this one never goes on the
- *     friends network itself: it shows yours through that one, as an app does with its Always On.
+ *     first sync reaches it and it lists this one back (the sync's `reach`). Without a copy, an
+ *     older Beluga's lease (lease.ts) may name a computer of yours and where it is dialed.
+ *  4. Your identity is this install's own from now on (identity.json, and the copy kept beside it):
+ *     it runs your friends network as one more of your computers, at its own address (BLG-1486).
+ *     The first sync with another computer of yours hands each the other's address on the network.
  *
  * Doing it twice changes nothing: `self-enrol.json` says which device key it made, on which hardware.
  */
@@ -52,7 +53,9 @@ export interface EnrolSelfOptions {
   readonly hardware?: string;
   /** The set your other devices have (an account file's), merged first. */
   readonly devset?: Pick<DeviceSetSync, 'roster' | 'forgotten'>;
-  /** The lease as it stands (lease.ts), read with your identity; undefined when nobody holds one. */
+  /** Where a computer of yours said it is dialed (where.ts), read with your identity. */
+  readonly where?: () => Promise<Where | undefined>;
+  /** An older Beluga's lease as it stands (lease.ts), read with your identity: where a computer of yours is dialed. */
   readonly lease?: () => Promise<Lease | undefined>;
   readonly now?: () => number;
   readonly log?: (line: string) => void;
@@ -65,8 +68,8 @@ export interface EnrolSelfResult {
   readonly cert: DeviceCert;
   /** False when it was already enrolled here: nothing was written. */
   readonly changed: boolean;
-  /** Where your friends network runs: here, or on the device named. */
-  readonly network: 'here' | { readonly id: string; readonly name: string };
+  /** Another computer of yours it knows to reach first (the one it was copied from, or the lease's), if any. */
+  readonly next?: { readonly id: string; readonly name: string };
 }
 
 /** Make this install a peer of your devices (see the top of the file). */
@@ -82,6 +85,9 @@ export async function enrolSelf(opts: EnrolSelfOptions): Promise<EnrolSelfResult
   if (before.owner().peerId !== identity.peerId || (roster && roster.owner !== identity.peerId)) throw new Error('This Beluga is a computer of someone else’s devices: it can’t become one of yours');
   const was = before.self();
   const oldAddress = hex((await companionKeyPair(identity, path.join(dir, COMPANION_SEED))).publicKey);
+
+  // 0. This computer's own identity, with its friends, kept before yours takes its place (BLG-1477).
+  parkIdentity(dir, identity.peerId);
 
   // 1. Its own keys and address.
   writeJson(path.join(dir, DEVICE_KEY), { v: 1, seed: hex(newSeed()) });
@@ -103,37 +109,23 @@ export async function enrolSelf(opts: EnrolSelfOptions): Promise<EnrolSelfResult
   const lease = await opts.lease?.().catch(() => undefined);
   const fresh = lease && now() - lease.at < TAKEOVER_MS && lease.holder !== deviceId(cert) ? lease : undefined;
   const holder = fresh ? set.devices().find((c) => deviceId(c) === fresh.holder) : undefined;
+  // Nothing copied and no older Beluga's lease: the computer of yours that last said where it is dialed (where.ts).
+  const where = !origin && !holder ? await opts.where?.().catch(() => undefined) : undefined;
+  const there = where && now() - where.at < WHERE_KEEP_MS ? set.devices().find((c) => deviceId(c) === where.holder && c.device !== cert.device && kindOf(c) !== 'phone') : undefined;
+  if (there && where && !book.get(deviceId(there))) book.add({ cert: there, address: where.address, relays: where.relays, name: where.name, pairedAt: now(), lastSeen: now(), introduce: true });
   if (holder && fresh?.address && !book.get(deviceId(holder))) book.add({ cert: holder, address: fresh.address, relays: [], name: fresh.name, pairedAt: now(), lastSeen: now(), introduce: true });
 
-  // 4. Your identity as the standby copy; the network stays where it runs.
+  // 4. Your identity is this install's: identity.json (one that was another stays beside it), and the copy kept as ever.
   saveIdentity(path.join(dir, STANDBY_IDENTITY), identity);
-  const elsewhere = fresh ? { id: fresh.holder, name: fresh.name } : lease ? undefined : runsElsewhere(set, cert, origin);
-  if (elsewhere) {
-    writeAlwaysOn(dir, { v: 1, at: elsewhere, since: now() });
-    // This install's own key while your network runs elsewhere (as after a handover): your identity stays the standby copy.
-    saveIdentity(path.join(dir, IDENTITY_FILE), generateIdentity());
-  } else {
-    // You on the network from here: identity.json is yours (one that was another stays beside it).
-    const file = path.join(dir, IDENTITY_FILE);
-    const current = readIdentityFile(file);
-    if (current && current.peerId !== identity.peerId) saveIdentity(path.join(dir, 'identity-before-enrol.json'), current);
-    if (current?.peerId !== identity.peerId) saveIdentity(file, identity);
-  }
+  const file = path.join(dir, IDENTITY_FILE);
+  const current = readIdentityFile(file);
+  if (current && current.peerId !== identity.peerId) saveIdentity(path.join(dir, BEFORE_ENROL_IDENTITY), current);
+  if (current?.peerId !== identity.peerId) saveIdentity(file, identity);
+  const next = origin ? { id: deviceId(origin), name: origin.name } : holder ? { id: deviceId(holder), name: fresh!.name } : there ? { id: deviceId(there), name: where!.name } : undefined;
 
   writeJson(path.join(dir, ENROL_FILE), { v: 1, device: cert.device, ...(opts.hardware ? { hardware: opts.hardware } : {}), at: now() } satisfies z.infer<typeof Enrolled>);
-  opts.log?.(`enrol: this Beluga is now ${cert.name}, a device of yours${elsewhere ? `; your network stays on ${elsewhere.name}` : ''}`);
-  return { device: deviceId(cert), address, cert, changed: true, network: elsewhere ?? 'here' };
-}
-
-/**
- * With no lease at all, where your network may run now: the device this install was copied from,
- * else the newest other app of yours; none, and it's here.
- */
-function runsElsewhere(set: DeviceSet, self: DeviceCert, origin: DeviceCert | undefined): { id: string; name: string } | undefined {
-  if (origin) return { id: deviceId(origin), name: origin.name };
-  const apps = set.devices().filter((c) => c.device !== self.device && (kindOf(c) === 'app' || kindOf(c) === 'peer'));
-  const newest = [...apps].sort((a, b) => b.issuedAt - a.issuedAt)[0];
-  return newest ? { id: deviceId(newest), name: newest.name } : undefined;
+  opts.log?.(`enrol: this Beluga is now ${cert.name}, one more computer of yours${next ? `, next to ${next.name}` : ''}`);
+  return { device: deviceId(cert), address, cert, changed: true, ...(next ? { next } : {}) };
 }
 
 /** The device this install was, signed in again as a peer (once: one already a peer stays as it is). */
@@ -160,6 +152,5 @@ async function already(opts: EnrolSelfOptions): Promise<EnrolSelfResult | undefi
   const seed = readJson(path.join(opts.dir, COMPANION_SEED)) as { seed?: unknown } | undefined;
   if (typeof seed?.seed !== 'string') return undefined;
   const address = hex((await companionKeyPair(opts.identity, path.join(opts.dir, COMPANION_SEED))).publicKey);
-  const w = whereabouts(opts.dir);
-  return { device: deviceId(self), address, cert: self, changed: false, network: w.here ? 'here' : { id: w.id, name: w.name } };
+  return { device: deviceId(self), address, cert: self, changed: false };
 }

@@ -442,12 +442,22 @@ export function useAttachments({ channel, box, text, setText, chipLinks, finderD
     } catch (err) {
       return toast(client, `Couldn't add what you dropped: ${errorText(err)}`, 'error');
     }
-    // A folder goes by its location, which means nothing on that computer: it stays here.
-    const dropped = droppedFiles(infos, { folders: false });
-    const picked = dropped.files;
+    await sendInfos(there, infos);
+  };
+
+  /** Files and folders on this Mac (dropped, or their paths pasted, BLG-1436) to computer `there`. */
+  const sendInfos = async (there: string, infos: readonly PathInfo[]): Promise<void> => {
+    const dropped = droppedFiles(infos);
     const left = leftOutWords(dropped, thisComputer());
     if (left) toast(client, left, 'warn');
-    if (!picked.length) return;
+    const picked = dropped.files.filter((f) => f.kind === 'file');
+    const folders = dropped.files.filter((f) => f.kind === 'folder');
+    if (picked.length) await sendFilesThere(there, picked);
+    for (const f of folders) await sendFolderThere(there, f);
+  };
+
+  /** Each file there, by the env send's rules; then they wait by their paths there. */
+  const sendFilesThere = async (there: string, picked: readonly PathInfo[]): Promise<void> => {
     // The env send's rules (BLG-854): keys and credential folders stay here; an env file asks first.
     let checks: readonly DropVerdict[];
     try {
@@ -458,18 +468,52 @@ export function useAttachments({ channel, box, text, setText, chipLinks, finderD
     const plan = planDrop(picked, checks);
     for (const r of plan.refused) toast(client, `${r.name} stays on ${thisComputer()}: ${r.reason}`, 'warn');
     const go = async (files: readonly PathInfo[], env: boolean): Promise<void> => {
-      const arrived = await sendFiles(
-        (machine, n, file, off) => home.call('machines.upload.send', machine, n, file, off, env ? { env: true } : undefined),
-        there,
-        files,
-        setSending,
-        (f, err) => toast(client, `Couldn't send ${f.name}: ${errorText(err)}`, 'error'),
-      );
-      if (arrived.length) await addPaths(arrived);
+      const arrived = await sendTo(there, files, env);
+      if (arrived.length) await addPaths(arrived.map(({ from: _from, ...f }) => f));
       box.current?.focus();
     };
     if (plan.send.length) await go(plan.send, false);
     if (plan.ask.length) openSheet(envAsk(plan.ask, currentMachines().find((m) => m.id === there)?.name ?? 'that computer', () => void go(plan.ask, true)));
+  };
+
+  const sendTo = (there: string, files: readonly PathInfo[], env = false) =>
+    sendFiles(
+      (machine, n, file, off) => home.call('machines.upload.send', machine, n, file, off, env ? { env: true } : undefined),
+      there,
+      files,
+      setSending,
+      (f, err) => toast(client, `Couldn't send ${f.name}: ${errorText(err)}`, 'error'),
+    );
+
+  /**
+   * A folder there (BLG-1436): this Mac walks it (keys, env files and .git stay), each file goes
+   * as a dropped one does, and that computer puts them back together as the folder; it waits as
+   * a folder chip by its path there. A computer with an older Beluga keeps them as single files.
+   */
+  const sendFolderThere = async (there: string, folder: PathInfo): Promise<void> => {
+    let walked: { readonly name: string; readonly files: readonly { readonly path: string; readonly rel: string; readonly size: number }[]; readonly left: number };
+    try {
+      walked = await home.call('machines.upload.walk', folder.path);
+    } catch (err) {
+      return toast(client, `Couldn't send ${folder.name}: ${errorText(err)}`, 'error');
+    }
+    if (walked.left) toast(client, `${walked.left === 1 ? '1 item' : `${walked.left} items`} in ${folder.name} stay on ${thisComputer()} (secrets, links, .git, node_modules)`, 'warn');
+    if (!walked.files.length) return toast(client, `${folder.name} has no files to send`, 'warn');
+    const rels = new Map(walked.files.map((f) => [f.path, f.rel] as const));
+    const arrived = await sendTo(
+      there,
+      walked.files.map((f) => ({ path: f.path, name: `${walked.name}/${f.rel}`, kind: 'file' as const, size: f.size, image: false })),
+    );
+    if (!arrived.length) return;
+    if (arrived.length < walked.files.length) toast(client, `${walked.files.length - arrived.length} of ${walked.files.length} files in ${folder.name} didn't arrive`, 'warn');
+    try {
+      const placed = await home.call('machines.upload.folder', there, walked.name, arrived.map((f) => ({ path: f.path, rel: rels.get(f.from) ?? f.name })));
+      await addPaths([{ path: placed.path, name: walked.name, kind: 'folder', size: 0, image: false }]);
+    } catch (err) {
+      toast(client, `${folder.name}'s files went one by one, not as a folder: ${errorText(err)}`, 'warn');
+      await addPaths(arrived.map(({ from: _from, ...f }) => f));
+    }
+    box.current?.focus();
   };
 
   /** Paths dropped from Finder: files go as a paste of their paths would, folders by their location. */
@@ -541,6 +585,8 @@ export function useAttachments({ channel, box, text, setText, chipLinks, finderD
       if (box.current) insertText(box.current, words, at);
     },
     chipLinks,
+    // A chat on another computer (BLG-1436): a pasted path to a file or folder here goes there, as a drop.
+    machine ? { stat: (paths) => home.call('local.statFiles', paths.slice(0, MAX_DROPPED)), take: (infos) => void sendInfos(machine, infos) } : undefined,
   );
 
   /** The waiting images by Beluga's numbers, once each is saved (rejects if one couldn't be: it's gone from the box). */

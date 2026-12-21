@@ -23,7 +23,12 @@ export interface SyncHostDeps {
   readonly settleMs?: number;
   /** The content ids of a folder's files (BLG-1373), kept per folder. */
   readonly index: (root: string) => HashIndex;
+  /** Something changed in a synced folder here, settled (your other computers that keep it catch up, BLG-1485). */
+  readonly changedHere?: (share: string) => void;
 }
+
+/** How long a listing for another computer of yours may hash for: every file gets its content id (BLG-1485). */
+export const HASH_ALL_MS = 10 * 60_000;
 
 export type HostRequest = BodyOf<'fs_tree'> | BodyOf<'fs_put'> | BodyOf<'fs_op'> | BodyOf<'fs_chunks'>;
 type Request = HostRequest;
@@ -124,6 +129,7 @@ export class SyncHost {
         const config = this.deps.shares.configs.find((c) => c.name === share);
         if (!config) return;
         void this.look(share);
+        this.deps.changedHere?.(share);
         const body = { kind: 'fs_changed' as const, share, path: rel };
         if (config.private) for (const to of config.allowed ?? []) this.deps.send(body, { to });
         else this.deps.send(body);
@@ -136,15 +142,18 @@ export class SyncHost {
     this.deps.send(await this.answer(from, body), { to: from });
   }
 
-  /** The reply to one request (exported for tests: no network needed). */
-  async answer(from: string, body: Request): Promise<Reply> {
+  /**
+   * The reply to one request (exported for tests: no network needed). `hashAll`: for another
+   * computer of yours, every file's content id, however long it takes (BLG-1485).
+   */
+  async answer(from: string, body: Request, opts: { readonly hashAll?: boolean } = {}): Promise<Reply> {
     const self = this.deps.selfId();
     const fail = (error: string): Reply => ({ kind: resultOf(body.kind), reqId: body.reqId, ok: false, error }) as Reply;
     const { shares } = this.deps;
     if (!shares.canAccess(body.share, from, self)) return fail('That folder is not shared with you');
     if (body.kind !== 'fs_tree' && !shares.canSync(body.share, from, self)) return fail('That folder is shared read-only');
     try {
-      if (body.kind === 'fs_tree') return await this.tree(from, body);
+      if (body.kind === 'fs_tree') return await this.tree(from, body, opts.hashAll === true);
       if (body.kind === 'fs_put') return await this.put(from, body);
       if (body.kind === 'fs_chunks') return await this.chunks(body);
       return await this.op(from, body);
@@ -153,12 +162,12 @@ export class SyncHost {
     }
   }
 
-  private async tree(from: string, body: BodyOf<'fs_tree'>): Promise<Reply> {
+  private async tree(from: string, body: BodyOf<'fs_tree'>, hashAll: boolean): Promise<Reply> {
     const share = this.deps.shares.find(body.share);
     if (body.sync && from !== this.deps.selfId()) this.deps.dispatch({ type: 'sync_peer_seen', share: body.share, peerId: from, at: Date.now() });
     const scan = await scanTree(share.root, MAX_TREE_ENTRIES);
     // Content ids (BLG-1373): asked for, and as far as hashing gets in time; the rest come next time.
-    const tree = body.hashes ? await this.deps.index(share.root).withIds(scan.tree) : scan.tree;
+    const tree = body.hashes ? await this.deps.index(share.root).withIds(scan.tree, hashAll ? HASH_ALL_MS : undefined) : scan.tree;
     const digest = treeDigest(tree);
     if (body.hashes) this.remember(body.share, digest, tree);
     const said = { kind: 'fs_tree_result' as const, reqId: body.reqId, ok: true, caps: [...SYNC_CAPS], digest, ...(scan.truncated ? { truncated: true } : {}) };

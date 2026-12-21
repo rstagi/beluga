@@ -86,8 +86,11 @@ export type Call = <M extends Method>(method: M, ...args: Args<M>) => Promise<Re
 /**
  * Calls whose failure the screen shows in place, so they raise no "Something went wrong" toast:
  * a picture in an answer whose file an agent has since deleted shows a placeholder, not an error.
+ * A Plastic folder's branches, before it is added and after (B2-81): with the server out of reach the row adds it on its
+ * current branch, and a branch picker lists the one it knows.
+ * A move onto a Dev Drive that is refused says why in its sheet.
  */
-const QUIET_METHODS: ReadonlySet<Method> = new Set<Method>(['files.version', 'files.readImageFile']);
+const QUIET_METHODS: ReadonlySet<Method> = new Set<Method>(['files.version', 'files.localImage', 'files.readImageFile', 'projects.plasticBranches', 'projects.moveToDevDrive']);
 
 /** Whether a failed call should say so in a toast (the screen shows the rest itself). */
 export const toastsFailure = (method: Method): boolean => !QUIET_METHODS.has(method);

@@ -1,3 +1,5 @@
+import { startsFrom } from '@beluga/shared/copy-choice.js';
+import { PLAN_LABEL } from '@beluga/core/board/labels.js';
 import { useEffect, useRef, useState } from 'react';
 import { type Issue, PRIORITY_INFO, PROVIDER_INFO, STATUS_INFO, actorName, stageName, assigneeName, boardName, boardOf, isArchived, isEpic, progressOf, isFinished, isOpen, isStartable, issueById, reposAlong, taskProof, worktreeDoing, worktreeOf } from '@beluga/core/board/model.js';
 import { findWorkspace } from '@beluga/ui/workspace-models.js';
@@ -364,6 +366,7 @@ function NextStep({ issue }: { issue: Issue }) {
   // An epic across repos (BLG-561): Start makes a worktree in each of its sub-tasks' repos too, one agent on all.
   const along = useApp((s) => reposAlong(s.board, issue).map((r) => s.projects.find((p) => p.id === r)?.name ?? r).join('\u0000'));
   const repo = useApp((s) => s.projects.find((p) => p.id === issue.projectId)?.name ?? 'its repo');
+  const from = useApp((s) => startsFrom(s.projects.find((p) => p.id === issue.projectId)));
   const others = along ? along.split('\u0000') : [];
   // One click: a new worktree named after it, In Progress, its agent on it with its brief, and you there (BLG-55).
   // Start with… (BLG-506): another agent, this start only. Or planning first: Plan First, Advanced Planning.
@@ -396,8 +399,8 @@ function NextStep({ issue }: { issue: Issue }) {
             {writing
               ? 'You can start it once its brief is written'
               : others.length
-              ? `A worktree in ${[repo, ...others].slice(0, -1).join(', ')} and ${others.at(-1)} from the latest origin, with ${who} working on ${issue.key} across them`
-              : `A new worktree from the latest origin, with ${who} working on ${issue.key}${issue.brief.goal ? ' from this brief' : ''}`}
+              ? `A worktree in ${[repo, ...others].slice(0, -1).join(', ')} and ${others.at(-1)} ${from}, with ${who} working on ${issue.key} across them`
+              : `A new worktree ${from}, with ${who} working on ${issue.key}${issue.brief.goal ? ' from this brief' : ''}`}
           </span>
         </>
       )}
@@ -523,7 +526,7 @@ function Properties({ issue }: { issue: Issue }) {
       <Prop label="Labels">
         <div className={t.propLabels}>
           {issue.labels.map((l) => (
-            <LabelChip key={l} label={l} projectId={boardOf(issue)} onRemove={() => void act(() => api.update(issue.id, { labels: issue.labels.filter((x) => x !== l) }))} />
+            <LabelChip key={l} label={l} projectId={boardOf(issue)} {...(l === PLAN_LABEL.name ? {} : { onRemove: () => void act(() => api.update(issue.id, { labels: issue.labels.filter((x) => x !== l) })) })} />
           ))}
           <LabelsPicker issue={issue} align="end">
             <button type="button" className={cx(t.propValue, t.propAdd)}>

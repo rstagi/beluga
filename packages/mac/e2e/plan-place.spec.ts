@@ -1,4 +1,4 @@
-import { openWork } from './helpers.js';
+import { openWork, showChats } from './helpers.js';
 import { expect, test, type Page } from './fixtures.js';
 
 /**
@@ -18,6 +18,7 @@ const bobApi = (page: Page) => sidebar(page).getByRole('button', { name: 'bob-ap
 
 /** Another chat (a worktree of bob-api), where the panel is shown or hidden for the window. */
 async function elsewhere(page: Page): Promise<void> {
+  await showChats(page);
   const row = sidebar(page).getByRole('button', { name: 'add-auth', exact: true });
   if (!(await row.isVisible())) await bobApi(page).click({ position: { x: 60, y: 10 } });
   await row.click();
@@ -25,14 +26,14 @@ async function elsewhere(page: Page): Promise<void> {
 }
 
 async function setPanel(page: Page, open: boolean): Promise<void> {
-  if ((await aside(page).getAttribute('aria-hidden')) === String(open)) await page.keyboard.press('Meta+Alt+0');
+  if ((await aside(page).getAttribute('aria-hidden')) === String(open)) await page.keyboard.press('ControlOrMeta+Alt+0');
   await expect(aside(page)).toHaveAttribute('aria-hidden', String(!open));
 }
 
 test('a plan reopens from its row the way you last saw it in the chats, and from Work always on its page', async ({ page }) => {
   await page.goto('/');
   await expect(sidebar(page)).toBeVisible();
-  await page.keyboard.press('Meta+,');
+  await page.keyboard.press('ControlOrMeta+,');
   await page.getByRole('button', { name: 'Agent', exact: true }).click();
   const toggle = page.getByRole('switch', { name: 'Chat plans' });
   if ((await toggle.getAttribute('aria-checked')) !== 'true') await toggle.click();
@@ -57,7 +58,7 @@ test('a plan reopens from its row the way you last saw it in the chats, and from
   // Full size, then Back to the chat (its Plan tab): the row still opens the whole plan (BLG-1270).
   await panel(page).getByRole('button', { name: 'Open the Whole Plan' }).click();
   await expect(wholePlan(page)).toBeVisible();
-  await page.keyboard.press('Meta+[');
+  await page.keyboard.press('ControlOrMeta+[');
   await expect(planTab(page)).toHaveAttribute('aria-selected', 'true');
   await expect(wholePlan(page)).toHaveCount(0);
   await row.click();

@@ -1,25 +1,22 @@
-/* The Files page (BLG-1313): places and shares on the left, a folder in the middle, the open file on the right. */
+/* The Files page (BLG-1313): a folder, and the open file on its right. Places and shares are the sidebar's Files mode (FilesSidebar). */
 .page {
   flex: 1;
   min-height: 0;
   display: flex;
 }
 
-/* ---- the left column: places, your shares, friends' shares */
+/* ---- the sidebar in Files mode: places, your shares, friends' shares */
 .side {
-  width: 232px;
-  flex: none;
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 0.5px solid var(--hairline);
-  background: var(--bg-sunken);
 }
 .sideScroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 8px 12px;
+  padding: 0 8px 12px;
 }
 .sideTitle {
   padding: 12px 8px 4px;

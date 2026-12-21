@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { agentLabel } from '../../shared/agent-label.js';
 import type { AgentRef } from '../../protocol.js';
@@ -17,7 +18,8 @@ import { ChatClaude } from './claude.js';
 import { ChatFiles } from './files.js';
 import { retireMainChannel } from './main-channel.js';
 import { AnswerRequests } from './requests.js';
-import { localMentions } from '../team/mentions.js';
+import { localMentions, sharedProjects } from '../team/mentions.js';
+import { namedTasks } from './named-tasks.js';
 import { chatNotesOf } from '../calls/launch.js';
 
 /**
@@ -56,6 +58,14 @@ export interface ChatHost {
 export function startChat(opts: { mesh: Mesh; store: Store; session?: Session; dir: string; loadMain?: () => string | undefined; clearMain?: () => void }): Chat {
   const { mesh, store, session } = opts;
   const files = new ChatFiles({ mesh, dir: path.join(opts.dir, 'chat-files'), onState: (patch) => store.dispatch({ type: 'net_files', files: patch }) });
+  // A message that goes to a mailbox carries its files in sealed pieces, and one that comes from one leaves them here (BLG-1565).
+  mesh.setMailFiles({
+    read: async (sha) => {
+      const where = files.store.pathOf(sha);
+      return where ? readFile(where) : undefined;
+    },
+    keep: (_from, sha, bytes) => void files.store.addData(`file-${sha.slice(0, 12)}`, bytes).catch(() => undefined),
+  });
   const nameOf = (peerId: string): string => (peerId === mesh.peerId ? (mesh.summary().self?.name ?? 'you') : mesh.nameFor(peerId));
   const claude = new ChatClaude({
     mesh,
@@ -70,6 +80,17 @@ export function startChat(opts: { mesh: Mesh; store: Store; session?: Session; d
     model: () => store.getState().prefs.model,
     ...(session ? { agent: () => session.agentRef } : {}),
     localize: (text) => localMentions(text, store.getState().board.issues),
+    // A friend naming a task they know (BLG-1454): your Claude reads it, and a request about it runs in its repo.
+    namedTasks: (text, peers) => {
+      const st = store.getState();
+      return namedTasks(text, {
+        issues: st.board.issues,
+        peers,
+        shared: sharedProjects(st.team, peers),
+        projectName: (id) => st.projects.find((p) => p.id === id && p.root)?.name,
+        owner: st.self?.name ?? mesh.summary().self?.name ?? 'the owner',
+      });
+    },
     ...(session ? { notes: (conversation: string) => chatNotesOf(session, conversation) } : {}),
     handledFile: path.join(opts.dir, 'chat-claude.json'),
     onLive: (conversation, id, state, agent, progress) => store.dispatch({ type: 'net_live', conversation, state, live: { peerId: mesh.peerId, name: nameOf(mesh.peerId), for: id, since: Date.now(), agent, ...progress } }),

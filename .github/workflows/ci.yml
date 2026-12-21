@@ -41,6 +41,19 @@ jobs:
         if: matrix.shard == '1/2'
       - run: npm test -- --shard=${{ matrix.shard }}
 
+  # The lines a PR adds name the computer it runs on, never "this Mac" (#895). Old lines don't count.
+  wording:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/check-computer-wording.mjs "origin/${{ github.base_ref }}"
+
   # Whether a PR changes how the tests run, so macOS and Windows test it too.
   scope:
     runs-on: ubuntu-latest

@@ -7,9 +7,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 // Never read the developer's real ~/.claude: a fake Claude Code home for this file.
 const CLAUDE_HOME = mkdtempSync(path.join(os.tmpdir(), 'beluga-claude-home-'));
 process.env.CLAUDE_CONFIG_DIR = CLAUDE_HOME;
+// Nor ~/.codex or ~/.gemini (BLG-1597).
+const CODEX_HOME = mkdtempSync(path.join(os.tmpdir(), 'beluga-codex-home-'));
+process.env.CODEX_HOME = CODEX_HOME;
+process.env.GEMINI_CLI_HOME = mkdtempSync(path.join(os.tmpdir(), 'beluga-gemini-home-'));
 
 const { conversationsUnder, encodeProjectDir, findConversation } = await import('../src/agent/runtime/claude/claude-sessions.js');
-const { otherTools } = await import('../src/agent/other-tools.js');
+const { otherToolsFor } = await import('../src/agent/other-tools.js');
+const otherTools = otherToolsFor(false);
 const { Session } = await import('../src/core/session.js');
 const { ShareService } = await import('../src/core/shares.js');
 const { Store, initialState } = await import('../src/core/store.js');
@@ -197,5 +202,70 @@ describe('continuing an outside conversation in a worktree', () => {
     kay.workspaces.rememberSession(id, ours);
     const listed = await kay.session.workspaces!.outsideConversations(project.id);
     expect(listed.conversations.map((c) => c.sessionId)).toEqual([theirs]);
+  });
+
+  it('brings a Claude Code conversation in as a chat that branches it, leaving the original alone', { timeout: 20_000 }, async () => {
+    const dir = repo();
+    const sessionId = writeSession(dir, 'Why is the build slow?', { answer: 'The cache is off.' });
+    const original = path.join(CLAUDE_HOME, 'projects', encodeProjectDir(dir), `${sessionId}.jsonl`);
+    const before = readFileSync(original, 'utf8');
+    const kay = await solo(dir);
+    const ctl = kay.session.workspaces!;
+    const project = kay.workspaces.list.find((p) => p.root)!;
+    const id = await ctl.importChat(project.id, 'claude', undefined, sessionId);
+    const ws = kay.workspaces.find(id!)!;
+    expect(ws).toMatchObject({ kind: 'chat', path: dir, importedSession: sessionId, forkFromSession: sessionId });
+    expect(ws.sessionId).toBeUndefined();
+    const said = kay.state().log.filter((l) => l.channel === `ws:${id}`).map((l) => ('text' in l ? l.text : ''));
+    expect(said).toEqual(expect.arrayContaining(['Why is the build slow?', 'The cache is off.']));
+    kay.session.askOwnClaude('Turn it on', `ws:${id}`);
+    await waitFor(() => kay.runs.length === 1, 4000);
+    expect(kay.runs[0]!.place).toMatchObject({ resume: sessionId, forkSession: true });
+    expect(readFileSync(original, 'utf8')).toBe(before);
+    // Brought in already: listed with its chat, and bringing it again opens that chat.
+    expect((await ctl.outsideConversations(project.id)).conversations).toEqual([expect.objectContaining({ sessionId, wsId: id })]);
+    expect(await ctl.importChat(project.id, 'claude', undefined, sessionId)).toBe(id);
+  });
+
+  it('brings a Codex conversation in as a chat on Codex, in the same thread', { timeout: 20_000 }, async () => {
+    const dir = repo();
+    const day = path.join(CODEX_HOME, 'sessions', '2026', '11', '01');
+    mkdirSync(day, { recursive: true });
+    const row = (type: string, payload: Record<string, unknown>) => JSON.stringify({ timestamp: '2026-11-01T10:00:00Z', type, payload });
+    writeFileSync(path.join(day, 'rollout-2026-11-01T10-00-00-th-1.jsonl'), [row('session_meta', { id: 'th-1', cwd: dir, originator: 'codex_cli_rs' }), row('event_msg', { type: 'user_message', message: 'Add dark mode' }), row('event_msg', { type: 'agent_message', message: 'Added it.' })].join('\n') + '\n');
+    const kay = await solo(dir);
+    const ctl = kay.session.workspaces!;
+    const project = kay.workspaces.list.find((p) => p.root)!;
+    expect((await ctl.outsideConversations(project.id, undefined, 'codex')).conversations.map((c) => c.title)).toEqual(['Add dark mode']);
+    const id = await ctl.importChat(project.id, 'codex', undefined, 'th-1');
+    expect(kay.workspaces.find(id!)).toMatchObject({ kind: 'chat', importedSession: 'th-1', sessionId: 'th-1', sessionRuntime: 'codex', agent: { runtime: 'codex' } });
+    const said = kay.state().log.filter((l) => l.channel === `ws:${id}`).map((l) => ('text' in l ? l.text : ''));
+    expect(said).toEqual(expect.arrayContaining(['Add dark mode', 'Added it.']));
+  });
+
+  it('brings an export’s conversations in as chats your agent reads with your next message', { timeout: 20_000 }, async () => {
+    const dir = repo();
+    const file = path.join(base, 'conversations.json');
+    const msg = (role: string, text: string) => ({ author: { role }, content: { content_type: 'text', parts: [text] }, create_time: 1_790_000_000 });
+    writeFileSync(
+      file,
+      JSON.stringify([
+        { conversation_id: 'g1', title: 'Regex help', update_time: 1_790_000_100, current_node: 'b', mapping: { a: { parent: null, message: msg('user', 'Match emails') }, b: { parent: 'a', message: msg('assistant', 'Use this pattern.') } } },
+        { conversation_id: 'g2', title: 'Dinner', update_time: 1_790_000_000, current_node: 'a', mapping: { a: { parent: null, message: msg('user', 'Plan dinner') } } },
+      ]),
+    );
+    const kay = await solo(dir);
+    const ctl = kay.session.workspaces!;
+    const project = kay.workspaces.list.find((p) => p.root)!;
+    expect(await ctl.exportConversations(file)).toMatchObject({ app: 'chatgpt', conversations: [{ id: 'g1', title: 'Regex help', messageCount: 2 }, { id: 'g2' }] });
+    const id = await ctl.importChat(project.id, 'export', file, 'g1');
+    expect(kay.workspaces.find(id!)).toMatchObject({ kind: 'chat', importedSession: 'export-chatgpt:g1', carryFrom: 'ChatGPT' });
+    kay.session.askOwnClaude('Now for phone numbers', `ws:${id}`);
+    await waitFor(() => kay.runs.length === 1, 4000);
+    expect(kay.runs[0]!.prompt).toContain('Match emails');
+    expect(kay.runs[0]!.prompt).toContain('Use this pattern.');
+    // Bring In All: the one left comes in, the one brought in already stays as it was.
+    expect(await ctl.importAll(project.id, 'export', file)).toEqual({ brought: 1, already: 1, failed: 0 });
+    expect((await ctl.exportConversations(file)).conversations.every((c) => c.wsId)).toBe(true);
   });
 });

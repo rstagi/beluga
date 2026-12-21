@@ -57,7 +57,6 @@ test('Plan Settings: mix the agents of a plan already made, and when its tests r
   await sheet.screenshot({ path: path.join(SHOTS, 'plan-settings-en.png') });
   await sheet.getByRole('button', { name: 'Save' }).click();
   await expect(sheet).toHaveCount(0);
-  await expect(page.getByRole('status').filter({ hasText: 'Plan settings saved' })).toBeVisible();
 
   // Open again, after the window loads again (what the daemon keeps, not the page): mixed, both kept.
   await openPlan(page);

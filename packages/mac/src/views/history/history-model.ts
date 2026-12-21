@@ -1,4 +1,4 @@
-import type { CommitRef } from '../../../../../src/workspaces/history.js';
+import type { CommitInfo, CommitRef } from '../../../../../src/workspaces/history.js';
 
 /**
  * History's words and pieces, without React: avatars (initials and a color per person; no
@@ -104,3 +104,15 @@ export const plural = (n: number, word: string): string => `${n} ${word}${n === 
 
 /** A GitHub page for one commit, from the repository's page. */
 export const commitPage = (repoUrl: string, hash: string): string => `${repoUrl.replace(/\/+$/, '')}/commit/${hash}`;
+
+/**
+ * Where the "Not pushed" line goes: the index of the first row below it (the row after the last
+ * commit not on the upstream yet). Unset: nothing is ahead, or no row follows the unpushed ones.
+ */
+export function unpushedLine(commits: readonly Pick<CommitInfo, 'outgoing'>[]): number | undefined {
+  let last = -1;
+  commits.forEach((c, i) => {
+    if (c.outgoing) last = i;
+  });
+  return last >= 0 && last + 1 < commits.length ? last + 1 : undefined;
+}

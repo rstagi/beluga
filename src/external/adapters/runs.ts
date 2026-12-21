@@ -9,12 +9,13 @@ import type { GrantStore } from '../ports/grant-store.js';
  * Who stands behind an `ext:` requester, read from the grant book each time. Nothing is held, so a
  * revoke or a suspension counts at the run's next step. A level its route can't hold is refused.
  */
-export function grantLookup(grants: Pick<GrantStore, 'list'>, now: () => number): ExternalLookup {
+export function grantLookup(grants: Pick<GrantStore, 'list'>, now: () => number, paused: () => boolean = () => false): ExternalLookup {
   return (requester) => {
     if (!isExternalRequester(requester)) return undefined;
     const grant = grants.list().find((g) => externalRequester(g.id) === requester);
     if (!grant || isExpired(grant, now())) return undefined;
-    return { name: grant.name, level: canHold(grant.route, grant.level, grant.allowRemoteFull) && grant.suspendedAt === undefined ? grant.level : 'blocked' };
+    // While paused too: a call let in before the pause must not start its run after the pause stopped the others (B2-131).
+    return { name: grant.name, level: canHold(grant.route, grant.level, grant.allowRemoteFull) && grant.suspendedAt === undefined && !paused() ? grant.level : 'blocked' };
   };
 }
 

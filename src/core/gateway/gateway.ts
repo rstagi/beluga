@@ -10,11 +10,13 @@ import { type Capabilities, Decision, type DecisionInput, type Rule, offersFor, 
 import { type Outgoing, TaskBook } from './book.js';
 import type { SystemPort } from './device.js';
 import { type GatewayState, type PeerCard, ROOM_CHANNEL, type TaskFile, type TaskView, inRoom, isFinal } from './model.js';
-import { type DialogueEnvelope, type Expects, type GatewayMsg, MAX_QUESTIONS, MAX_REQUEST_SUMMARY, type Need, type PeerCardMsg, type TaskKind, type TaskQuestion, type TaskResult, type TaskUpdate } from './protocol.js';
+import { type DialogueEnvelope, type Expects, type GatewayMsg, MAX_QUESTIONS, MAX_REQUEST_SUMMARY, MAX_SUMMARY, type Need, type PeerCardMsg, type TaskKind, type TaskQuestion, type TaskResult, type TaskUpdate } from './protocol.js';
 import { describeForClaude, oneLine, questionPrompt, resumePrompt } from './result.js';
 import { RuleBook, type RuleInput } from './rule-book.js';
 import { validate } from './schema.js';
-import { type ApproveOpts, type Pending, type ServeContext, type ServeShell, TaskServer, defaultScratch } from './serve.js';
+import { type ApproveOpts, type Pending, type ServeContext, type ServeShell, type ShellReply, TaskServer, codeBlock, defaultScratch } from './serve.js';
+import { DEVICE_PREFIX, type DeviceJob, type DevicePort, type OwnDevice, isDevicePeer } from './devices.js';
+import { resolveChat } from '../chat-links/resolve.js';
 import { isSecretPath } from '../shares.js';
 import { type Fetched, type Wanted, PieceAsker, mergeFiles, wantedFiles } from './transfer.js';
 import path from 'node:path';
@@ -26,6 +28,7 @@ import { type Feature, cannotTake, featureForTask, shortVersion } from '../../ne
 import { THIS_COMPUTER, YOUR_COMPUTER } from '../../shared/assistant.js';
 import { failureText } from '../../shared/run-failure.js';
 import { SKIPPED_ANSWER } from '../../shared/question-group.js';
+import type { OwnAsks } from './own-asks.js';
 
 /**
  * The gateway: tasks between Claudes. Your Claude (or you) asks a friend's Claude to do
@@ -87,6 +90,10 @@ export interface GatewayDeps {
   /** How long a "Ask Alice's Claude?" card waits for you (default 10 minutes). */
   readonly confirmTimeoutMs?: number;
   readonly now?: () => number;
+  /** Your own devices (BLG-1414): run_on and get_file reach them by name, as you. */
+  readonly devices?: () => DevicePort | undefined;
+  /** This computer's name, as your other devices show it (a job there says where it came from). */
+  readonly deviceName?: () => string;
 }
 
 /** What your Claude (or you) asks for. */
@@ -135,7 +142,11 @@ export interface GatewayDialogues {
 export interface Candidate {
   readonly name: string;
   readonly peerId: string;
-  readonly via: 'friend' | 'room' | 'friend+room';
+  readonly via: 'friend' | 'room' | 'friend+room' | 'device';
+  /** One of your own devices (BLG-1414): run_on and get_file reach it as you. */
+  readonly yours?: true;
+  /** Why it can't take a command or a file now (your devices only). */
+  readonly cannot?: string;
   readonly online: boolean;
   readonly status?: string;
   /** Your trust in them. */
@@ -171,7 +182,7 @@ const SLEPT_MS = 6 * TICK_MS;
 const DEFAULT_CONFIRM_MS = 10 * 60_000;
 const MAX_STEPS = 12;
 /** Requests one conversation's Claude may send the same person in a while (BLG-427: no asking on and on). */
-const MAX_AGENT_ASKS = 3;
+export const MAX_AGENT_ASKS = 30;
 const AGENT_ASKS_WINDOW_MS = 10 * 60_000;
 
 const taskId = (): string => `t_${randomBytes(9).toString('base64url')}`;
@@ -191,11 +202,14 @@ export class Gateway {
   private readonly fetching = new Map<string, { ids: string[]; ask: AbortController }>();
   /** Files you offered someone, being fetched now: their progress on your side. */
   private readonly outgoing = new Map<string, OutHandle>();
+  /** Commands and files on your own devices now (BLG-1414), to stop on cancel. */
+  private readonly deviceRuns = new Map<string, AbortController>();
   /** Tasks whose open question waits for your Claude's current run there to end. */
   private readonly toAsk = new Set<string>();
   /** Questions already handed to your Claude (so the same one doesn't start two turns). */
   private readonly toldQuestion = new Map<string, string>();
   private mesh: MeshNode | undefined;
+  private own: OwnAsks | undefined;
   private readonly meshOff: Array<() => void> = [];
   private readonly waiters = new Map<string, Set<() => void>>();
   private readonly confirmTimers = new Map<string, NodeJS.Timeout>();
@@ -293,6 +307,7 @@ export class Gateway {
     for (const t of this.book.all()) {
       // And the friend who asked hears it, or their copy would wait on "working" for good.
       if (t.direction === 'received' && !isFinal(t.state)) this.server.sendResult(this.put({ ...t, state: 'failed', result: { status: 'failed', summary: 'Beluga quit before it finished', files: [], log: t.steps }, endedAt: this.now(), updatedAt: this.now() }), { status: 'failed', summary: 'Beluga quit before it finished', files: [], log: t.steps });
+      if (t.direction === 'sent' && isDevicePeer(t.peerId) && !isFinal(t.state)) this.finishLocal(t, 'failed', `Beluga quit before ${t.peerName} answered`);
       if (t.direction === 'sent' && t.state === 'confirm') this.put({ ...t, state: 'cancelled', result: { status: 'cancelled', summary: 'Not sent (Beluga quit before you answered)', files: [], log: [] }, endedAt: this.now(), updatedAt: this.now() });
     }
     deps.store.dispatch({ type: 'gw_init', state: this.view() });
@@ -362,10 +377,24 @@ export class Gateway {
     this.onFrame(from, 'room', frame);
   }
 
-  private onFrame(from: string, via: Via, raw: unknown): void {
+  /** Your other computers on the network (BLG-1486, own-asks.ts): a friend's ask runs on one of them, once. */
+  attachOwn(own: OwnAsks | undefined): void {
+    this.own = own;
+  }
+
+  /** A friend's frame another computer of yours passed here: taken as if it came here, never passed on again. */
+  onForwarded(from: string, raw: unknown): void {
+    this.onFrame(from, 'mesh', raw, true);
+  }
+
+  private onFrame(from: string, via: Via, raw: unknown, passed = false): void {
     if (this.stopped || from === this.deps.selfId() || from === this.mesh?.peerId) return;
     // Over the network only friends get through; in a room, anyone in it (guests never reach here).
     if (via === 'mesh' && !this.mesh?.isFriend(from)) return;
+    // For work another computer of yours has, or should have: it goes there (BLG-1486); one passed here is taken only when it's this computer's.
+    const knows = (id: string): boolean => this.book.get(id) !== undefined;
+    if (via === 'mesh' && !passed && this.own?.pass(from, raw, knows)) return;
+    if (passed && this.own && !this.own.mine(raw, knows)) return;
     this.seenAt.set(from, this.now());
     const msg = this.courier.receive(from, via, raw);
     if (msg) this.onMessage(from, msg);
@@ -423,6 +452,7 @@ export class Gateway {
 
   ask(input: AskInput): TaskView {
     const peer = this.resolve(input.person);
+    if (isDevicePeer(peer.peerId)) return this.askDevice(peer, input);
     const kind = input.kind ?? 'ask';
     if (kind === 'run' && !input.command) throw new Error('Say which command to run');
     if (kind === 'file' && !input.path?.trim()) throw new Error('Say which file (its full path on their computer)');
@@ -499,6 +529,105 @@ export class Gateway {
   }
 
   /**
+   * A command, a file (BLG-1414) or a job for its agent (BLG-1420) on one of your own devices: you
+   * own it, so nobody is asked; it goes over your devices' link at once, and its result comes back
+   * like a friend's. A job starts a chat of its own there, which you can follow on that device.
+   */
+  private askDevice(peer: { peerId: string; name: string }, input: AskInput): TaskView {
+    const kind = input.kind ?? 'ask';
+    const device = this.ownDevices().find((d) => DEVICE_PREFIX + d.id === peer.peerId);
+    if (!device) throw new Error(`${peer.name} isn't one of your devices here any more`);
+    if (input.dialogue) throw new Error(`${device.name} is one of your own devices, not a person: it takes no part in a dialogue`);
+    if (kind === 'ask' && input.expects) throw new Error(`The agent on ${device.name} answers in words: ask without expects (to get a file from it, use get_file)`);
+    if (kind === 'ask' && input.project && !device.projects.some((p) => p.toLowerCase() === input.project!.trim().toLowerCase())) throw new Error(`${device.name} has no project called "${input.project}". Its projects: ${device.projects.join(', ') || 'none'}.`);
+    if (kind === 'run' && !input.command?.trim()) throw new Error('Say which command to run');
+    if (kind === 'file' && !input.path?.trim()) throw new Error(`Say which file (its full path on ${device.name})`);
+    if (input.via && !input.viaFull) throw new Error(`Only your own agent, or an agent you gave full access, may use your devices`);
+    if (kind === 'file' && isSecretPath(input.path!.trim())) throw new Error(`That file holds secrets: Beluga doesn't copy secrets between your devices this way`);
+    if (device.cannot) throw new Error(device.cannot);
+    const now = this.now();
+    const ask = (input.ask || input.command || `Send me ${input.path}`).trim();
+    const task = this.put({
+      id: taskId(),
+      direction: 'sent',
+      peerId: peer.peerId,
+      peerName: device.name,
+      kind,
+      ask,
+      ...(input.summary?.trim() ? { summary: oneLine(input.summary, MAX_REQUEST_SUMMARY) } : {}),
+      needs: kind === 'run' ? ['shell'] : kind === 'file' ? ['files'] : ['project'],
+      ...(kind === 'ask' && input.project ? { project: input.project.trim() } : {}),
+      by: input.by,
+      ...(input.via ? { via: input.via.name, viaId: input.via.id } : {}),
+      state: 'working',
+      confirmed: true,
+      steps: [device.online ? `Reaching ${device.name}` : `Reaching ${device.name} (it looked offline)`],
+      createdAt: now,
+      updatedAt: now,
+      startedAt: now,
+      ...(input.command ? { command: input.command } : {}),
+      ...(input.cwd ? { cwd: input.cwd } : {}),
+      ...(input.timeoutSec ? { timeoutSec: input.timeoutSec } : {}),
+      ...(input.path ? { path: input.path.trim() } : {}),
+      ...(input.conversation ? { conversation: input.conversation } : {}),
+      ...(input.conversation === ROOM_CHANNEL ? { room: this.deps.store.getState().room } : {}),
+    });
+    void this.onDevice(task, device);
+    return task;
+  }
+
+  /** A job for the agent on one of your devices: the ask, and this device and chat it comes from. */
+  private jobOf(task: TaskView): DeviceJob {
+    const self = this.deps.selfId();
+    const state = this.deps.store.getState();
+    const title = task.conversation ? resolveChat(state, { owner: self, channel: task.conversation }).title : undefined;
+    return {
+      id: task.id,
+      ask: task.ask,
+      ...(task.summary ? { summary: task.summary } : {}),
+      ...(task.project ? { project: task.project } : {}),
+      from: { device: self, name: this.deps.deviceName?.() ?? 'your other device', ...(task.conversation ? { chat: `${self}/${task.conversation}` } : {}), ...(title ? { title: title.slice(0, 200) } : {}) },
+    };
+  }
+
+  /** A step on a task of yours (what came of it so far). */
+  private step(id: string, text: string): void {
+    const t = this.book.get(id);
+    if (t && !isFinal(t.state)) this.put({ ...t, steps: [...t.steps, text], updatedAt: this.now() });
+  }
+
+  private async onDevice(task: TaskView, device: OwnDevice): Promise<void> {
+    const port = this.deps.devices?.();
+    const stop = new AbortController();
+    this.deviceRuns.set(task.id, stop);
+    const ts = this.now();
+    let msg: TaskResult;
+    let files: TaskFile[] = [];
+    try {
+      if (!port) throw new Error(`Your devices aren't running here yet`);
+      if (task.kind === 'ask') {
+        const job = await port.ask(device.id, this.jobOf(task), (title) => this.step(task.id, `${device.name} took it, in its chat “${title}”`), stop.signal);
+        msg = { t: 'task_result', id: task.id, status: job.status, summary: job.answer.slice(0, MAX_SUMMARY), files: [], log: [], ts: this.now() };
+      } else if (task.kind === 'run') {
+        const reply = await port.run(device.id, { command: task.command ?? '', timeoutSec: task.timeoutSec ?? 120, ...(task.cwd ? { cwd: task.cwd } : {}) });
+        msg = deviceRunResult(task.id, device.name, reply, ts);
+      } else {
+        const to = this.book.claimPath(task.id, path.basename((task.path ?? '').replace(/\\/g, '/')), this.deps.scratch ?? defaultScratch());
+        const size = await port.fetch(device.id, task.path ?? '', to, stop.signal);
+        files = [{ name: path.basename(to), size, path: to }];
+        msg = { t: 'task_result', id: task.id, status: 'done', summary: `${path.basename(to)} (${Math.max(1, Math.round(size / 1024))} KB) from ${device.name}.`, files: [], log: [], ts };
+      }
+    } catch (err) {
+      msg = { t: 'task_result', id: task.id, status: 'failed', summary: err instanceof Error ? err.message : String(err), files: [], log: [], ts };
+    } finally {
+      this.deviceRuns.delete(task.id);
+    }
+    const current = this.book.get(task.id);
+    if (!current || isFinal(current.state) || this.stopped) return;
+    this.complete(current, { ...msg, log: [...current.steps] }, files);
+  }
+
+  /**
    * A dialogue stopped on this side (BLG-468): its turn in flight with them stops (sent: cancelled;
    * received: halted), and their side hears so it ends there too, between turns as well. They hear
    * of the stop before the halted turn's result: read first, that result would end it there as a
@@ -554,6 +683,11 @@ export class Gateway {
       return this.book.get(id) ?? task;
     }
     if (task.state === 'confirm') return this.confirm(id, false, undefined, 'Cancelled before it was sent');
+    if (isDevicePeer(task.peerId)) {
+      this.deviceRuns.get(id)?.abort();
+      const why = task.kind === 'run' ? `Cancelled by you (a command that already started on ${task.peerName} runs to its end there)` : 'Cancelled by you';
+      return this.finishLocal(task, 'cancelled', why);
+    }
     // Its files were coming: they stop, and their partial files go (the owner hears it with the cancel).
     this.stopFetching(id);
     const request = this.book.waiting(task.peerId).find((o) => 'm' in o.frame && o.frame.m.t === 'task_request' && o.frame.m.id === id);
@@ -673,7 +807,7 @@ export class Gateway {
     const friends = state.network.enabled ? state.network.friends : [];
     const inRoom = state.peers.filter((p) => p.peerId !== self && !p.guest);
     const ids = [...new Set([...friends.map((f) => f.peerId), ...inRoom.map((p) => p.peerId)])];
-    return ids.map((id) => {
+    const people = ids.map((id) => {
       const friend = friends.find((f) => f.peerId === id);
       const room = inRoom.find((p) => p.peerId === id);
       const card = state.gateway.cards[id];
@@ -700,6 +834,16 @@ export class Gateway {
         ...(friend?.update ? { needs_update: friend.update } : {}),
       } satisfies Candidate;
     });
+    return [...people, ...this.ownDevices().map((d) => deviceCandidate(d, need))];
+  }
+
+  /** Your own devices (BLG-1414), none when this install drives none. */
+  private ownDevices(): readonly OwnDevice[] {
+    try {
+      return this.deps.devices?.()?.list() ?? [];
+    } catch {
+      return [];
+    }
   }
 
   /** Friends your Claude asks without checking with you first (loaded once, then kept here). */
@@ -786,19 +930,23 @@ export class Gateway {
     return this.mesh?.nameFor(peerId) ?? this.book.all().find((t) => t.peerId === peerId)?.peerName ?? peerId.slice(0, 6);
   }
 
-  /** Someone by name (friends first, then the room) or by peer id. */
+  /** Someone by name (friends first, then the room, then your own devices) or by peer id. */
   private resolve(person: string): { peerId: string; name: string } {
     const wanted = person.trim().replace(/^@/, '').toLowerCase();
-    const people = this.whoCan();
+    const everyone = this.whoCan();
+    const people = everyone.filter((p) => p.via !== 'device');
+    const devices = everyone.filter((p) => p.via === 'device');
     // Then as written after "@" (BLG-1229): "safalevent" finds "Safa Levent".
     const hit =
-      people.find((p) => p.peerId === person.trim()) ??
+      everyone.find((p) => p.peerId === person.trim()) ??
       people.find((p) => p.name.toLowerCase() === wanted && p.via !== 'room') ??
       people.find((p) => p.name.toLowerCase() === wanted) ??
+      devices.find((p) => p.name.toLowerCase() === wanted) ??
       people.find((p) => handle(p.name) === handle(wanted) && p.via !== 'room') ??
-      people.find((p) => handle(p.name) === handle(wanted));
-    if (!hit) throw new Error(`Nobody called "${person}" among your friends or the people in this room. Call who_can to see who's there.`);
-    if (!this.courier.knows(hit.peerId)) throw new Error(`${hit.name} can't be reached`);
+      people.find((p) => handle(p.name) === handle(wanted)) ??
+      devices.find((p) => handle(p.name) === handle(wanted));
+    if (!hit) throw new Error(`Nobody called "${person}" among your friends, the people in this room or your own devices. Call who_can to see who's there.`);
+    if (hit.via !== 'device' && !this.courier.knows(hit.peerId)) throw new Error(`${hit.name} can't be reached`);
     return { peerId: hit.peerId, name: hit.name };
   }
 
@@ -1297,3 +1445,40 @@ function validateSchema(schema: Readonly<Record<string, unknown>>): string | und
 
 /** The external agent that sent a task: its answer goes on at that agent's level, not yours. */
 const viaOf = (task: TaskView): { readonly id: string; readonly name: string } | undefined => (task.viaId ? { id: task.viaId, name: task.via ?? 'An external agent' } : undefined);
+
+/** One of your devices as who_can lists it (BLG-1414): you own it, so nothing asks first. */
+function deviceCandidate(d: OwnDevice, need?: Need): Candidate {
+  const offers: Need[] = ['project', 'shell', 'files'];
+  return {
+    name: d.name,
+    peerId: DEVICE_PREFIX + d.id,
+    via: 'device',
+    yours: true,
+    online: d.online,
+    status: d.status,
+    your_trust: 'full',
+    asks_you_first: false,
+    claude: true,
+    offers,
+    projects: d.projects,
+    ...(d.cannot ? { cannot: d.cannot } : {}),
+    ...(need ? { fits: offers.includes(need) && !d.cannot } : {}),
+    ...(d.beluga ? { beluga: shortVersion(d.beluga) } : {}),
+  };
+}
+
+/** A command's reply from one of your devices, as a friend's run result reads. */
+function deviceRunResult(id: string, name: string, reply: ShellReply, ts: number): TaskResult {
+  if (!reply.ok) return { t: 'task_result', id, status: 'failed', summary: reply.error ?? 'It did not run', files: [], log: [], ts };
+  const head = reply.timedOut ? 'Stopped: it ran out of time' : `Exit code ${reply.exitCode ?? '?'}`;
+  return {
+    t: 'task_result',
+    id,
+    status: 'done',
+    summary: `${head} on ${name}, in ${reply.cwd ?? 'its home folder'}.${reply.truncated ? ' The output was long; this is its end.' : ''}\n\n${reply.output ? codeBlock(reply.output) : '(no output)'}`,
+    data: { exitCode: reply.exitCode ?? null, output: reply.output ?? '', cwd: reply.cwd ?? null, timedOut: Boolean(reply.timedOut), truncated: Boolean(reply.truncated), ms: reply.ms ?? null },
+    files: [],
+    log: [],
+    ts,
+  };
+}

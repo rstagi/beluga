@@ -5,7 +5,7 @@ import { useApi } from '../../lib/beluga.js';
 import type { GitHubInfo } from '@beluga/workspaces/github.js';
 import { CommandLine, FormSheet } from '../../components/FormSheet.js';
 import { Icon } from '../../components/Icon.js';
-import { Button, IconButton, Tip, cx } from '../../components/ui.js';
+import { Button, IconButton, Tip, cx, greyed } from '../../components/ui.js';
 import { openExternal } from '../../lib/system.js';
 import { useGitHub } from '../history/use-history.js';
 import s from './main-sync.module.css';
@@ -73,9 +73,20 @@ function Pills({ info, url }: { info: GitHubInfo; url: string }) {
 }
 
 /** The project's GitHub page and what GitHub says about it, in a row of pills (hidden for other remotes). */
-export function GitHubRow({ projectId }: { projectId: string }) {
+export function GitHubRow({ projectId, why }: { projectId: string; why?: string | undefined }) {
   const { state, refresh, loading } = useGitHub(projectId);
   const [connect, setConnect] = useState(false);
+  // A project that can't be on GitHub (it's kept on Plastic): the button stays, greyed, and says why.
+  if (why)
+    return (
+      <div className={s.ghRow} role="group" aria-label="GitHub">
+        <Tip label={why}>
+          <Button size="small" icon="external" className={greyed} aria-disabled aria-label={`GitHub: ${why}`}>
+            GitHub
+          </Button>
+        </Tip>
+      </div>
+    );
   if (state?.kind !== 'github') return null;
   const { repo, info } = state;
   return (
@@ -109,11 +120,11 @@ export function GitHubRow({ projectId }: { projectId: string }) {
 const repos = new Map<string, Promise<GitHubRepo | undefined>>();
 
 /** "Open on GitHub" for a project's menu (only when its remote is on GitHub; read from the remote, no network). */
-export function useGitHubMenuItems(projectId: string, hasRoot: boolean): ActionItem[] {
+export function useGitHubMenuItems(projectId: string, hasRoot: boolean, why?: string): ActionItem[] {
   const api = useApi();
   const [repo, setRepo] = useState<GitHubRepo>();
   useEffect(() => {
-    if (!hasRoot) return;
+    if (!hasRoot || why) return;
     let alive = true;
     const job = repos.get(projectId) ?? api.git.githubRepo(projectId);
     repos.set(projectId, job);
@@ -124,6 +135,7 @@ export function useGitHubMenuItems(projectId: string, hasRoot: boolean): ActionI
     return () => {
       alive = false;
     };
-  }, [projectId, hasRoot]);
+  }, [projectId, hasRoot, why]);
+  if (why) return [{ label: 'Open on GitHub', icon: 'external', hint: why, disabled: true, onSelect: () => undefined }];
   return repo ? [{ label: 'Open on GitHub', icon: 'external', hint: repo.url, onSelect: () => void openExternal(repo.url) }] : [];
 }

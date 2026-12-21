@@ -235,7 +235,7 @@
 .divider {
   max-width: var(--chat-max);
   margin: 10px auto;
-  padding: 0 24px 0 68px;
+  padding: 0 var(--chat-side, 24px) 0 calc(var(--chat-side, 24px) + 44px);
 }
 .rule {
   display: flex;
@@ -339,9 +339,23 @@ button.label:focus-visible {
 .prLink:hover {
   text-decoration-color: currentColor;
 }
+.how {
+  opacity: 0.75;
+}
 .fresh {
   margin-top: 2px;
   text-align: center;
   color: var(--text-3);
   font-size: 0.8rem;
+}
+
+/* A worktree chat's line: merged into main on this Mac only, not pushed. Soft amber, like History's. */
+.unpushed .label {
+  gap: 5px;
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: color-mix(in srgb, var(--warn) 75%, var(--text));
+}
+.unpushed .rule::before,
+.unpushed .rule::after {
+  background: color-mix(in srgb, var(--warn) 30%, var(--hairline));
 }

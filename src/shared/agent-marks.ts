@@ -1,4 +1,5 @@
 import type { AgentRef } from '../protocol.js';
+import { localModelOf } from './agent-label.js';
 
 /**
  * The marks agents and models are known by (BLG-497): one per runtime (Claude Code, Codex,
@@ -50,9 +51,9 @@ export function runtimeMark(runtime: string | undefined): AgentMark {
   return runtime === undefined || runtime === 'claude' ? 'claudeCode' : runtime === 'codex' ? 'codex' : runtime === 'opencode' ? 'opencode' : runtime === 'copilot' ? 'copilot' : runtime === 'antigravity' ? 'antigravity' : 'localModel';
 }
 
-/** An agent's mark (its runtime's); no ref: Claude's (an older Mac's agent). */
-export function agentMark(ref: Pick<AgentRef, 'runtime'> | undefined): AgentMark {
-  return runtimeMark(ref?.runtime);
+/** An agent's mark (its runtime's; a local model's for Codex or OpenCode on one); no ref: Claude's (an older Mac's agent). */
+export function agentMark(ref: (Pick<AgentRef, 'runtime'> & { readonly model?: string | undefined }) | undefined): AgentMark {
+  return localModelOf(ref) ? 'localModel' : runtimeMark(ref?.runtime);
 }
 
 /**

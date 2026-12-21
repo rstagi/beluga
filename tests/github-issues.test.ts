@@ -266,12 +266,12 @@ describe('listing a project’s issues', () => {
 });
 
 describe('listing a project’s open pull requests', () => {
-  it('lists anyone’s open pull requests, newest activity first, and keeps them a minute', async () => {
+  it('lists anyone’s open pull requests, ready ones before drafts, newest activity first, and keeps them a minute', async () => {
     const { issues, pulled } = setup();
     const list = await issues.pulls('api');
     expect(list.kind).toBe('github');
     if (list.kind !== 'github') return;
-    expect(list.pulls.map((p) => p.number)).toEqual([52, 51, 49, 46, 44]);
+    expect(list.pulls.map((p) => p.number)).toEqual([52, 51, 46, 44, 49]);
     expect(list.total).toBe(5);
     expect(list.pulls.find((p) => p.number === 46)).toMatchObject({ author: 'dependabot', url: 'https://github.com/acme/bob-api/pull/46' });
     await issues.pulls('api');

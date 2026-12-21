@@ -3,13 +3,28 @@ import os from 'node:os';
 import path from 'node:path';
 import { WorkspaceError } from './manager.js';
 import { git, tryGit } from './git.js';
+import { FIRST_COMMIT_MS } from './side-git.js';
 import { cloneableOrigin, repoName } from '../shared/repo-key.js';
 import { THIS_COMPUTER, upFirst } from '../shared/assistant.js';
+
+/** Where an agent's scratch projects go (work that fit no project): ~/Beluga/scratch, or BELUGA_SCRATCH_HOME. */
+export function scratchHome(home = os.homedir()): string {
+  return process.env.BELUGA_SCRATCH_HOME || path.join(home, 'Beluga', 'scratch');
+}
+
+/** A free folder name in `parent` for `name` (name, name-2, name-3…). */
+export function freeProjectName(parent: string, name: string): string {
+  const base = name.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|-+$/g, '').slice(0, 60) || 'scratch';
+  let n = base;
+  for (let i = 2; existsSync(path.join(parent, n)); i++) n = `${base}-${i}`;
+  return n;
+}
 
 /** Where new projects go unless you pick somewhere: the first of these that exists, else ~/Projects. */
 const HOMES = ['Projects', 'projects', 'Developer', 'code', 'Code', 'dev', 'repos', 'GitHub'];
 
 export function defaultProjectsHome(home = os.homedir()): string {
+  if (process.env.BELUGA_PROJECTS_HOME) return process.env.BELUGA_PROJECTS_HOME;
   for (const rel of HOMES) {
     const dir = path.join(home, rel);
     try {
@@ -65,8 +80,9 @@ export async function initProject(dir: string): Promise<string> {
   try {
     await git(abs, ['init', '--initial-branch=main']);
     for (const w of wrote) writeFileSync(path.join(abs, w.file), w.text);
-    await git(abs, ['add', '-A']);
-    await git(abs, [...(await author(abs)), 'commit', '-m', `Start ${name}`], 120_000);
+    // A big folder takes git minutes to read once (the 60 s default cut Set Up Git off above about 2 GB).
+    await git(abs, ['add', '-A'], FIRST_COMMIT_MS);
+    await git(abs, [...(await author(abs)), 'commit', '-m', `Start ${name}`], FIRST_COMMIT_MS);
   } catch (e) {
     rmSync(path.join(abs, '.git'), { recursive: true, force: true });
     for (const w of wrote) rmSync(path.join(abs, w.file), { force: true });

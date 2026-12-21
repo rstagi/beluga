@@ -80,7 +80,8 @@ export type SessionUpdate =
   | { readonly sessionUpdate: 'available_commands_update'; readonly availableCommands: ReadonlyArray<{ readonly name: string; readonly description?: string }> }
   | { readonly sessionUpdate: 'plan'; readonly entries: ReadonlyArray<{ readonly content: string; readonly status: string }> }
   | { readonly sessionUpdate: 'config_option_update'; readonly configOptions: readonly ConfigOption[] }
-  | { readonly sessionUpdate: 'current_mode_update'; readonly currentModeId: string };
+  | { readonly sessionUpdate: 'current_mode_update'; readonly currentModeId: string }
+  | { readonly sessionUpdate: 'session_info_update'; readonly title?: string };
 
 /** `session/request_permission`: one tool call, and the answers it takes. */
 export interface PermissionRequest {

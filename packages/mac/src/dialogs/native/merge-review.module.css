@@ -226,10 +226,29 @@
   flex: none;
   margin-top: 2px;
 }
+/* min-width 0 + anywhere: a long file path wraps instead of pushing the fix button out of the sheet. */
 .checkText {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.check button {
+.fileName {
+  font-weight: 500;
+}
+.fileLink {
+  all: unset;
+  font-weight: 500;
+  color: var(--accent);
+  cursor: pointer;
+  border-radius: 3px;
+}
+.fileLink:hover {
+  text-decoration: underline;
+}
+.fileLink:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+.check > button {
   flex: none;
   margin-top: -1px;
 }

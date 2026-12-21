@@ -25,6 +25,9 @@
     "longDescription": "Beluga for Linux: worktrees per task, Claude you can watch, and friends with their own Claude in the same room.",
     "linux": {
       "deb": {
+        "files": {
+          "/usr/share/polkit-1/actions/sh.beluga.factory-lock.policy": "linux/sh.beluga.factory-lock.policy"
+        },
         "depends": [
           "libwebkit2gtk-4.1-0",
           "libgtk-3-0",
@@ -33,6 +36,9 @@
         ]
       },
       "rpm": {
+        "files": {
+          "/usr/share/polkit-1/actions/sh.beluga.factory-lock.policy": "linux/sh.beluga.factory-lock.policy"
+        },
         "depends": [
           "gstreamer1-plugins-base",
           "gstreamer1-plugins-good"

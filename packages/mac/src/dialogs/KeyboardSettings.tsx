@@ -30,7 +30,7 @@ import {
   shortcutDef,
   unassign,
 } from '../lib/shortcuts-model.js';
-import { showUndo } from '../lib/undo-toast.js';
+import { showUndo } from '../lib/undo.js';
 import { Group } from './settings-controls.js';
 import s from './settings.module.css';
 import k from './keyboard.module.css';

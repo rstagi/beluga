@@ -24,7 +24,7 @@ export function runBounded(cmd: string, args: readonly string[], ms: number, max
     };
     let child: ReturnType<typeof execFile>;
     try {
-      child = execFile(cmd, [...args], { encoding: 'utf8', maxBuffer }, (err, out) => finish({ ok: !err, out: typeof out === 'string' ? out : '', late: false }));
+      child = execFile(cmd, [...args], { windowsHide: true, encoding: 'utf8', maxBuffer }, (err, out) => finish({ ok: !err, out: typeof out === 'string' ? out : '', late: false }));
     } catch {
       resolve({ ok: false, out: '', late: false });
       return;

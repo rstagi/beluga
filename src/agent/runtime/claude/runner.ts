@@ -48,7 +48,7 @@ import { claudeCodeReady, claudeExecutable } from '../../claude-code.js';
 import { claudeHome } from '../../../core/claude-code/launch.js';
 import { belugaHome } from '../../../core/home.js';
 import { expandCommand, mayBeCommand, skillOptions } from './skill-plugins.js';
-import { BACKGROUND_LIMIT_MS, INTERRUPT_TIMEOUT_MS, type SignInEnv } from '../types.js';
+import { BACKGROUND_LIMIT_MS, INTERRUPT_TIMEOUT_MS, SHELL_LIMIT_MS, type SignInEnv } from '../types.js';
 
 const USAGE_TIMEOUT_MS = 20_000;
 /** The working line when Opus runs for Fable (40 characters at most). */
@@ -133,12 +133,6 @@ export function withSignInHint(failure: RunFailure, launchEnv: Readonly<Record<s
   return dropped ? { ...failure, envSignIn: dropped } : failure;
 }
 
-/**
- * How long a run stays open after its last turn for a command or watch the main conversation left
- * running (no agents): long enough for the full tests or a build to end and wake Claude, short
- * enough that a server it left up doesn't hold the run for hours.
- */
-const SHELL_LIMIT_MS = 45 * 60_000;
 /**
  * Agents all done and Claude between turns for this long: end the run. Claude normally reports
  * on finished agents (and the run ends after that answer); this covers it not doing so. Not
@@ -353,7 +347,7 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
       const plans = claudePlansDir(onSubscription(claudeLaunchEnv(input), signInEnv) ?? process.env);
       /** The plan file this run last wrote (planFileOf). */
       let planFile: string | undefined;
-      const policy = { cwd, plans, roots: [cwd, ...extraDirs, ...(fixup ? [fixup] : [])], autoEdit, scope: input.scope, outsideAsks: input.outsideEdits === 'ask', guest: input.guest, boardAsks: input.boardAsks, dotenv: Boolean(input.canUseSecret) && !input.guest, yourRun: isYourRun(input), ...(input.pastes ? { pastes: input.pastes } : {}), askOnly: Boolean(askOnly), ...(syncMain ? { syncMain: syncProbes(cwd, syncMain) } : {}), ...(fixup ? { fixup } : {}), ...(place?.alsoEdit?.length ? { alsoEdit: place.alsoEdit } : {}) };
+      const policy = { cwd, plans, roots: [cwd, ...extraDirs, ...(fixup ? [fixup] : [])], autoEdit, scope: input.scope, outsideAsks: input.outsideEdits === 'ask', guest: input.guest, boardAsks: input.boardAsks, dotenv: Boolean(input.canUseSecret) && !input.guest, yourRun: isYourRun(input), ...(input.pastes ? { pastes: input.pastes } : {}), askOnly: Boolean(askOnly), ...(syncMain ? { syncMain: syncProbes(cwd, syncMain) } : {}), ...(place?.plasticTask ? { plasticTask: place.plasticTask.pending ? ('pending' as const) : true } : {}), ...(fixup ? { fixup } : {}), ...(place?.alsoEdit?.length ? { alsoEdit: place.alsoEdit } : {}), ...(place?.movesFor?.length ? { movesFor: place.movesFor } : {}) };
       // How the run ends, when it fails: Claude Code's stderr, a limit that said no, an API error.
       const stderr: string[] = [];
       const keepStderr = (data: string): void => keepLines(stderr, data, STDERR_KEEP);
@@ -419,10 +413,13 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
         abortController,
         ...(input.maxTurns ? { maxTurns: input.maxTurns } : {}),
         permissionMode: launch.permissionMode,
+        // A lean run on a local endpoint leaves some of Claude Code's own tools out (agent/lean-run.ts).
+        ...(input.leaveOutTools?.length ? { disallowedTools: [...input.leaveOutTools] } : {}),
         ...(launch.allowDangerouslySkipPermissions ? { allowDangerouslySkipPermissions: true } : {}),
         ...(Object.keys(extraArgs).length ? { extraArgs } : {}),
         // Your own MCP servers first, so a name of Beluga's always means Beluga's.
-        mcpServers: { ...(input.ownerMcp && !input.guest ? ownerMcpServers(cwd, { ...process.env, ...input.env }) : {}), ...sdkServers(runToolSuites(tooled, bridge, shelf, cwd)) },
+        // A lean run on a local endpoint leaves your own MCP servers and connectors out (agent/lean-run.ts).
+        mcpServers: { ...(input.ownerMcp && !input.guest && !input.lean ? ownerMcpServers(cwd, { ...process.env, ...input.env }) : {}), ...sdkServers(runToolSuites(tooled, bridge, shelf, cwd)) },
         // The hook runs before Claude Code's own permission logic, even for commands it would
         // auto-approve, so the machine owner stays in control of every risky action.
         hooks: {
@@ -612,7 +609,12 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
       const armLimit = (): void => {
         if (!keptOpen || prompts.closed) return;
         clearTimeout(limit);
-        limit = setTimeout(() => turns.between && finish(), background.agents || interrupting !== undefined || turns.waiting ? BACKGROUND_LIMIT_MS : SHELL_LIMIT_MS);
+        limit = setTimeout(() => {
+          if (!turns.between) return;
+          // Closing stops what is still running in the background: say so, or its promised result just never comes (B2-161).
+          if (background.shells.length) input.onShellsStopped?.(background.shells);
+          finish();
+        }, background.agents || interrupting !== undefined || turns.waiting ? BACKGROUND_LIMIT_MS : SHELL_LIMIT_MS);
         limit.unref();
       };
       /** After an answer: end the run, or keep it open (taking follow-ups) while agents work. */

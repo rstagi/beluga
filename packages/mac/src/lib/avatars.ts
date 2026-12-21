@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import type { AppState } from '@beluga/core/store.js';
 import type { SocketClient } from '@beluga/ipc/socket-client.js';
+import { type AvatarCache, createAvatarCache } from './avatar-cache.js';
 import { useMaybeApp, useMaybeBeluga } from './beluga.js';
 
 /**
  * Profile pictures (net/mesh/avatars.ts): the network says each person's by checksum, the bytes
- * come once through `network.avatar.get` and are kept here as data URLs for every avatar that
- * shows them (a picture never changes under its checksum, so nothing here goes stale).
+ * come once through `network.avatar.get` and are kept in one cache (lib/avatar-cache.ts) for every
+ * avatar that shows them (a picture never changes under its checksum, so nothing there goes stale).
  */
 
 type Network = AppState['network'];
@@ -25,28 +26,16 @@ function avatarsOf(network: Network): ReadonlyMap<string, string> {
   return map;
 }
 
-const urls = new Map<string, string>();
-const loading = new Map<string, Promise<string | undefined>>();
+const caches = new WeakMap<SocketClient, AvatarCache>();
 
-/** A picture's bytes, once, as a data URL (shared by everyone asking for the same checksum). */
-function loadAvatar(client: SocketClient, sha: string): Promise<string | undefined> {
-  const have = urls.get(sha);
-  if (have) return Promise.resolve(have);
-  let load = loading.get(sha);
-  if (!load) {
-    load = client.api.network['avatar.get'](sha).then(
-      (p) => {
-        if (!p) return undefined;
-        const data = `data:${p.mime};base64,${p.b64}`;
-        urls.set(sha, data);
-        return data;
-      },
-      () => undefined,
-    );
-    void load.finally(() => loading.delete(sha));
-    loading.set(sha, load);
+/** This window's pictures (one cache per daemon link, so every avatar shares it). */
+function cacheOf(client: SocketClient): AvatarCache {
+  let cache = caches.get(client);
+  if (!cache) {
+    cache = createAvatarCache((sha) => client.api.network['avatar.get'](sha));
+    caches.set(client, cache);
   }
-  return load;
+  return cache;
 }
 
 /**
@@ -56,25 +45,26 @@ function loadAvatar(client: SocketClient, sha: string): Promise<string | undefin
 export function avatarNow(client: SocketClient, peerId: string, ready: () => void): string | undefined {
   const sha = avatarsOf(client.store.getState().network).get(peerId);
   if (!sha) return undefined;
-  const have = urls.get(sha);
-  if (!have) void loadAvatar(client, sha).then((data) => data && ready());
+  const cache = cacheOf(client);
+  const have = cache.get(sha);
+  if (!have) void cache.load(sha).then((data) => data && ready());
   return have;
 }
 
-/** Someone's profile picture as a URL to draw, once it's here (undefined: show their initial). */
+const noSubscribe = (): (() => void) => () => undefined;
+const nothing = (): undefined => undefined;
+
+/**
+ * Someone's profile picture as a URL to draw, once it's here (undefined: show their initial).
+ * Every avatar of the same person reads the same cache, so they all change together (BLG-1469).
+ */
 export function useAvatarUrl(peerId: string, skip = false): string | undefined {
   const beluga = useMaybeBeluga();
   const sha = useMaybeApp((s) => (skip ? undefined : avatarsOf(s.network).get(peerId)), undefined);
-  const [url, setUrl] = useState(() => (sha ? urls.get(sha) : undefined));
+  const cache = beluga ? cacheOf(beluga.client) : undefined;
+  const url = useSyncExternalStore(cache ? cache.subscribe : noSubscribe, cache && sha ? () => cache.get(sha) : nothing);
   useEffect(() => {
-    if (!sha || !beluga) return setUrl(undefined);
-    const have = urls.get(sha);
-    if (have) return setUrl(have);
-    let alive = true;
-    void loadAvatar(beluga.client, sha).then((data) => alive && setUrl(data));
-    return () => {
-      alive = false;
-    };
-  }, [sha, beluga]);
-  return sha ? url : undefined;
+    if (cache && sha && !cache.get(sha)) void cache.load(sha);
+  }, [cache, sha]);
+  return url;
 }

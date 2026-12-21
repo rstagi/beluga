@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { EventEmitter } from 'node:events';
 import DHT from 'hyperdht';
 import createTestnet, { type Testnet } from 'hyperdht/testnet.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -10,6 +11,7 @@ import { DeviceBook, deviceId } from '../src/companion/devices.js';
 import { CompanionHost } from '../src/companion/host.js';
 import { Store, initialState } from '../src/core/store.js';
 import { Machines } from '../src/machines/machines.js';
+import type { MdnsLike } from '../src/machines/nearby.js';
 import { generateIdentity } from '../src/net/crypto.js';
 import { waitFor } from './helpers.js';
 
@@ -32,7 +34,25 @@ afterEach(async () => {
   for (const fn of cleanup.splice(0).reverse()) await fn();
 });
 
-async function install(name: string) {
+/** One local network for mDNS (BLG-1398): what anyone says, everyone hears. */
+function lan(): () => MdnsLike {
+  const air = new EventEmitter();
+  return () => {
+    const me = new EventEmitter();
+    const hear = (event: string) => (packet: unknown) => me.emit(event, packet);
+    const onQuery = hear('query');
+    const onResponse = hear('response');
+    air.on('query', onQuery);
+    air.on('response', onResponse);
+    return Object.assign(me, {
+      query: (q: unknown) => void air.emit('query', q),
+      respond: (r: unknown) => void air.emit('response', r),
+      destroy: () => void (air.off('query', onQuery), air.off('response', onResponse)),
+    }) as unknown as MdnsLike;
+  };
+}
+
+async function install(name: string, extra: { readonly mdns?: () => MdnsLike; readonly screen?: boolean } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'beluga-machines-'));
   const identity = generateIdentity();
   const store = new Store(initialState('room'));
@@ -56,6 +76,9 @@ async function install(name: string) {
     // What it has free, as a computer says it (BLG-778; the real collector is tested in machine-info.test.ts).
     info: async () => ({ at: Date.now(), cpus: 4, loadPerCore: 0.5, memory: { freeGB: 6, totalGB: 16 }, agentsRunning: 1, runtimes: [{ id: 'claude', state: 'ready' as const }], gh: 'signed_in' as const, mcp: [], projects: [{ name: 'beluga', origin: 'git@github.com:kayraucklnc/beluga.git' }] }),
     pollMs: 60_000,
+    // Never the real network: a pairing said aloud there shows up in Beluga on this Mac as a "PC" to add.
+    nearby: { mdns: extra.mdns ?? lan() },
+    ...(extra.screen !== undefined ? { screen: () => extra.screen! } : {}),
   });
   host = new CompanionHost({
     identity,
@@ -151,6 +174,80 @@ describe('joining a computer', () => {
   }, 90_000);
 });
 
+describe('a new device nearby (BLG-1398)', () => {
+  it('your app finds it on the network, and it joins only after Allow on the new device too', async () => {
+    const net = lan();
+    const app = await install('MacBook', { mdns: net, screen: true });
+    const pc = await install('PC', { mdns: net, screen: false });
+    await pc.machines.pairStart({ nearby: true });
+    app.machines.nearbyList();
+    await waitFor(() => app.machines.nearbyList().length === 1, 10_000);
+    const [found] = app.machines.nearbyList();
+    expect(found).toMatchObject({ name: 'PC', platform: 'linux' });
+
+    const offer = await app.machines.nearbyAdd(found!.id);
+    expect(offer.choices).toHaveLength(3);
+    expect(offer.choices).toContain(offer.fingerprint);
+    expect(pc.machines.pairStatus().open).toMatchObject({ confirm: true, waiting: { name: 'MacBook', fingerprint: offer.fingerprint } });
+
+    // Join on the app is held until the new device says Allow.
+    const added = app.machines.joinApprove();
+    await waitFor(() => pc.machines.pairStatus().open?.asked, 10_000);
+    expect(pc.machines.set.owner().peerId).toBe(pc.identity.peerId);
+    pc.machines.pairAllow();
+    expect((await added).name).toBe('PC');
+    expect(pc.machines.set.owner().peerId).toBe(app.identity.peerId);
+    // Joined: it no longer says it is here.
+    await waitFor(() => app.machines.nearbyList().length === 0, 15_000);
+  }, 90_000);
+
+  it('Not Me on the new device turns the app away', async () => {
+    const net = lan();
+    const app = await install('MacBook', { mdns: net });
+    const pc = await install('PC', { mdns: net });
+    const info = await pc.machines.pairStart({ nearby: true });
+    await app.machines.joinStart(info.link);
+    const added = app.machines.joinApprove();
+    added.catch(() => undefined);
+    await waitFor(() => pc.machines.pairStatus().open?.asked, 10_000);
+    await pc.machines.pairDecline();
+    await expect(added).rejects.toThrow(/said no/);
+    expect(pc.machines.set.holdsIdentity).toBe(true);
+    expect(app.machines.list()).toEqual([]);
+  }, 90_000);
+});
+
+describe('a code your app shows, typed on the new device (BLG-1404)', () => {
+  it('hands over the new device’s pairing: the same pictures, Allow there and Join here', async () => {
+    const app = await install('MacBook');
+    const pc = await install('PC');
+    const invite = await app.machines.inviteStart();
+    await waitFor(() => app.machines.inviteStatus().open?.ready, 20_000);
+    await pc.machines.pairStart({ nearby: true });
+    await pc.machines.inviteUse(invite.code.toLowerCase());
+    // One device per code: it closes, and the app dials the new device's own pairing.
+    await waitFor(() => app.machines.inviteStatus().arrived?.offer, 20_000);
+    const { arrived, open } = app.machines.inviteStatus();
+    expect(open).toBeUndefined();
+    expect(arrived).toMatchObject({ name: 'PC', platform: 'linux' });
+    expect(pc.machines.pairStatus().open?.waiting?.fingerprint).toBe(arrived!.offer!.fingerprint);
+    const added = app.machines.joinApprove();
+    await waitFor(() => pc.machines.pairStatus().open?.asked, 10_000);
+    pc.machines.pairAllow();
+    expect((await added).name).toBe('PC');
+    expect(pc.machines.set.owner().peerId).toBe(app.identity.peerId);
+  }, 90_000);
+
+  it('a wrong code is refused, and typing needs I Already Use Beluga open', async () => {
+    const app = await install('MacBook');
+    const pc = await install('PC');
+    await expect(pc.machines.inviteUse('K7QM-4XPA-R2TD')).rejects.toThrow(/I Already Use Beluga/);
+    await app.machines.inviteStart();
+    await pc.machines.pairStart({ nearby: true });
+    await expect(pc.machines.inviteUse('not a code')).rejects.toThrow(/12 letters/);
+  }, 90_000);
+});
+
 describe('forgetting a device anywhere', () => {
   it('a phone forgotten on one computer is cut off on the app and the other computer', async () => {
     const app = await install('MacBook');
@@ -217,6 +314,16 @@ describe('what each computer has free (BLG-778)', () => {
     const [after] = app.machines.list();
     expect(after).toMatchObject({ status: 'offline', info: { cpus: 4 } });
     expect(after!.rttMs).toBeUndefined();
+  }, 120_000);
+
+  it('a computer just added that hasn’t answered yet is still looked for, not offline (BLG-1409)', async () => {
+    const app = await install('MacBook');
+    const mini = await install('mini');
+    await join(app, mini);
+    await mini.machines.stop();
+    await mini.host.stop();
+    await app.machines.poll();
+    expect(app.machines.list()[0]!.status).toBe('unknown');
   }, 120_000);
 });
 

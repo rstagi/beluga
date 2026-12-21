@@ -7,11 +7,13 @@ import { Bucket, CLOSE, type MeshLink } from '../link.js';
 import type { PairResult, PairingDecision } from '../pairing.js';
 import type { Entry, Profile } from '../schemas.js';
 import type { LinkMessage } from '../wire.js';
+import { AccountGroups, GroupIndexItem } from './account-groups.js';
 import { GroupEngine } from './engine.js';
 import { Forgotten } from './forgotten.js';
 import { Goodbyes, closingEntries, goodbyeEntries } from './goodbyes.js';
 import { JOIN_TTL_MS, Joins } from './joins.js';
 import { GroupLog, PROBE_PENDING_BYTES } from './log.js';
+import { OwnChains } from './own-chains.js';
 
 /**
  * All your groups on this Mac, and keeping them in step with the other members:
@@ -21,6 +23,10 @@ import { GroupLog, PROBE_PENDING_BYTES } from './log.js';
  * - anything new (written here or received) is passed on to every linked member except the
  *   one it came from (gossip), so it reaches people you can't link to directly.
  * Entries are only sent to people who are members (someone removed only learns of their removal).
+ *
+ * Your other computers are members as you are (BLG-1483): they hear everything, catch each other up,
+ * and learn which groups you're in from each other (account-groups.ts). Each sends on chains of
+ * its own (own-chains.ts).
  */
 
 const BATCH = 200;
@@ -57,6 +63,8 @@ export interface GroupHubOptions {
   readonly onMessages: (groupId: string, entries: readonly Entry[]) => void;
   /** Someone who may put you in a group without you asking (a friend). */
   readonly trusted: (peerId: string) => boolean;
+  /** A group was kept, made or deleted here: your other computers hear (BLG-1483). */
+  readonly onIndex?: (groupId: string) => void;
 }
 
 export class GroupHub {
@@ -68,11 +76,15 @@ export class GroupHub {
   private readonly goodbyes: Goodbyes;
   private readonly syncBudget = new Map<string, Bucket>();
   private readonly rejectedBy = new Map<string, number>();
+  private readonly chains: OwnChains;
+  private readonly account: AccountGroups;
 
   constructor(private readonly opts: GroupHubOptions) {
     this.joins = new Joins(path.join(opts.dir, 'joins.json'));
     this.forgotten = new Forgotten(path.join(opts.dir, 'forgotten.json'));
     this.goodbyes = new Goodbyes(path.join(opts.dir, 'goodbyes.json'));
+    this.chains = new OwnChains(path.join(opts.dir, 'chains.json'));
+    this.account = new AccountGroups(path.join(opts.dir, 'account.json'));
     let files: string[] = [];
     try {
       files = readdirSync(opts.dir).filter((f) => /^[0-9a-f]{32}\.jsonl$/.test(f));
@@ -81,9 +93,17 @@ export class GroupHub {
     }
     for (const f of files) {
       const id = f.slice(0, 32);
-      const engine = new GroupEngine(opts.keys, GroupLog.load(id, this.file(id)));
+      const engine = new GroupEngine(opts.keys, GroupLog.load(id, this.file(id)), this.chains);
       if (engine.model) this.engines.set(id, engine);
     }
+    if (this.chains.fresh) {
+      for (const engine of this.engines.values()) this.chains.adoptOld(engine.id, engine.myChainIds());
+      this.chains.save();
+    }
+  }
+
+  private get me(): string {
+    return this.opts.keys.identity.peerId;
   }
 
   list = (): GroupEngine[] => [...this.engines.values()];
@@ -96,11 +116,12 @@ export class GroupHub {
   }
 
   create(name: string, members: readonly Profile[]): GroupEngine {
-    const engine = GroupEngine.create(this.opts.keys, name, this.opts.myName(), (id) => this.file(id));
+    const engine = GroupEngine.create(this.opts.keys, name, this.opts.myName(), (id) => this.file(id), this.chains);
     this.engines.set(engine.id, engine);
     for (const m of members) engine.addMember(m);
     this.gossip(engine, engine.log.ordered());
     this.opts.onChange();
+    this.opts.onIndex?.(engine.id);
     return engine;
   }
 
@@ -152,16 +173,19 @@ export class GroupHub {
    * Delete a group you're no longer in from this Mac: its log, its join requests, and a note so
    * the others' copies don't bring it back (unless someone adds you again).
    */
-  forget(id: string): void {
+  forget(id: string, at = Date.now()): void {
     const engine = this.need(id);
     const removal = engine.model?.removed.get(this.opts.keys.identity.peerId);
     if (engine.isMember() || !removal) throw new Error('Leave the channel before deleting it');
-    this.forgotten.add({ groupId: id, removal: removal.id, at: Date.now() });
+    this.forgotten.add({ groupId: id, removal: removal.id, at, entry: removal });
     this.engines.delete(id);
     this.probes.delete(id);
     this.joins.forget(id);
+    this.chains.forget(id);
+    this.account.done(id);
     rmSync(this.file(id), { force: true });
     this.opts.onChange();
+    this.opts.onIndex?.(id);
   }
 
   /**
@@ -230,12 +254,91 @@ export class GroupHub {
     for (const engine of this.engines.values()) if (this.mayHear(engine, link.peerId)) this.sendHeads(engine, link);
     // Groups you asked to join: ask the admin for everything, in case you're in now.
     for (const a of this.joins.allAsked()) if (a.inviter.card.peerId === link.peerId) link.send({ t: 'g_sync', group: a.groupId, heads: [] });
+    // Groups another computer of yours is in: ask it, or anyone in them (BLG-1483).
+    for (const [groupId, w] of this.account.allWanted()) if (!this.engines.has(groupId) && (link.peerId === this.me || w.ask.includes(link.peerId))) link.send({ t: 'g_sync', group: groupId, heads: [] });
   }
 
   /** Every so often: tell linked members what you have (catches anything gossip missed). */
   tick(): void {
     for (const [id, p] of this.probes) if (Date.now() - p.at > PROBE_TTL_MS) this.probes.delete(id);
+    this.account.sweep();
+    this.forgetWaiting();
     for (const link of this.opts.linked()) this.linkUp(link);
+  }
+
+  // ---- your other computers (BLG-1483): which groups you're in
+
+  /** Every group kept here (`in`) or deleted here (`x<when>`). */
+  indexVersions(): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const f of this.forgotten.all()) out.set(f.groupId, `x${f.at}`);
+    for (const id of this.engines.keys()) out.set(id, 'in');
+    return out;
+  }
+
+  indexItems(ids: readonly string[]): GroupIndexItem[] {
+    return ids.flatMap((g): GroupIndexItem[] => {
+      const engine = this.engines.get(g);
+      if (engine) return [{ g, ask: [...(engine.model?.members.keys() ?? [])].filter((p) => p !== this.me).slice(0, 100) }];
+      const f = this.forgotten.get(g);
+      return f ? [{ g, x: f.at, ...(/^[0-9a-f]{64}$/.test(f.removal) ? { r: f.removal } : {}), ...(f.entry !== undefined ? { e: f.entry } : {}) }] : [];
+    });
+  }
+
+  /** Groups as another computer of yours has them: fetch the ones it's in, delete the ones it deleted. */
+  takeIndex(raw: readonly unknown[]): void {
+    for (const one of raw) {
+      const parsed = GroupIndexItem.safeParse(one);
+      if (!parsed.success) continue;
+      const item = parsed.data;
+      if (item.x === undefined) this.indexIn(item.g, item.ask ?? []);
+      else this.indexGone(item.g, item.x, item.r, item.e);
+    }
+  }
+
+  private indexIn(groupId: string, ask: readonly string[]): void {
+    if (this.engines.has(groupId)) return;
+    this.account.want(groupId, ask);
+    for (const link of this.opts.linked()) if (link.peerId === this.me || ask.includes(link.peerId)) link.send({ t: 'g_sync', group: groupId, heads: [] });
+  }
+
+  private indexGone(groupId: string, at: number, removal: string | undefined, entry: unknown): void {
+    const engine = this.engines.get(groupId);
+    if (!engine) {
+      const had = this.forgotten.get(groupId);
+      if (had && had.at >= at) return;
+      const by = removal ?? had?.removal;
+      if (!by) return;
+      this.forgotten.add({ groupId, removal: by, at, ...(entry !== undefined ? { entry } : had?.entry !== undefined ? { entry: had.entry } : {}) });
+      this.probes.delete(groupId);
+      this.account.done(groupId);
+      this.opts.onIndex?.(groupId);
+      return;
+    }
+    // Your other computer left first: its removal brings this log up to it, then the group goes here too.
+    if (engine.isMember() && entry !== undefined) {
+      const { added } = engine.ingest([entry]);
+      if (added.length) {
+        this.gossip(engine, added);
+        this.settled(engine, added);
+      }
+    }
+    if (!engine.isMember()) return this.forget(groupId, at);
+    if (removal) this.account.forgetLater(groupId, at, removal);
+  }
+
+  /** Groups another computer of yours deleted, whose log here has since heard you left. */
+  private forgetWaiting(): void {
+    for (const [groupId, f] of this.account.forgetting()) {
+      const engine = this.engines.get(groupId);
+      if (!engine) {
+        this.account.done(groupId);
+        continue;
+      }
+      if (engine.isMember()) continue;
+      if (engine.model?.removed.get(this.me)?.id === f.removal) this.forget(groupId, f.at);
+      else this.account.done(groupId);
+    }
   }
 
   handle(link: MeshLink, msg: LinkMessage): boolean {
@@ -285,14 +388,16 @@ export class GroupHub {
    */
   private probe(groupId: string, from: string): GroupEngine | undefined {
     const known = this.probes.get(groupId);
-    const asked = this.joins.askedFor(groupId)?.inviter.card.peerId === from;
+    // Your other computers, and anyone in a group one of them is in (BLG-1483), may hand it to you.
+    const own = from === this.me || this.account.wanted(groupId)?.ask.includes(from) === true;
+    const asked = own || this.joins.askedFor(groupId)?.inviter.card.peerId === from;
     if (known && !known.refused) return known.from === from ? known.engine : undefined;
     // Refused from them a moment ago: not again, unless you've since used their invitation.
     if (known?.from === from && !asked) return undefined;
     if (!asked && !this.opts.trusted(from)) return undefined;
     const fromPeer = [...this.probes.values()].filter((p) => p.from === from).length;
-    if (this.probes.size >= MAX_PROBES || fromPeer >= MAX_PROBES_PER_PEER || this.engines.size >= MAX_GROUPS) return undefined;
-    const engine = new GroupEngine(this.opts.keys, new GroupLog(groupId, undefined, PROBE_PENDING_BYTES));
+    if (this.probes.size >= MAX_PROBES || (fromPeer >= MAX_PROBES_PER_PEER && from !== this.me) || this.engines.size >= MAX_GROUPS) return undefined;
+    const engine = new GroupEngine(this.opts.keys, new GroupLog(groupId, undefined, PROBE_PENDING_BYTES), this.chains);
     this.probes.set(groupId, { engine, from, at: Date.now() });
     return engine;
   }
@@ -334,7 +439,7 @@ export class GroupHub {
       this.adoptProbe(engine);
       return;
     }
-    this.gossip(engine, added, link.peerId);
+    this.gossip(engine, added, link);
     this.settled(engine, added);
   }
 
@@ -352,11 +457,13 @@ export class GroupHub {
     this.probes.delete(probe.id);
     this.forgotten.drop(probe.id);
     this.goodbyes.drop(probe.id);
-    const engine = new GroupEngine(this.opts.keys, probe.log.persistTo(this.file(probe.id)));
+    this.account.done(probe.id);
+    const engine = new GroupEngine(this.opts.keys, probe.log.persistTo(this.file(probe.id)), this.chains);
     this.engines.set(engine.id, engine);
     this.joins.joined(engine.id);
     this.settled(engine, engine.log.ordered());
     for (const link of this.opts.linked()) if (this.mayHear(engine, link.peerId)) this.sendHeads(engine, link);
+    this.opts.onIndex?.(engine.id);
   }
 
   private settled(engine: GroupEngine, entries: readonly Entry[]): void {
@@ -366,11 +473,14 @@ export class GroupHub {
     if (entries.some((e) => e.type !== 'message' && e.type !== 'sender_key')) this.opts.onChange();
   }
 
-  /** Pass entries on to every linked member (except where they came from). */
-  private gossip(engine: GroupEngine, entries: readonly Entry[], except?: string): void {
+  /**
+   * Pass entries on to every linked member, except where they came from: that person's computers (they
+   * keep each other in step), or only that link when it was another computer of yours.
+   */
+  private gossip(engine: GroupEngine, entries: readonly Entry[], from?: MeshLink): void {
     if (!entries.length) return;
     for (const link of this.opts.linked()) {
-      if (link.peerId === except) continue;
+      if (link === from || (from && from.peerId !== this.me && link.peerId === from.peerId)) continue;
       if (engine.isMember(link.peerId)) {
         for (let i = 0; i < entries.length; i += BATCH) link.send({ t: 'g_entries', group: engine.id, entries: entries.slice(i, i + BATCH) });
       } else if (engine.model?.removed.has(link.peerId)) {

@@ -6,6 +6,7 @@ import { releaseConfig } from './config.js';
 import type { TraceDestinations } from './destinations.js';
 import { attachObserver } from './hook.js';
 import { TelemetryService } from './service.js';
+import { slackOf } from '../core/slack/launch.js';
 
 /** The telemetry service of each session (the IPC handlers find it here). */
 const services = new WeakMap<object, TelemetryService>();
@@ -45,7 +46,7 @@ export function launchTelemetry(host: { readonly session: object & { readonly en
     ...(config ? { config } : {}),
     version: installedVersion(),
     ...(host.demo ? { file: null, pretend: true, config: DEMO, fetch: demoFetch } : {}),
-    secrets: () => host.session.env.secretValues(),
+    secrets: () => [...host.session.env.secretValues(), ...(slackOf(host.session)?.secretValues() ?? [])],
     destinations: host.session.env,
     runtimes: () => ready,
   });

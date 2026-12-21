@@ -55,6 +55,8 @@ export interface TasksPrefs {
   readonly who: string;
   /** Only tasks with one of these labels ([] = any): "only bugs", "bugs and features". Names, lowercase. */
   readonly labels: readonly string[];
+  /** Labels unticked from "all labels": tasks with one of these are left out. Used while `labels` is empty. */
+  readonly hiddenLabels: readonly string[];
   /** Groups folded in the list: statuses, or stages of a board's own pipeline (their ids). */
   readonly folded: readonly string[];
   /**
@@ -66,7 +68,7 @@ export interface TasksPrefs {
   readonly sort: TaskSort;
 }
 
-export const DEFAULT_TASKS_PREFS: TasksPrefs = { scope: 'active', display: 'board', project: '', board: '', repos: [], who: '', labels: [], folded: ['canceled'], opened: [], sort: 'default' };
+export const DEFAULT_TASKS_PREFS: TasksPrefs = { scope: 'active', display: 'board', project: '', board: '', repos: [], who: '', labels: [], hiddenLabels: [], folded: ['canceled'], opened: [], sort: 'default' };
 
 export const SCOPES: ReadonlyArray<{ readonly value: Scope; readonly label: string; readonly hint: string }> = [
   { value: 'active', label: 'Active', hint: 'Ready, In Progress and In Review' },
@@ -74,6 +76,8 @@ export const SCOPES: ReadonlyArray<{ readonly value: Scope; readonly label: stri
   { value: 'all', label: 'All', hint: 'Everything open, and what finished this week' },
   { value: 'archived', label: 'Archive', hint: 'Finished tasks you archived: their words and history kept' },
 ];
+
+const labelNames = (raw: unknown): string[] => (Array.isArray(raw) ? [...new Set(raw.filter((l): l is string => typeof l === 'string' && l.length > 0 && l.length <= 32).map((l) => l.toLowerCase()))] : []);
 
 /** Saved prefs, read kindly (anything odd falls back to the default). */
 export function readTasksPrefs(raw: string | null): TasksPrefs {
@@ -86,7 +90,8 @@ export function readTasksPrefs(raw: string | null): TasksPrefs {
       board: typeof p.board === 'string' ? p.board : '',
       repos: Array.isArray(p.repos) ? p.repos.filter((r): r is string => typeof r === 'string') : [],
       who: typeof p.who === 'string' ? p.who : '',
-      labels: Array.isArray(p.labels) ? [...new Set(p.labels.filter((l): l is string => typeof l === 'string' && l.length > 0 && l.length <= 32).map((l) => l.toLowerCase()))] : [],
+      labels: labelNames(p.labels),
+      hiddenLabels: labelNames(p.hiddenLabels),
       folded: Array.isArray(p.folded) ? p.folded.filter((s): s is string => typeof s === 'string' && (isStatus(s) || STAGE_ID.test(s))) : DEFAULT_TASKS_PREFS.folded,
       opened: Array.isArray(p.opened) ? p.opened.filter((id): id is string => typeof id === 'string') : DEFAULT_TASKS_PREFS.opened,
       sort: TASK_SORTS.some((s) => s.value === p.sort) ? p.sort! : DEFAULT_TASKS_PREFS.sort,
@@ -155,23 +160,25 @@ export const toggleOpened = (opened: readonly string[], epicId: string): string[
 /** Whether a task is for `who` ('' = anyone, 'nobody' = unassigned, 'private' = only you see it, else an assignee key). */
 export const isFor = (issue: Issue, who: string): boolean => (!who ? true : who === 'nobody' ? !issue.assignee : who === 'private' ? Boolean(issue.private) : assigneeKey(issue.assignee) === who);
 
-/** Whether a task has one of `labels` ([] = any task). */
-export const hasLabel = (issue: Pick<Issue, 'labels'>, labels: readonly string[]): boolean => !labels.length || issue.labels.some((l) => labels.includes(l.toLowerCase()));
+/** Whether a task has one of `labels` ([] = any task), and none of the `hidden` ones. */
+export const hasLabel = (issue: Pick<Issue, 'labels'>, labels: readonly string[], hidden: readonly string[] = []): boolean =>
+  (!labels.length || issue.labels.some((l) => labels.includes(l.toLowerCase()))) && !issue.labels.some((l) => hidden.includes(l.toLowerCase()));
 
 /**
  * One board's tasks in a scope, for someone, matching words, in list order (`project` is the board;
- * `repos`: only those running in these, none or empty: all; `labels`: only those with one of them).
+ * `repos`: only those running in these, none or empty: all; `labels`: only those with one of them; `hiddenLabels`: none with one of them).
  * A repo's own board also shows the tasks running in its repo from other boards (`showsOn`).
  */
-export function scoped(board: BoardState, prefs: Pick<TasksPrefs, 'scope' | 'project' | 'who'> & { readonly repos?: readonly string[]; readonly labels?: readonly string[] }, selfId: string, query = '', now = Date.now()): Issue[] {
+export function scoped(board: BoardState, prefs: Pick<TasksPrefs, 'scope' | 'project' | 'who'> & { readonly repos?: readonly string[]; readonly labels?: readonly string[]; readonly hiddenLabels?: readonly string[] }, selfId: string, query = '', now = Date.now()): Issue[] {
   const labels = prefs.labels ?? [];
-  return filterIssues(board, { scope: prefs.scope, selfId, now, boardId: prefs.project, visiting: true, ...(prefs.repos?.length ? { repos: prefs.repos } : {}), ...(query.trim() ? { query } : {}) }).filter((i) => isFor(i, prefs.who) && hasLabel(i, labels));
+  const hidden = prefs.hiddenLabels ?? [];
+  return filterIssues(board, { scope: prefs.scope, selfId, now, boardId: prefs.project, visiting: true, ...(prefs.repos?.length ? { repos: prefs.repos } : {}), ...(query.trim() ? { query } : {}) }).filter((i) => isFor(i, prefs.who) && hasLabel(i, labels, hidden));
 }
 
 /** How many unfinished tasks each scope has on a board (for someone, in some repos, with some labels), and how many are archived: the tabs' counts. */
-export function scopeCounts(board: BoardState, project: string, who: string, selfId: string, now = Date.now(), repos: readonly string[] = [], labels: readonly string[] = []): Readonly<Record<Scope, number>> {
-  const count = (scope: Scope): number => scoped(board, { scope, project, who, repos, labels }, selfId, '', now).filter((i) => isOpen(i.status)).length;
-  return { active: count('active'), backlog: count('backlog'), all: count('all'), archived: scoped(board, { scope: 'archived', project, who, repos, labels }, selfId, '', now).length };
+export function scopeCounts(board: BoardState, project: string, who: string, selfId: string, now = Date.now(), repos: readonly string[] = [], labels: readonly string[] = [], hiddenLabels: readonly string[] = []): Readonly<Record<Scope, number>> {
+  const count = (scope: Scope): number => scoped(board, { scope, project, who, repos, labels, hiddenLabels }, selfId, '', now).filter((i) => isOpen(i.status)).length;
+  return { active: count('active'), backlog: count('backlog'), all: count('all'), archived: scoped(board, { scope: 'archived', project, who, repos, labels, hiddenLabels }, selfId, '', now).length };
 }
 
 /**
@@ -183,10 +190,32 @@ export function filterLabels(set: readonly string[], issues: readonly Pick<Issue
   return [...new Set([...set, ...extra, ...picked])];
 }
 
-/** A label filter's words: "All labels", one's title, or "2 labels". */
-export function labelsFilterLabel(picked: readonly string[], title: (name: string) => string): string {
-  if (!picked.length) return 'All labels';
-  return picked.length === 1 ? title(picked[0]!) : `${picked.length} labels`;
+/** The labels ticked in the filter: the picked ones, or (none picked) every one but the hidden. */
+export const checkedLabels = (choices: readonly string[], picked: readonly string[], hidden: readonly string[]): string[] => (picked.length ? [...picked] : choices.filter((l) => !hidden.includes(l)));
+
+/** The one label still ticked: unticking it ticks every label again, so the filter never shows nothing. */
+export function isLastTicked(choices: readonly string[], picked: readonly string[], hidden: readonly string[], label: string): boolean {
+  const checked = checkedLabels(choices, picked, hidden);
+  return checked.length === 1 && checked[0] === label;
+}
+
+/**
+ * A click on a label in the filter. From "all labels" (every one ticked) it unticks the label, which
+ * hides the tasks with it; after "only this" it adds or removes the label from the ones shown. Every
+ * label ticked again, or the last one unticked, is "all labels".
+ */
+export function toggleLabel(choices: readonly string[], picked: readonly string[], hidden: readonly string[], label: string): Pick<TasksPrefs, 'labels' | 'hiddenLabels'> {
+  if (isLastTicked(choices, picked, hidden, label)) return { labels: [], hiddenLabels: [] };
+  if (!picked.length) return { labels: [], hiddenLabels: hidden.includes(label) ? hidden.filter((l) => l !== label) : [...hidden, label] };
+  const next = picked.includes(label) ? picked.filter((l) => l !== label) : [...picked, label];
+  return { labels: choices.every((l) => next.includes(l)) ? [] : next, hiddenLabels: [] };
+}
+
+/** A label filter's words: "All labels", one's title, "2 labels", or "All but Bug" / "All but 2". */
+export function labelsFilterLabel(picked: readonly string[], title: (name: string) => string, hidden: readonly string[] = []): string {
+  if (picked.length) return picked.length === 1 ? title(picked[0]!) : `${picked.length} labels`;
+  if (!hidden.length) return 'All labels';
+  return `All but ${hidden.length === 1 ? title(hidden[0]!) : hidden.length}`;
 }
 
 /** Done tasks a board shows (not archived yet): what Archive Done takes. */

@@ -122,7 +122,7 @@ function bashOf(command: string): { input: Record<string, unknown>; output: stri
 const unquote = (s: string): string => s.replace(/^"(.*)"$/, '$1');
 
 /** Beluga's tools in the demo's lines: which input the line's words are. */
-const KLAUD_ARG: Readonly<Record<string, string>> = { ask_person: 'person', wait_for: 'task', run_on_peer: 'command', write_report: 'title', continue_in_worktree: 'task' };
+const KLAUD_ARG: Readonly<Record<string, string>> = { ask_person: 'person', wait_for: 'task', run_on_peer: 'command', write_report: 'title', continue_in_worktree: 'task', work_in_project: 'task' };
 const KLAUD_OUT: Readonly<Record<string, (arg: string) => string>> = {
   who_can: () => JSON.stringify([{ name: 'bob', status: 'online', offers: ['project', 'shell'] }, { name: 'mia', status: 'away', offers: ['project'] }], null, 2),
   ask_person: (who) => `Task t_demo sent to ${who}'s Claude. Call wait_for to get the answer.`,

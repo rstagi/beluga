@@ -26,6 +26,9 @@ const KINDS: ReadonlyArray<readonly [Toggle, string, string]> = [
   ['planMilestones', 'Plans: milestones only', 'A plan tells you when a milestone passes, fails or waits for you, and when its agent asks you something. Its tasks finishing go quietly into the bell'],
 ];
 
+/** The label of the row in Tell me when with this switch (where a notice's "turn off" lands). */
+export const notifyKindLabel = (key: string): string | undefined => KINDS.find(([k]) => k === key)?.[1];
+
 /**
  * Settings › Notifications: whether they reach you (and how to fix it when macOS is in the
  * way), the sound with a test right under it, and what reaches you when.
@@ -51,6 +54,9 @@ export function NotificationSettings() {
         </Row>
         <Row label="See the pop-up" detail="A pretend friend’s request and a pretend decision, in the corner of the screen for a minute. Their buttons do nothing.">
           <Button onClick={previewRequestPopup}>Preview Pop-up</Button>
+        </Row>
+        <Row label="Mute chats in Later" detail="A chat you put off with Remind Me Later stays quiet till its time, also when your agent asks you something there: no notification, no pop-up, no phone push. When its time comes it is back in the Inbox, and what it asked is waiting there.">
+          <Switch label="Mute chats in Later" on={n.muteLater !== false} onChange={(v) => save({ muteLater: v })} />
         </Row>
         <Row label="Only when Beluga isn’t in front" detail="Stay quiet while you’re using Beluga. In the conversation you’re looking at, only a long run of yours finishing is announced.">
           <Switch label="Only when Beluga isn’t in front" on={n.onlyAway} onChange={(v) => save({ onlyAway: v })} />

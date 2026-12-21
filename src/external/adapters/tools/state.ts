@@ -5,13 +5,14 @@ import { createDashboardToolDefs } from '../../../agent/dashboard-tools.js';
 import { createPlanToolDefs } from '../../../agent/plan-tools.js';
 import { createSentinelToolDefs } from '../../../agent/sentinel-tools.js';
 import type { BoardTools, CallNotesTools, DashboardTools, PlanTools, SentinelTools } from '../../../agent/types.js';
+import { criteria } from '../../../core/board/criteria.js';
 import { isSecretPath } from '../../../core/shares.js';
 import { withFamily } from '../chat-family.js';
 import { ToolRefusal } from '../../domain/decide.js';
 import { reachedProjects, reachesProject, type Grant } from '../../domain/grant.js';
 import type { AgentId, ChatControl } from '../../ports/chat-control.js';
 import type { StatePort } from '../../ports/state.js';
-import type { ExternalToolDef, Resolved } from '../mcp-tools.js';
+import { type ExternalToolDef, type Resolved, ToolContent } from '../mcp-tools.js';
 import { type Run, adapt, call, isInside } from './adapt.js';
 import { DATA_NOTICE, untrusted } from './read.js';
 
@@ -24,6 +25,8 @@ import { DATA_NOTICE, untrusted } from './read.js';
  */
 
 const CARD_DETAIL_MAX = 1000;
+const CRITERION_MAX = 500;
+const FIELD_ITEMS = 50;
 
 const TASK_KEY = z.string().min(2).max(40).describe('The task\'s key, like BOB-12.');
 const PLAN_ID = z.string().min(1).max(80).describe('The plan\'s id, from plan_list.');
@@ -113,7 +116,24 @@ export function stateTools(port: StatePort, control: ChatControl): ExternalToolD
   const planDefs = createPlanToolDefs({} as PlanTools);
 
   // The board goes by a repo's name, and an agent may give its id.
-  const runBoard: Run = (def, args, grant) => call(createBoardToolDefs(port.board(agent(grant), has(grant))), def.name, typeof args.project === 'string' ? { ...args, project: port.projectName(args.project) ?? args.project } : args);
+  const runBoard: Run = async (def, args, grant) => {
+    const result = await callBoard(def, args, grant);
+    return def.name === 'task_get' && !(result instanceof ToolContent) ? { ...(result as object), ...taskFields(String(args.key)) } : result;
+  };
+  /** task_get's blockers and criteria as data, beside its unchanged text. A blocker shows only its key and status: never its brief, wherever it is. */
+  const taskFields = (key: string) => {
+    const facts = port.taskFacts(key);
+    if (!facts) return {};
+    return {
+      blockedBy: facts.blockedBy.slice(0, FIELD_ITEMS),
+      criteria: criteria(facts.acceptance).slice(0, FIELD_ITEMS).map((c) => ({ text: untrusted(c.text, CRITERION_MAX), state: c.state, ...(c.reason ? { reason: untrusted(c.reason, CRITERION_MAX) } : {}) })),
+      // File names and words come from the repo and its agent: marked as data, capped.
+      ...(facts.land ? { land: { state: facts.land.state, ...(facts.land.reason ? { reason: facts.land.reason } : {}), ...(facts.land.why ? { why: untrusted(facts.land.why, CRITERION_MAX) } : {}), ...(facts.land.files?.length ? { files: facts.land.files.slice(0, FIELD_ITEMS).map((f) => untrusted(f, CRITERION_MAX)) } : {}), ...(facts.land.tries ? { tries: facts.land.tries } : {}), ...(facts.land.mainFolder ? { mainFolder: { kind: facts.land.mainFolder.kind, message: untrusted(facts.land.mainFolder.message, CRITERION_MAX) } } : {}) } } : {}),
+      ...(facts.start ? { start: { state: facts.start.state, ...(facts.start.reason ? { reason: facts.start.reason } : {}), ...(facts.start.why ? { why: untrusted(facts.start.why, CRITERION_MAX) } : {}) } } : {}),
+      ...(facts.chat ? { chat: facts.chat } : {}),
+    };
+  };
+  const callBoard: Run = (def, args, grant) => call(createBoardToolDefs(port.board(agent(grant), has(grant))), def.name, typeof args.project === 'string' ? { ...args, project: port.projectName(args.project) ?? args.project } : args);
   const runSentinel: Run = (def, args, grant) => call(createSentinelToolDefs(port.sentinels(has(grant))), def.name, args);
   const runCallNotes: Run = (def, args) => {
     const notes = port.callNotes();
@@ -141,7 +161,7 @@ export function stateTools(port: StatePort, control: ChatControl): ExternalToolD
 
   return [
     ...adapt(boardDefs, runBoard, [
-      { name: 'task_get', shape: keyed, resolve: (a, g) => taskTarget(a.key, g) },
+      { name: 'task_get', shape: keyed, resolve: (a, g) => taskTarget(a.key, g), extra: ' Beside the text: blockedBy ([{key, status, open}]) and criteria ([{text, state: done|open|deferred|not_done, reason}]) as fields, and land: how its own land (Straight to main, then: "land") last went, as {state: held|solving|stopped|landed, reason: blockers|criteria|conflict|dirty|wrong_branch|moved|unsolved|turn|error, why, files, tries (how many times in a row its agent was asked to solve it), mainFolder ({kind: updated|up_to_date|skipped|failed, message}: a landed Plastic task\'s main folder)}. Its change moves the task\'s updatedAt. start ({state: preparing|failed, reason: interrupted|error, why}) while a start_task is in flight or failed, and chat: its worktree\'s chat id (for beluga_chat_wait) while that worktree is there and not archived.' },
       { name: 'task_list', resolve: () => nothing, extra: ' It shows only tasks in the projects this agent reaches.' },
       { name: 'task_create', drop: ['private'], resolve: taskCreate, extra: ' Name the project, or a parent task.' },
       { name: 'board_create', resolve: (a, g) => ((a.repos as readonly string[]).every((r) => named(r, g)) ? nothing : { target: '', inScope: false }) },
@@ -197,7 +217,7 @@ export function stateTools(port: StatePort, control: ChatControl): ExternalToolD
       { name: 'plan_write', shape: onPlan, resolve: (a, g) => also(planTarget(a.plan, g), namedInPlan(a, g)), extra: ' A person approves it. No tool can.' },
       { name: 'plan_update', shape: onPlan, resolve: (a, g) => also(planTarget(a.plan, g), namedInPlan(a, g)), extra: ' From an external agent they always wait for a person to approve them, also on autopilot.' },
       { name: 'plan_start_task', shape: onPlan, resolve: (a, g) => planTarget(a.plan, g) },
-      { name: 'plan_pause', shape: onPlan, resolve: (a, g) => (a.paused === false ? { denial: 'needs_person', message: 'Only a person resumes a plan.' } : planTarget(a.plan, g)), extra: ' An external agent can only pause: paused false is refused.' },
+      { name: 'plan_pause', shape: onPlan, resolve: (a, g) => planTarget(a.plan, g), extra: ' paused false resumes it.' },
     ]),
     {
       name: 'plan_message_task',

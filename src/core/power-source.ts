@@ -23,7 +23,7 @@ export const onBattery = (batt: string): boolean => /drawing from '[^']*Battery/
 export const lowPowerOn = (settings: string): boolean => /^\s*(lowpowermode|powermode)\s+1\s*$/im.test(settings);
 
 const pmset = (args: readonly string[]): Promise<string> =>
-  new Promise((resolve) => execFile('pmset', [...args], { timeout: 5_000 }, (err, out) => resolve(err ? '' : out)));
+  new Promise((resolve) => execFile('pmset', [...args], { windowsHide: true, timeout: 5_000 }, (err, out) => resolve(err ? '' : out)));
 
 /** One of Linux's /sys/class/power_supply entries: its `type` (Battery, Mains, USB…) and `status`. */
 export interface LinuxSupply {

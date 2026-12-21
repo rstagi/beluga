@@ -19,6 +19,7 @@ const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
 const groupId = z.string().regex(/^[0-9a-f]{32}$/);
 const msgId = z.string().regex(/^[\w-]{8,64}$/);
 const tid = z.number().int().min(0).max(2 ** 31);
+const sig = z.string().max(200);
 
 export const LinkMessage = z.discriminatedUnion('t', [
   /**
@@ -41,8 +42,11 @@ export const LinkMessage = z.discriminatedUnion('t', [
    * friend while they settle which to keep, BLG-728) never replaces it. A Mac from before it leaves it out.
    */
   z.object({ t: z.literal('presence'), presence: PresenceSchema, pat: z.number().int().min(0).optional() }),
-  /** A direct message (end-to-end: the link is a Noise channel between the two of you). */
-  z.object({ t: z.literal('dm'), id: msgId, text: z.string().max(8_000), ts: z.number().int().min(0), x: z.unknown().optional() }),
+  /**
+   * A direct message (end-to-end: the link is a Noise channel between the two of you). `sig` (BLG-1483):
+   * the author's account signature (dm-fill.ts), kept with it so it can be handed back; older Macs leave it out.
+   */
+  z.object({ t: z.literal('dm'), id: msgId, text: z.string().max(8_000), ts: z.number().int().min(0), x: z.unknown().optional(), sig: sig.optional() }),
   /**
    * Someone's Claude started (or stopped) answering in a conversation: `g` a group's id, or none for your direct messages; `agent`: which of theirs (BLG-498; an older Mac leaves it out).
    * BLG-1191: `step`, what it's doing now in a few words made from its tool's name only (shared/live-step.ts), and `n`, its steps so far. An older Mac leaves them out and ignores them.
@@ -59,19 +63,29 @@ export const LinkMessage = z.discriminatedUnion('t', [
   /** BLG-798: their direct messages up to this one were on your screen (on a device of yours, never sent by an Always On on its own). Older Macs ignore it. */
   z.object({ t: z.literal('dm_seen'), id: msgId }),
   /** The author deleted (no `text`) or edited one of their direct messages; `at` orders edits (BLG-425). */
-  z.object({ t: z.literal('dm_change'), id: msgId, text: z.string().max(8_000).optional(), at: z.number().int().min(0) }),
+  z.object({ t: z.literal('dm_change'), id: msgId, text: z.string().max(8_000).optional(), at: z.number().int().min(0), sig: sig.optional() }),
   z.object({ t: z.literal('dm_change_ack'), id: msgId, at: z.number().int().min(0) }),
   /** BLG-702: you put an emoji on a direct message (`on`) or took it off; `at` orders your changes to it. Older Macs ignore it. */
   z.object({ t: z.literal('dm_react'), id: msgId, e: EmojiSchema, on: z.boolean(), at: z.number().int().min(0) }),
   z.object({ t: z.literal('dm_react_ack'), id: msgId, e: EmojiSchema, at: z.number().int().min(0) }),
+  /**
+   * BLG-1483: a computer of yours and a friend's compare the thread they share since `s` (dm-fill.ts):
+   * its digest, then (differing) the ids each knows, then what the other lacks. Older Macs ignore them.
+   */
+  z.object({ t: z.literal('dm_sum'), s: z.number().int().min(0), h: z.string().min(1).max(64) }),
+  z.object({ t: z.literal('dm_have'), s: z.number().int().min(0), ids: z.array(msgId).max(2_000), ask: z.boolean() }),
+  z.object({ t: z.literal('dm_fill'), m: z.array(z.unknown()).max(200) }),
   /** The newest entries I have of a group we're both in. */
   z.object({ t: z.literal('g_heads'), group: groupId, heads: z.array(hex64).max(64) }),
   /** Send me what I'm missing (these are my newest entries). */
   z.object({ t: z.literal('g_sync'), group: groupId, heads: z.array(hex64).max(64) }),
   z.object({ t: z.literal('g_entries'), group: groupId, entries: z.array(z.unknown()).max(500), more: z.boolean().optional() }),
-  /** Relaying: open a tunnel to someone through you; bytes inside are Noise-encrypted end to end. */
-  z.object({ t: z.literal('tun_open'), tid, to: PeerIdSchema }),
-  z.object({ t: z.literal('tun_in'), tid, from: PeerIdSchema }),
+  /**
+   * Relaying: open a tunnel to someone through you; bytes inside are Noise-encrypted end to end.
+   * `a` (BLG-1482): which of their computers (its address); a Mac from before it leaves it out.
+   */
+  z.object({ t: z.literal('tun_open'), tid, to: PeerIdSchema, a: hex64.optional() }),
+  z.object({ t: z.literal('tun_in'), tid, from: PeerIdSchema, a: hex64.optional() }),
   /** `o`: the sender picked this tunnel id (each side of a hop numbers its own tunnels). */
   z.object({ t: z.literal('tun_data'), tid, o: z.boolean(), d: z.string().max(90_000) }),
   z.object({ t: z.literal('tun_close'), tid, o: z.boolean(), reason: z.string().max(200).optional() }),
@@ -81,10 +95,14 @@ export const LinkMessage = z.discriminatedUnion('t', [
   z.object({ t: z.literal('share'), p: z.unknown() }),
   /** Team boards (core/team): friends on the same GitHub repo; a frame it checks itself, between friends only. */
   z.object({ t: z.literal('team'), p: z.unknown() }),
+  /** A pass to a member's box at a factory's drop, or that it is off (drop-client.ts, BLG-1565); between friends only. Older Macs ignore it. */
+  z.object({ t: z.literal('drop_pass'), p: z.unknown() }),
   /** Calls in a conversation (core/calls, BLG-706): ringing, who's in, and WebRTC setup; a frame it checks itself, between people in that conversation. */
   z.object({ t: z.literal('call'), p: z.unknown() }),
   /** The leaderboard (core/leaderboard, BLG-904): a friend's day sums; a frame it checks itself, between friends only. Older Macs ignore it. */
   z.object({ t: z.literal('stats'), p: z.unknown() }),
+  /** The Slack bot (core/slack, BLG-1500): a new member's code, the team's app for them, a mention for them; a frame it checks itself, between friends only. Older Macs ignore it. */
+  z.object({ t: z.literal('slack'), p: z.unknown() }),
   /**
    * Friend requests over the network (friend-asks.ts, BLG-1041/1042): a one-time invitation only the
    * receiver may use (`for`, `name`: someone else's, passed on by your friend); not now (`to`: pass it
@@ -95,6 +113,29 @@ export const LinkMessage = z.discriminatedUnion('t', [
   z.object({ t: z.literal('fr_find'), rid: msgId, q: z.string().trim().min(2).max(40) }),
   z.object({ t: z.literal('fr_found'), rid: msgId, people: z.array(z.object({ peerId: PeerIdSchema, name: NameSchema })).max(8) }),
   z.object({ t: z.literal('fr_pass'), to: PeerIdSchema, link: z.string().regex(/^beluga:\/\/add#[\w-]{22}$/), exp: z.number().int().positive(), name: NameSchema }),
+  /**
+   * BLG-1477: this friend's identity moved to another (moves.ts, a notice signed by both keys), sent
+   * over a link made with the old key. `moved_ok`: the move was taken (the sender stops saying it).
+   * Older Macs ignore both, and keep the friend on the old id.
+   */
+  z.object({ t: z.literal('moved'), n: z.unknown() }),
+  z.object({ t: z.literal('moved_ok'), to: PeerIdSchema }),
+  /**
+   * BLG-1482: the account's computers, signed by its key (devices.ts): sent after the hello, and again
+   * when it changes. A friend keeps the newest and links to each one. Older Macs ignore it.
+   */
+  z.object({ t: z.literal('devs'), l: z.unknown() }),
+  /** BLG-1482: between computers of one account only: keeping each other in step (account-sync.ts) and who does what (duties.ts). */
+  z.object({ t: z.literal('acct'), p: z.unknown() }),
+  /**
+   * BLG-1483, sealed updates (held-updates.ts), only with a friend whose hello said `account.hold`:
+   * leave one for another computer of yours (`u`, sealed to it, signed by the sender); ask for what
+   * waits for this computer (`a`: its address, the one on this link); and get it, handed over once.
+   * Older Macs ignore all three.
+   */
+  z.object({ t: z.literal('held_put'), u: z.unknown() }),
+  z.object({ t: z.literal('held_get'), a: hex64 }),
+  z.object({ t: z.literal('held_data'), l: z.array(z.unknown()).max(64) }),
 ]);
 export type LinkMessage = z.infer<typeof LinkMessage>;
 

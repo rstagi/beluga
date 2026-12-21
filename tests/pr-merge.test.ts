@@ -88,6 +88,7 @@ describe('explainMergeError', () => {
     ['GraphQL: Changes requested by a reviewer (mergePullRequest)', 'reviews', /approving review/],
     ['GraphQL: Required status check "test" is expected. (mergePullRequest)', 'checks', /checks haven’t passed/],
     ['X Pull request #42 is not mergeable: the base branch policy prohibits the merge.\nTo have the pull request merged after all the requirements have been met, add the `--auto` flag.', 'blocked', /rules don’t allow/],
+    ['GraphQL: This branch can\'t be rebased (mergePullRequest)', 'rebase', /Squash and merge/],
     ['GraphQL: Auto merge is not allowed for this repository (enablePullRequestAutoMerge)', 'auto_off', /Allow auto-merge/],
     ['GraphQL: Squash merges are not allowed on this repository. (mergePullRequest)', 'method', /Squash merging isn’t allowed/],
     ['GraphQL: Pull Request is still a draft (mergePullRequest)', 'draft', /draft/],
@@ -117,7 +118,10 @@ function bench(start: PullRequest | undefined, answer: (opts: MergeOptions) => P
   const ws: Record<string, unknown> = { id: 'auth', name: 'auth', kind: 'worktree', branch: 'klaud/auth', path: at, projectId: 'p1', status: { changed: 0, ahead: 2, behind: 0 } };
   // Whether the PR's head holds HEAD's commits (pr.ts headCarries): unknown unless a test says.
   let carries: { head?: string; carries?: boolean } = {};
-  const manager = { list: [{ id: 'p1', workspaces: [ws] }], find: (id: string) => (id === ws.id ? ws : undefined), setMergeWait: (_id: string, wait: unknown) => void (ws.mergeWhenReady = wait), setMergeSaid: () => undefined, setMergedHead: () => false };
+  const project: Record<string, unknown> = { id: 'p1', workspaces: [ws] };
+  // Commits the branch merged in from a fork's original (pr.ts mergedInCommits).
+  let mergedIn = 0;
+  const manager = { list: [project], find: (id: string) => (id === ws.id ? ws : undefined), setMergeWait: (_id: string, wait: unknown) => void (ws.mergeWhenReady = wait), setMergeSaid: () => undefined, setMergedHead: () => false };
   let clock = 1_000_000;
   let github = start;
   const merges: Array<{ dir: string; number: number; opts: MergeOptions }> = [];
@@ -142,6 +146,7 @@ function bench(start: PullRequest | undefined, answer: (opts: MergeOptions) => P
     remoteRef: () => undefined,
     unpushedCommits: async () => unpushed,
     headCarries: async () => carries,
+    mergedInCommits: async () => mergedIn,
     pushForPr: async (_dir, head) => {
       if (pushFails) throw pushFails;
       pushes.push(head);
@@ -169,7 +174,8 @@ function bench(start: PullRequest | undefined, answer: (opts: MergeOptions) => P
   const github$ = (next: PullRequest | undefined): void => void (github = next);
   const later = (ms: number): void => void (clock += ms);
   const here = (next: typeof carries): void => void (carries = next);
-  return { wb, store, ws, merges, pushes, cancels, readied, deleted, toasts, notices, views, github: github$, later, here, pr: () => store.getState().prs.auth };
+  const syncOf = (fork: unknown, commits: number): void => void ((project.fork = fork), (mergedIn = commits));
+  return { wb, store, ws, syncOf, merges, pushes, cancels, readied, deleted, toasts, notices, views, github: github$, later, here, pr: () => store.getState().prs.auth };
 }
 
 describe('Workbench.mergePr', () => {
@@ -214,6 +220,19 @@ describe('Workbench.mergePr', () => {
     const refused = bench(running, () => new Error('HTTP 403: Resource not accessible by integration'));
     await refused.wb.mergePr('auth', { method: 'squash', admin: true });
     expect([...plain.cancels, ...refused.cancels]).toEqual([]);
+  });
+
+  it('a fork’s sync with its original is never squashed: the original’s commits must reach the fork', async () => {
+    const fork = { host: 'github.com', owner: 'rstagi', repo: 'app', url: 'https://github.com/rstagi/app', branch: 'main', forkBranch: 'main' };
+    const b = bench(pr(), () => pr({ state: 'MERGED' }));
+    b.syncOf(fork, 20);
+    await b.wb.mergePr('auth', { method: 'squash' });
+    expect(b.merges.map((m) => m.opts.method)).toEqual(['merge']);
+    // A fork's own work (nothing merged in from the original) still squashes.
+    const own = bench(pr(), () => pr({ state: 'MERGED' }));
+    own.syncOf(fork, 0);
+    await own.wb.mergePr('auth', { method: 'squash' });
+    expect(own.merges.map((m) => m.opts.method)).toEqual(['squash']);
   });
 
   it('deletes the branch on GitHub only once merged', async () => {

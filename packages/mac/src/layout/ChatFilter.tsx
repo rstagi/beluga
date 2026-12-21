@@ -11,6 +11,12 @@ import { sameDeep } from '../lib/stable.js';
 import { conversationEntries } from './attention-model.js';
 import { type ChatFilter, FILTER_GROUPS, type FilterOptions, NO_FILTER, chipText, entryFacts, filterCount, filterOptions, filterView, firstGroup, optionCounts } from './chat-filter.js';
 import { Row } from './sidebar-parts.js';
+import { remoteWorkIn } from '../machines/remote-work.js';
+import { clearPlaceFilter, patchPlaceFilter, usePlaceFilter } from '../factory/sidebar/place-filter.js';
+import { GROUP_BYS, type GroupBy, HERE, ME, type Named, type PlaceFilter, hereShows } from '../factory/sidebar/sidebar-model.js';
+import { type SidebarWork, useSidebarWork } from '../factory/sidebar/use-sidebar-work.js';
+import { PersonAvatar } from '../network/Avatars.js';
+import { placeMark } from '../machines/MachineMark.js';
 import side from './Sidebar.module.css';
 import s from './ChatFilter.module.css';
 
@@ -23,9 +29,15 @@ import s from './ChatFilter.module.css';
  */
 
 type Group = (typeof FILTER_GROUPS)[number];
-const GROUP_TITLES: Readonly<Record<Group, string>> = { type: 'Type', status: 'Status', project: 'Project', agent: 'Agent', started: 'Started by' };
-const GROUP_ICONS: Readonly<Record<Group, IconName>> = { type: 'rows', status: 'clock', project: 'folder', agent: 'bot', started: 'person' };
-const SEARCH_WORDS: Readonly<Record<Group, string>> = { type: 'Filter types…', status: 'Filter statuses…', project: 'Filter projects…', agent: 'Filter agents…', started: 'Filter starters…' };
+/** Whose, which place and Group By (BLG-1587): one choice each, kept per window (factory/sidebar/place-filter.ts). */
+const PLACE_GROUPS = ['whose', 'place', 'groupBy'] as const;
+type PlaceGroup = (typeof PLACE_GROUPS)[number];
+type AnyGroup = Group | PlaceGroup;
+const isPlaceGroup = (g: AnyGroup): g is PlaceGroup => (PLACE_GROUPS as readonly string[]).includes(g);
+const GROUP_TITLES: Readonly<Record<AnyGroup, string>> = { whose: 'Whose', place: 'Place', groupBy: 'Group By', type: 'Type', status: 'Status', project: 'Project', agent: 'Agent', started: 'Started by' };
+const GROUP_ICONS: Readonly<Record<AnyGroup, IconName>> = { whose: 'people', place: 'laptop', groupBy: 'rows', type: 'rows', status: 'clock', project: 'folder', agent: 'bot', started: 'person' };
+const SEARCH_WORDS: Readonly<Record<AnyGroup, string>> = { whose: 'Filter people…', place: 'Filter places…', groupBy: 'Filter groupings…', type: 'Filter types…', status: 'Filter statuses…', project: 'Filter projects…', agent: 'Filter agents…', started: 'Filter starters…' };
+const GROUP_BY_LABELS: Readonly<Record<GroupBy, string>> = { none: 'Nothing', place: 'Place', person: 'Person' };
 
 /** Each type's icon and colour (a tinted square in the menu): the app's own tokens. */
 const TYPE_LOOK: Readonly<Record<string, { readonly icon: IconName; readonly tone: string }>> = {
@@ -47,7 +59,7 @@ export function useChatFilter(): { readonly filter: ChatFilter; readonly on: boo
 }
 
 /**
- * Whether a row that is no conversation (Activity, Requests) shows: never while a filter is on, as no
+ * Whether a row that is no conversation (Requests) shows: never while a filter is on, as no
  * filter's options match it, unless you are on its page (as the chat you're in always shows). One rule
  * for wherever the sidebar draws them: under the places, or in the categories.
  */
@@ -59,12 +71,20 @@ export function useNotChatRowShows(here: boolean): boolean {
 export function useFilterView(): { readonly on: boolean; readonly shows: (channel: string) => boolean; readonly hasProject: (id: string) => boolean; readonly none: boolean } {
   const { filter, on } = useChatFilter();
   const view = useApp((st) => (on ? viewOf(st, filter) : undefined), sameDeep);
+  // The place filter (BLG-1587) on another place or person: none of This Mac's rows show, only projects with rows there.
+  const local = hereShows(usePlaceFilter());
+  const { sources } = useSidebarWork();
+  const away = useApp((st) => (local ? undefined : st.projects.filter((p) => p.root).map((p) => ({ id: p.id, name: p.name, ...(p.origin ? { origin: p.origin } : {}) }))), sameDeep);
   return useMemo(() => {
+    if (away) {
+      const there = new Set(away.filter((p) => remoteWorkIn(p, sources).length).map((p) => p.id));
+      return { on: true, shows: () => false, hasProject: (id) => there.has(id), none: !sources.some((s) => s.snapshot?.projects.some((p) => p.workspaces.some((w) => w.kind !== 'main'))) };
+    }
     if (!view) return { on: false, shows: () => true, hasProject: () => true, none: false };
     const channels = new Set(view.channels);
     const projects = new Set(view.projects);
     return { on: true, shows: (c) => channels.has(c), hasProject: (id) => projects.has(id), none: view.matches === 0 };
-  }, [view]);
+  }, [view, away, sources]);
 }
 
 const viewOf = (st: AppState, filter: ChatFilter) => {
@@ -88,7 +108,7 @@ const menu = (() => {
 const useMenuOpen = (): boolean => useSyncExternalStore(menu.subscribe, menu.get);
 
 /** The group whose option you changed last, this session: the menu opens on it. */
-let lastGroup: Group | undefined;
+let lastGroup: AnyGroup | undefined;
 
 const setGroup = (filter: ChatFilter, group: Group, keys: readonly string[]): void => {
   lastGroup = group;
@@ -99,9 +119,12 @@ const clear = (): void => setPrefs({ chatFilter: NO_FILTER });
 
 /** The button beside the search field, with how many options are on at its corner. */
 export function FilterButton() {
-  const { filter, on } = useChatFilter();
+  const chat = useChatFilter();
+  const place = usePlaceFilter();
+  const { filter } = chat;
   const open = useMenuOpen();
-  const count = filterCount(filter);
+  const count = filterCount(filter) + placeCount(place);
+  const on = count > 0;
   const label = on ? `Filter chats, ${count} on` : 'Filter chats';
   return (
     <Popover.Root open={open} onOpenChange={menu.set}>
@@ -123,12 +146,18 @@ export function FilterButton() {
   );
 }
 
+/** How many of the place filter's choices differ from Mine, anywhere, not grouped. */
+const placeCount = (f: PlaceFilter): number => Number(f.whose !== 'mine' || !!f.person) + Number(!!f.place) + Number(f.group !== 'none');
+
 interface Item {
-  readonly group: Group;
+  readonly group: AnyGroup;
   readonly key: string;
   readonly label: string;
   readonly icon: ReactNode;
-  readonly count: number;
+  readonly count?: number;
+  /** A one-choice group's option (Whose, Place, Group By): whether it's the one, and picking it. */
+  readonly checked?: boolean;
+  readonly pick?: () => void;
   /** A model under its agent. */
   readonly inner?: boolean;
 }
@@ -139,13 +168,17 @@ function FilterMenu({ filter }: { filter: ChatFilter }) {
     const rows = conversationEntries(st).map((e) => entryFacts(st, e));
     return { options: filterOptions(st, rows, filter, st.prefs.chatCategories), counts: optionCounts(rows, filter) };
   }, sameDeep);
-  const [group, setGroupShown] = useState<Group>(() => firstGroup(filter, lastGroup));
+  const work = useSidebarWork();
+  const place = usePlaceFilter();
+  // Only while there's another place to look at: a computer or a factory.
+  const groups: readonly AnyGroup[] = work.places.length > 1 ? [...PLACE_GROUPS, ...FILTER_GROUPS] : FILTER_GROUPS;
+  const [group, setGroupShown] = useState<AnyGroup>(() => (lastGroup && groups.includes(lastGroup) ? lastGroup : firstGroup(filter, isPlaceGroup(lastGroup ?? 'type') ? undefined : (lastGroup as Group | undefined))));
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const groupsRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  const items = useMemo(() => itemsOf(group, data.options, data.counts).filter((i) => i.label.toLowerCase().includes(query.trim().toLowerCase())), [group, data, query]);
+  const items = useMemo(() => (isPlaceGroup(group) ? placeItems(group, place, work) : itemsOf(group, data.options, data.counts)).filter((i) => i.label.toLowerCase().includes(query.trim().toLowerCase())), [group, data, query, place, work]);
   useEffect(() => setActive(0), [group, query]);
   // It opens on the group's list, ready for the arrows.
   useEffect(() => {
@@ -157,7 +190,12 @@ function FilterMenu({ filter }: { filter: ChatFilter }) {
     setActive(n);
     listRef.current?.querySelectorAll<HTMLElement>('[role="option"]')[n]?.focus();
   };
-  const focusGroup = (g: Group): void => {
+  const pickItem = (item: Item): void => {
+    lastGroup = item.group;
+    if (item.pick) item.pick();
+    else toggle(filter, item.group as Group, item.key);
+  };
+  const focusGroup = (g: AnyGroup): void => {
     setGroupShown(g);
     setQuery('');
     requestAnimationFrame(() => groupsRef.current?.querySelector<HTMLElement>(`[data-group="${g}"]`)?.focus());
@@ -171,10 +209,10 @@ function FilterMenu({ filter }: { filter: ChatFilter }) {
     return true;
   };
   const onGroupsKey = (e: KeyboardEvent): void => {
-    const at = FILTER_GROUPS.indexOf(group);
+    const at = groups.indexOf(group);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      focusGroup(FILTER_GROUPS[(at + (e.key === 'ArrowDown' ? 1 : FILTER_GROUPS.length - 1)) % FILTER_GROUPS.length]!);
+      focusGroup(groups[(at + (e.key === 'ArrowDown' ? 1 : groups.length - 1)) % groups.length]!);
     } else if (e.key === 'ArrowRight' || e.key === 'Enter') {
       e.preventDefault();
       focusOption(active);
@@ -191,15 +229,15 @@ function FilterMenu({ filter }: { filter: ChatFilter }) {
     } else if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault();
       const item = items[active];
-      if (item) toggle(filter, item.group, item.key);
+      if (item) pickItem(item);
     } else typeToSearch(e);
   };
 
   return (
     <div className={s.menu}>
       <div ref={groupsRef} className={s.groups} role="listbox" aria-label="Filter groups" aria-orientation="vertical" onKeyDown={onGroupsKey}>
-        {FILTER_GROUPS.map((g) => {
-          const on = filter[g].length;
+        {groups.map((g) => {
+          const on = isPlaceGroup(g) ? Number(g === 'whose' ? place.whose !== 'mine' || !!place.person : g === 'place' ? !!place.place : place.group !== 'none') : filter[g].length;
           return (
             <div key={g} role="option" aria-selected={g === group} tabIndex={g === group ? 0 : -1} data-group={g} className={cx(s.groupRow, g === group && s.groupOn)} onClick={() => (setGroupShown(g), setQuery(''))}>
               <Icon name={GROUP_ICONS[g]} size={14} />
@@ -234,7 +272,7 @@ function FilterMenu({ filter }: { filter: ChatFilter }) {
         <div ref={listRef} className={s.options} role="listbox" aria-multiselectable="true" aria-label={GROUP_TITLES[group]} onKeyDown={onListKey}>
           {items.length ? (
             items.map((item, at) => {
-              const checked = (filter[item.group] as readonly string[]).includes(item.key);
+              const checked = item.checked ?? (filter[item.group as Group] as readonly string[]).includes(item.key);
               return (
                 <div
                   key={`${item.group}:${item.key}`}
@@ -243,7 +281,7 @@ function FilterMenu({ filter }: { filter: ChatFilter }) {
                   aria-checked={checked}
                   tabIndex={at === active ? 0 : -1}
                   className={cx(s.option, item.inner && s.inner, checked && s.optionOn)}
-                  onClick={() => (setActive(at), toggle(filter, item.group, item.key))}
+                  onClick={() => (setActive(at), pickItem(item))}
                   onFocus={() => setActive(at)}
                 >
                   <span className={s.check} aria-hidden="true">
@@ -251,7 +289,7 @@ function FilterMenu({ filter }: { filter: ChatFilter }) {
                   </span>
                   {item.icon}
                   <span className={s.optionLabel}>{item.label}</span>
-                  <span className={s.optionCount}>{item.count}</span>
+                  {item.count === undefined ? null : <span className={s.optionCount}>{item.count}</span>}
                 </div>
               );
             })
@@ -284,6 +322,32 @@ function itemsOf(group: Group, options: FilterOptions, counts: ReturnType<typeof
   }
 }
 
+/** Whose, Place or Group By: one choice each, picked at once. */
+function placeItems(group: PlaceGroup, f: PlaceFilter, work: SidebarWork): Item[] {
+  const plain = (name: IconName) => <Icon name={name} size={13} className={s.plainIcon} />;
+  switch (group) {
+    case 'whose':
+      return [
+        { group, key: 'mine', label: 'Mine', icon: plain('person'), checked: f.whose === 'mine' && !f.person, pick: () => patchPlaceFilter({ whose: 'mine', person: undefined }) },
+        { group, key: 'everyone', label: 'Everyone’s', icon: plain('people'), checked: f.whose === 'everyone' && !f.person, pick: () => patchPlaceFilter({ whose: 'everyone', person: undefined }) },
+        ...work.people
+          .filter((p) => p.id !== ME)
+          .map((p) => ({ group, key: p.id, label: p.label, icon: <PersonAvatar name={p.label} id={p.id} size={14} />, checked: f.person === p.id, pick: () => patchPlaceFilter({ person: f.person === p.id ? undefined : p.id }) })),
+      ];
+    case 'place':
+      return [
+        { group, key: '', label: 'Anywhere', icon: plain('globe'), checked: !f.place, pick: () => patchPlaceFilter({ place: undefined }) },
+        ...work.places.map((p) => {
+          const machine = work.sources.find((x) => x.machine.id === p.id)?.machine;
+          const icon = p.id === HERE ? placeMark(undefined) : machine ? placeMark(machine) : plain('factory');
+          return { group, key: p.id, label: p.label, icon, checked: f.place === p.id, pick: () => patchPlaceFilter({ place: f.place === p.id ? undefined : p.id }) };
+        }),
+      ];
+    case 'groupBy':
+      return GROUP_BYS.map((g) => ({ group, key: g, label: GROUP_BY_LABELS[g], icon: plain(g === 'none' ? 'rows' : g === 'place' ? 'laptop' : 'people'), checked: f.group === g, pick: () => patchPlaceFilter({ group: g }) }));
+  }
+}
+
 /** A type's icon in a square of its colour. */
 function TypeIcon({ type }: { type: string }) {
   const look = TYPE_LOOK[type] ?? { icon: 'chat' as IconName, tone: 'var(--text-2)' };
@@ -296,13 +360,32 @@ function TypeIcon({ type }: { type: string }) {
 
 /** Each group that has options on, as a sentence chip ("Type is Worktree, Plan") with ×, then "+ Filter". */
 export function FilterChips() {
-  const { filter, on } = useChatFilter();
-  const labels = useApp((st) => (on ? chipLabels(st, filter) : undefined), sameDeep);
-  if (!on || !labels) return null;
+  const { filter, on: chatOn } = useChatFilter();
+  const place = usePlaceFilter();
+  const work = useSidebarWork();
+  const labels = useApp((st) => (chatOn ? chipLabels(st, filter) : undefined), sameDeep);
+  const placeOn = placeCount(place) > 0;
+  if (!chatOn && !placeOn) return null;
+  const named = (list: readonly Named[], id: string | undefined): string | undefined => list.find((n) => n.id === id)?.label ?? id;
+  const placeChips = [
+    place.person ? { key: 'whose', title: 'Whose is', text: named(work.people, place.person)!, clear: () => patchPlaceFilter({ person: undefined }) } : place.whose === 'everyone' ? { key: 'whose', title: 'Whose is', text: 'Everyone’s', clear: () => patchPlaceFilter({ whose: 'mine' }) } : undefined,
+    place.place ? { key: 'place', title: 'Place is', text: named(work.places, place.place)!, clear: () => patchPlaceFilter({ place: undefined }) } : undefined,
+    place.group !== 'none' ? { key: 'group', title: 'Grouped by', text: GROUP_BY_LABELS[place.group], clear: () => patchPlaceFilter({ group: 'none' }) } : undefined,
+  ].filter((x) => x !== undefined);
   return (
     <div className={s.chips} role="group" aria-label="Filters on">
+      {placeChips.map((x) => (
+        <span key={x.key} className={s.chip} title={`${x.title} ${x.text}`} data-place-chip={x.key}>
+          <span className={s.chipLabel}>
+            {x.title} <b>{x.text}</b>
+          </span>
+          <button type="button" className={s.chipX} aria-label={`Remove the filter ${x.title} ${x.text}`} onClick={x.clear}>
+            <Icon name="x" size={9} />
+          </button>
+        </span>
+      ))}
       {FILTER_GROUPS.filter((g) => filter[g].length).map((g) => {
-        const text = chipText(GROUP_TITLES[g], filter[g].map((k) => labels[`${g}:${k}`] ?? k));
+        const text = chipText(GROUP_TITLES[g], filter[g].map((k) => labels?.[`${g}:${k}`] ?? k));
         return (
           <span key={g} className={s.chip} title={text}>
             <span className={s.chipLabel}>
@@ -333,5 +416,5 @@ function chipLabels(st: AppState, filter: ChatFilter): Record<string, string> {
 
 /** No row passes: one quiet row that says so, and clears. */
 export function NoMatchRow() {
-  return <Row className={side.hintRow} icon={<Icon name="filter" size={13} />} label="No chats match. Clear filters" data-no-match="" onClick={clear} />;
+  return <Row className={side.hintRow} icon={<Icon name="filter" size={13} />} label="No chats match. Clear filters" data-no-match="" onClick={() => (clear(), clearPlaceFilter())} />;
 }

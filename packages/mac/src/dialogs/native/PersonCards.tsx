@@ -1,7 +1,7 @@
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
 import { nativeDropdown } from '../../lib/native-menu.js';
 import { FitContent } from '../../components/SpecMenu.js';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Guest } from '@beluga/core/collab-store.js';
 import { GRANT_INFO, TRUST_INFO, canRunOn, trustOf } from '@beluga/core/trust.js';
 import { type GuestCan, type PeerInfo, type ProviderUsage, defaultAgentOf } from '@beluga/protocol.js';
@@ -28,6 +28,7 @@ import { befriend, openFriendCard } from '../../network/use-net.js';
 import m from '../../components/SpecMenu.module.css';
 import p from './person.module.css';
 import { thisComputer } from '../../lib/os-words.js';
+import { useOwnNameField } from '../../lib/use-own-name.js';
 
 interface CardProps {
   readonly peer: PeerInfo;
@@ -327,11 +328,11 @@ export function AccountCard({ peer, menu, close, confirm }: CardProps & { menu: 
   const room = useApp((st) => st.room);
   const host = useApp((st) => st.self?.host === true);
   const policy = useApp((st) => st.policy);
-  const [name, setName] = useState(peer.name);
+  // Your own name, not the room's (which may carry a "-2" while an old connection lingers): BLG-1469.
+  const nameField = useOwnNameField();
   const rename = (): void => {
-    const next = name.trim();
-    if (next && next !== peer.name) void api.session.rename(next);
-    else setName(peer.name);
+    const next = nameField.commit();
+    if (next) void api.session.rename(next);
   };
   return (
     <>
@@ -340,11 +341,11 @@ export function AccountCard({ peer, menu, close, confirm }: CardProps & { menu: 
         title={
           <input
             className={p.nameInput}
-            value={name}
+            value={nameField.value}
             aria-label="Your name"
-            maxLength={32}
+            maxLength={64}
             spellCheck={false}
-            onChange={(e) => setName(e.target.value.replace(/[^\w.-]/g, ''))}
+            onChange={(e) => nameField.edit(e.target.value)}
             onBlur={rename}
             onKeyDown={(e) => {
               if (e.key === 'Enter') (e.target as HTMLInputElement).blur();

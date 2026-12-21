@@ -51,6 +51,11 @@ export interface ChatDeps {
 }
 
 export async function runChat(args: readonly string[], out: (text: string) => void = (t) => void process.stdout.write(t), deps: ChatDeps = realDeps()): Promise<number> {
+  // `chat` takes --help as its own (ownHelp): anywhere on the line, as `beluga mcp` does.
+  if (args.includes('--help') || args.includes('-h')) {
+    out(CHAT_USAGE);
+    return EXIT_OK;
+  }
   const [command, ...rest] = args;
   switch (command) {
     case 'start':
@@ -246,7 +251,7 @@ const isUnauthorized = (err: unknown): boolean => /\b401\b|unauthorized/i.test(e
 /** The repo's main folder names the project, also from one of its worktrees. */
 function hereProject(): string {
   try {
-    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     return path.basename(path.dirname(common));
   } catch {
     return path.basename(process.cwd());

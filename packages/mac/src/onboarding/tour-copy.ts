@@ -31,7 +31,7 @@ export const TOUR_COPY: Readonly<Partial<Record<Step, TourCopy>>> = {
   },
   machines: {
     title: 'Run tasks on your other computers.',
-    body: `Start a task on a Mac mini, a Linux box or a server and follow it from ${thisComputer()} or your phone. An Always On computer keeps working while this one sleeps.`,
+    body: `Start a task on a Mac mini, a Linux box or a server and follow it from ${thisComputer()} or your phone. A server of yours can keep you reachable to friends while your computers sleep.`,
   },
   friends: {
     title: 'Your agent can ask a friend’s agent.',

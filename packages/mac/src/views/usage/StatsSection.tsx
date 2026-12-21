@@ -7,7 +7,7 @@ import { Calendar } from './Calendar.js';
 import { Highlights, Hours } from './HoursCard.js';
 import { Card, Chapter } from './parts.js';
 import { Share } from './ShareCard.js';
-import { type GroupBy, type Metric, type MetricDef, METRICS, asideOf, calendar, change, groupRows, metricOf, rangeTotals } from './stats-model.js';
+import { type GroupBy, type Metric, type MetricDef, METRICS, asideOf, calendar, change, groupRows, metricsFor, rangeTotals } from './stats-model.js';
 import { TrendChart, type TrendMode } from './TrendChart.js';
 import { trendOf } from './trend-model.js';
 import { type GotStats, usePicked } from './use-stats.js';
@@ -89,7 +89,8 @@ export function StatsSection({ state, got }: { state: AppState; got: GotStats })
     'agentMs',
     METRICS.map((m) => m.id),
   );
-  const m = metricOf(metric);
+  const metrics = useMemo(() => metricsFor(projects), [projects]);
+  const m = metrics.find((x) => x.id === metric) ?? metrics[0]!;
   const data = stats ?? EMPTY_STATS;
   const totals = useMemo(() => rangeTotals(data, range, now), [data, range, now]);
   const trend = useMemo(() => trendOf(data, projects, by, m, range, now), [data, projects, by, m, range, now]);
@@ -117,7 +118,7 @@ export function StatsSection({ state, got }: { state: AppState; got: GotStats })
       >
         <div className={s.stripFit}>
           <div className={s.strip} role="tablist" aria-label="What to show">
-            {METRICS.map((x) => (
+            {metrics.map((x) => (
               <StatCell key={x.id} m={x} totals={totals.now} {...(totals.before ? { before: totals.before } : {})} on={x.id === metric} onPick={() => setMetric(x.id)} range={range} noGitHub={Boolean(data.noGitHub)} />
             ))}
           </div>

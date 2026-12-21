@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { SessionMessage } from '@anthropic-ai/claude-agent-sdk';
@@ -49,7 +49,7 @@ describe('snapshots', () => {
     write('extra.ts', 'new\n');
     run(repo, 'rm', '-q', '--cached', 'app.ts');
     write('notes.md', 'changed\n');
-    execFileSync('mkdir', ['-p', path.join(repo, 'node_modules')]);
+    mkdirSync(path.join(repo, 'node_modules'), { recursive: true });
     write('node_modules/x.js', 'dep\n');
     await restoreSnapshot(repo, 'wt-1', commit);
     expect(run(repo, 'rev-parse', 'HEAD').trim()).toBe(head);

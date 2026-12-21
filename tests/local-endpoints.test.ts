@@ -123,7 +123,7 @@ describe('local endpoints: alive', () => {
     const on = runtimeChoices((id) => (id === 'claude' ? {} : id === 'local' ? { models: localModels([{ id: 'ollama', label: 'Ollama', models: ['qwen3-coder'], reachable: true }]) } : undefined));
     const picker = agentPicker({ ...state, runtimes: on }, 'ws:w1');
     expect(picker.runtime).toBe('local');
-    expect(picker.label).toBe('Local model · Ollama · qwen3-coder');
+    expect(picker.label).toBe('Ollama · Qwen3 Coder');
     expect(picker.groups.find((g) => g.runtime === 'local')?.models[0]).toMatchObject({ on: true, value: 'ollama/qwen3-coder' });
   });
 });

@@ -22,3 +22,12 @@ export const planDoneOr = (set: PlanDone | undefined, github: boolean): PlanDone
 
 /** The project's own last step ran, and nothing has happened on the plan since: it isn't offered again. */
 export const lastStepRan = (activity: readonly { readonly kind: string }[]): boolean => activity.at(-1)?.kind === 'ran';
+
+/**
+ * Where a plan's branch merges, in words (B2-83). A Plastic plan's branch is a child branch
+ * ("/main/beluga-plan-x"): it merges into its parent on the Plastic server, never "into main here".
+ */
+export const planInto = (branch: string | undefined): string => {
+  const parent = branch?.startsWith('/') ? branch.slice(0, branch.lastIndexOf('/')) : '';
+  return parent ? `into ${parent} on Plastic` : 'into main here';
+};

@@ -67,7 +67,7 @@ async function dropPycache(dir: string): Promise<void> {
 
 const run = (file: string, args: readonly string[], cwd: string): Promise<{ ok: boolean; out: string }> =>
   new Promise((resolve) => {
-    execFile(file, [...args], { cwd, timeout: VERIFY_TIMEOUT, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', VIRTUAL_ENV: '', PYTHONHOME: '', PYTHONPATH: '' } }, (err, stdout) => resolve({ ok: !err, out: String(stdout ?? '') }));
+    execFile(file, [...args], { windowsHide: true, cwd, timeout: VERIFY_TIMEOUT, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', VIRTUAL_ENV: '', PYTHONHOME: '', PYTHONPATH: '' } }, (err, stdout) => resolve({ ok: !err, out: String(stdout ?? '') }));
   });
 
 /**

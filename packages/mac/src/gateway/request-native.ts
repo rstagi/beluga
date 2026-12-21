@@ -7,7 +7,7 @@ import { dndActive } from '@beluga/shared/quiet.js';
 import { planOfChannel } from '@beluga/core/notify.js';
 import { NOTIFICATION_TAP, macNoticeTarget } from '../lib/notices.js';
 import { popupPublisher } from './popup-bridge.js';
-import { type PopupItem, type PopupNeed, isNeedId, isPreviewId, popupNeeds, popupRequests, previewItems } from './popup-model.js';
+import { type PopupItem, type PopupNeed, isNeedId, isPreviewId, popupRequests, previewItems, unseenNeeds } from './popup-model.js';
 import { REQUEST_NOTIFICATION, type RequestAction, outsideStep, parseRequestMenuId, trayRequests } from './request-actions.js';
 import { t as translate } from '../i18n/index.js';
 
@@ -161,6 +161,7 @@ export function useRequestPopup(client: SocketClient): void {
     let last = '';
     let seen: readonly unknown[] = [];
     let wasPreview: typeof preview;
+    const seenNeeds = new Set<string>();
     const update = (): void => {
       const st = client.store.getState();
       // Claude streams all the time: only what the card is made of counts.
@@ -170,7 +171,7 @@ export function useRequestPopup(client: SocketClient): void {
       wasPreview = preview;
       const quiet = quietNow(st);
       const requests = popupRequests(st.approvals, st.gateway.tasks, quiet);
-      const needs = popupNeeds(st, { quiet, showing: showingNow(st) });
+      const needs = unseenNeeds(st, { quiet, showing: showingNow(st) }, seenNeeds);
       shownNeeds.clear();
       for (const n of needs) shownNeeds.set(n.approval, n);
       const items: readonly PopupItem[] = [...(preview?.items ?? []), ...requests, ...needs];

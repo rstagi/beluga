@@ -153,7 +153,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
       canSubmit={naming.valid && planDone.valid}
       onCancel={close}
       width={640}
-      footer={<Checkbox checked={team} onChange={setTeam} label="Save to beluga.json" detail="Everyone on the project gets its commands, naming rules and how its worktrees are made (commit the file)" />}
+      footer={<Checkbox checked={team} onChange={setTeam} label="Save to beluga.json" detail={`Everyone on the project gets its commands, naming rules and how its worktrees are made (${project?.plastic?.native ? "check the file in" : "commit the file"})`} />}
     >
       {tabs}
       <Field label="Setup" htmlFor="script-setup" hint={hint('setup', 'Runs in each new worktree, e.g. to install dependencies.')} aside={tag('setup')}>

@@ -51,7 +51,19 @@ export interface MethodRow {
   readonly refused?: string;
   /** What its card says after the agent's name ("set {peer} to {level} trust"). */
   readonly wants?: string;
+  /** Only on Windows (Dev Drive): on a Mac or Linux the tool isn't listed at all. */
+  readonly windowsOnly?: true;
+  /**
+   * Narrower input than the method takes, by param (BLG-1578): what an agent may say. What goes to the
+   * method is parsed with it too, so a field it leaves out (one the daemon sets itself) never goes through.
+   */
+  readonly shapes?: Readonly<Record<string, z.ZodType>>;
+  /** The method's last arguments that only Beluga itself passes (BLG-1578): the row names none of them, and never passes them. */
+  readonly internal?: number;
 }
+
+/** The rows that work on this computer: Windows-only ones are left out elsewhere. */
+export const rowsHere = (rows: readonly MethodRow[], platform: NodeJS.Platform = process.platform): readonly MethodRow[] => (platform === 'win32' ? rows : rows.filter((r) => !r.windowsOnly));
 
 /** Beluga archives a plan's and a sentinel run's own chats as they end, never with a thread at work: only where those threads are counts. */
 const idle = (family: readonly FamilyMember[]): readonly FamilyMember[] => family.map((m) => ({ ...m, working: false }));
@@ -100,7 +112,6 @@ export function methodTools(rows: readonly MethodRow[], reads: ChatRead, calls: 
         return ownedTarget(scope.on, id, calls.projectsOf(scope.on, id), grant);
       }
       case 'plan_pause_only': {
-        if (args[scope.paused] === false) return { denial: 'needs_person', message: 'Only a person resumes a plan.' };
         const id = String(args[scope.arg]);
         return ownedTarget('plan', id, calls.projectsOf('plan', id), grant);
       }
@@ -113,7 +124,7 @@ export function methodTools(rows: readonly MethodRow[], reads: ChatRead, calls: 
         return calls.dashboardExists(String(args[scope.arg])) ? { target: `dashboard:${String(args[scope.arg])}`, inScope: true } : { denial: 'not_found', message: 'No such dashboard.' };
       case 'project_if_named':
         // Everywhere, with none named: only a grant that reaches everything.
-        return args[scope.arg] === undefined ? { target: '', inScope: grant.projects === 'all' } : (projectTarget(args[scope.arg], grant) ?? { denial: 'not_found', message: 'No such project.' });
+        return args[scope.arg] === undefined ? { target: '', inScope: grant.projects === 'all' } : (projectTarget(args[scope.arg], grant) ?? { denial: 'not_found', message: 'No such project. beluga_project_list lists the ones this agent reaches.' });
       case 'custom':
         return scope.resolve(args, grant);
       case 'chat':
@@ -123,7 +134,7 @@ export function methodTools(rows: readonly MethodRow[], reads: ChatRead, calls: 
       case 'channel_in':
         return channelTarget((args[scope.arg] as Record<string, unknown>)[scope.field], grant, writes);
       case 'project':
-        return projectTarget(args[scope.arg], grant) ?? { denial: 'not_found', message: 'No such project.' };
+        return projectTarget(args[scope.arg], grant) ?? { denial: 'not_found', message: 'No such project. beluga_project_list lists the ones this agent reaches.' };
       case 'project_or_chat':
         return projectTarget(args[scope.arg], grant) ?? chatTarget(args[scope.arg], grant, writes);
       case 'request':
@@ -134,11 +145,11 @@ export function methodTools(rows: readonly MethodRow[], reads: ChatRead, calls: 
   return rows.map((row) => {
     const items = methodArgs(row.method);
     const idParam = row.scope.on === 'project' || row.scope.on === 'project_or_chat' || row.scope.on === 'project_if_named' ? row.scope.arg : undefined;
-    if (items.length !== row.params.length) throw new Error(`${row.name}: ${row.method} takes ${items.length} arguments, and its row names ${row.params.length}.`);
+    if (items.length !== row.params.length + (row.internal ?? 0)) throw new Error(`${row.name}: ${row.method} takes ${items.length} arguments, and its row names ${row.params.length}${row.internal ? ` (and ${row.internal} only Beluga passes)` : ''}.`);
     return {
       name: row.name,
       description: row.description,
-      inputSchema: Object.fromEntries(row.params.map((param, i) => [param, items[i]!])),
+      inputSchema: Object.fromEntries(row.params.map((param, i) => [param, row.shapes?.[param] ?? items[i]!])),
       resolve: (args, grant) => {
         // What a tool reads or writes by name: a secret stays out, whatever the method does with it.
         // A grant is no person: no tool sets trust on it, or names it anywhere.
@@ -154,7 +165,7 @@ export function methodTools(rows: readonly MethodRow[], reads: ChatRead, calls: 
         const now = row.takes ? withFamily({ target: '', inScope: true }, row.takes(args, calls), grant) : undefined;
         if (now && 'denial' in now) throw new ToolRefusal(now.denial, now.message);
         // A project goes by its name or id here, and always by its id to the method.
-        const values = row.params.map((param) => (param === idParam ? (reads.projects().find((p) => p.name === args[param])?.id ?? args[param]) : args[param]));
+        const values = row.params.map((param) => (param === idParam ? (reads.projects().find((p) => p.name === args[param])?.id ?? args[param]) : row.shapes?.[param] ? row.shapes[param]!.parse(args[param]) : args[param]));
         while (values.length && values.at(-1) === undefined) values.pop();
         const result = await calls.call(row.method, values);
         if (result === false && row.refused) throw new Error(row.refused);
@@ -168,7 +179,7 @@ export function methodTools(rows: readonly MethodRow[], reads: ChatRead, calls: 
  * What a method gave, before it goes out as text: a scrub on one line of JSON would miss a line start,
  * so each string gets it here. A secret file in a commit keeps its name and loses its diff.
  */
-function withoutSecrets(value: unknown): unknown {
+export function withoutSecrets(value: unknown): unknown {
   if (typeof value === 'string') return scrubbed(value);
   if (Array.isArray(value)) return value.map(withoutSecrets);
   if (value === null || typeof value !== 'object') return value;

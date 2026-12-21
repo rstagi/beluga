@@ -49,7 +49,7 @@ type Run = (bin: string, args: readonly string[], env?: NodeJS.ProcessEnv) => Pr
 
 const run: Run = (bin, args, env) =>
   new Promise((resolve) => {
-    execFile(bin, [...args], { timeout: STATUS_TIMEOUT_MS, maxBuffer: 256 * 1024, ...(env ? { env } : {}) }, (err, stdout) => {
+    execFile(bin, [...args], { windowsHide: true, timeout: STATUS_TIMEOUT_MS, maxBuffer: 256 * 1024, ...(env ? { env } : {}) }, (err, stdout) => {
       const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? ((err as { code: number }).code) : -1) : 0;
       resolve({ code, stdout: String(stdout ?? '') });
     });

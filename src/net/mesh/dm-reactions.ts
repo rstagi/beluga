@@ -61,6 +61,29 @@ export class DmReactions {
     return this.take(peerId, event);
   }
 
+  /** Every message's changes in a friend's conversation (BLG-1483: what your other computers compare). */
+  all(peerId: string): ReadonlyMap<string, readonly ReactionEvent[]> {
+    return this.load(peerId);
+  }
+
+  /** One message's changes (newest per emoji and person). */
+  events(peerId: string, id: string): readonly ReactionEvent[] {
+    return this.load(peerId).get(id) ?? [];
+  }
+
+  /**
+   * A change another computer of yours has (BLG-1483). One of yours (`resend`) also waits for their
+   * Mac from here, unless a newer one of yours for that emoji waits already. → whether it changed what the message shows.
+   */
+  merge(peerId: string, event: ReactionEvent, resend: boolean): boolean {
+    if (!this.take(peerId, event)) return false;
+    if (resend && !this.waitingList.some((w) => w.to === peerId && w.id === event.id && w.e === event.emoji && w.at >= event.at) && this.waitingList.length < MAX_WAITING) {
+      const rest = this.waitingList.filter((w) => !(w.to === peerId && w.id === event.id && w.e === event.emoji));
+      this.saveWaiting([...rest, { to: peerId, id: event.id, e: event.emoji, on: event.on, at: event.at }]);
+    }
+    return true;
+  }
+
   /** Changes still waiting for this friend. */
   waiting(peerId: string): readonly WaitingReaction[] {
     return this.waitingList.filter((w) => w.to === peerId);

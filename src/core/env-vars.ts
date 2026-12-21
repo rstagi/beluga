@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { ENV_KEY, type EnvKeys, type EnvVar, MAX_ENV_VALUE, MAX_ENV_VARS, envProblems, envRecord, importEnv, mergeEnv, parseEnvText } from '../shared/env-vars.js';
 import { DEFAULT_EXAMPLE_FILE, EXAMPLE_FILES, exampleKeys, syncExample } from '../shared/env-example.js';
 import { type FoundKey, findKeys, mayHoldKey } from '../shared/key-detect.js';
-import { ENDPOINT_ID, type EndpointFormat, endpointIdFor } from '../shared/local-endpoints.js';
+import { ENDPOINT_ID, type EndpointFormat, type EndpointTools, endpointIdFor } from '../shared/local-endpoints.js';
 import { TRACE_FIELD_KEY, TRACE_FIELD_MAX, TRACE_PROVIDER_IDS, type TraceProviderId, mergeTraceFields, traceFields, traceProvider } from '../shared/trace-destinations.js';
 import type { Project, Workspace } from '../workspaces/types.js';
 import { varsElsewhere } from './env-elsewhere.js';
@@ -28,6 +28,8 @@ export const Endpoint = z.object({
   models: z.array(z.string().min(1).max(40)).max(20).default([]),
   /** Unset: Anthropic's format. 'openai': runs through the translator (agent/runtime/openai-bridge.ts). */
   format: z.enum(['anthropic', 'openai']).optional(),
+  /** Unset: 'lean' (agent/lean-run.ts). 'full': every tool a run on Claude gets. */
+  tools: z.enum(['lean', 'full']).optional(),
 });
 export type Endpoint = z.infer<typeof Endpoint>;
 const MAX_ENDPOINTS = 12;
@@ -639,6 +641,12 @@ export class EnvVars {
       return undefined;
     }
     const template = readExample(ws.path);
+    // A Plastic task with no template gets none made: its agent's `cm checkin --all --private` would check in a file
+    // nobody asked for, and a pending changes task would put it in the main folder (B2-81, B2-82). One the project has is kept in step.
+    if (!template && project.plastic?.native) {
+      note();
+      return undefined;
+    }
     const has = new Set(now);
     const had = new Set(base ?? []);
     const added = now.filter((k) => !base || !had.has(k)).map((key) => ({ key, value: values[key] ?? '' }));
@@ -808,7 +816,7 @@ export class EnvVars {
    * Add or change an endpoint. `key`: undefined keeps the one it has, '' removes it. A new one
    * (no id) gets an id from its label. → its id.
    */
-  saveEndpoint(change: { readonly id?: string; readonly label: string; readonly baseUrl: string; readonly key?: string; readonly models?: readonly string[]; readonly format?: EndpointFormat }): string {
+  saveEndpoint(change: { readonly id?: string; readonly label: string; readonly baseUrl: string; readonly key?: string; readonly models?: readonly string[]; readonly format?: EndpointFormat; readonly tools?: EndpointTools }): string {
     const list = this.data.endpoints;
     const before = change.id ? list.find((e) => e.id === change.id) : undefined;
     if (change.id && !before) throw new Error('That endpoint is gone');
@@ -816,7 +824,8 @@ export class EnvVars {
     const key = change.key === undefined ? before?.key : change.key || undefined;
     const models = [...new Set((change.models ?? before?.models ?? []).map((m) => m.trim()).filter(Boolean))];
     const format = change.format ?? before?.format;
-    const parsed = Endpoint.safeParse({ id, label: change.label.trim(), baseUrl: change.baseUrl.trim().replace(/\/+$/, ''), ...(key ? { key } : {}), models, ...(format === 'openai' ? { format } : {}) });
+    const tools = change.tools ?? before?.tools;
+    const parsed = Endpoint.safeParse({ id, label: change.label.trim(), baseUrl: change.baseUrl.trim().replace(/\/+$/, ''), ...(key ? { key } : {}), models, ...(format === 'openai' ? { format } : {}), ...(tools === 'full' ? { tools } : {}) });
     if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? 'That endpoint doesn’t look right');
     if (!before && list.length >= MAX_ENDPOINTS) throw new Error(`Up to ${MAX_ENDPOINTS} endpoints`);
     this.data = { ...this.data, endpoints: before ? list.map((e) => (e.id === id ? parsed.data : e)) : [...list, parsed.data] };

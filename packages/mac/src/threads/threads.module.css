@@ -196,7 +196,7 @@
 .startLine {
   max-width: var(--chat-max);
   margin: 0 auto;
-  padding: 3px 24px 3px calc(24px + 34px + 10px);
+  padding: 3px var(--chat-side, 24px) 3px calc(var(--chat-side, 24px) + 34px + 10px);
 }
 .startLine > span:first-child {
   display: inline-flex;

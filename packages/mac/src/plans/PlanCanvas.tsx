@@ -1,4 +1,6 @@
 import '@xyflow/react/dist/base.css';
+import { MilestoneBuilderChip } from './AgentRoles.js';
+import { MilestoneRunsOnChip } from './MilestoneRunsOn.js';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Background, BackgroundVariant, BaseEdge, type Edge, EdgeLabelRenderer, type EdgeProps, Handle, type Node, type NodeProps, Panel, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore } from '@xyflow/react';
 import { AUTONOMY_INFO } from '@beluga/core/plans/model.js';
@@ -692,6 +694,8 @@ const MilestoneNode = memo(function MilestoneNode({ data }: NodeProps<Node<Miles
               </span>
             ) : null}
             {m.milestone.autonomy ? <span className={p.msAuto}>{AUTONOMY_INFO[m.autonomy].label}</span> : null}
+            <MilestoneBuilderChip m={m.milestone} />
+            <MilestoneRunsOnChip m={m.milestone} away={m.run.away} />
             {data.starting ? (
               <span className={c.starting} role="status">
                 <Working />

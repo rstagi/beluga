@@ -252,20 +252,20 @@ export function startDemoGuest(url: string, keys: RoomKeys, name = 'zoe'): Sessi
 
 
 const gitIn = (cwd: string, ...args: string[]): void => {
-  execFileSync('git', ['-c', 'user.email=demo@beluga.dev', '-c', 'user.name=Beluga demo', ...args], { cwd, stdio: 'ignore' });
+  execFileSync('git', ['-c', 'user.email=demo@beluga.dev', '-c', 'user.name=Beluga demo', ...args], { windowsHide: true, cwd, stdio: 'ignore' });
 };
 
 function demoRepo(base: string, name: string, files: Record<string, string>): string {
   const origin = path.join(base, 'remotes', `${name}.git`);
   mkdirSync(path.dirname(origin), { recursive: true });
-  execFileSync('git', ['init', '--bare', '-b', 'main', origin], { stdio: 'ignore' });
+  execFileSync('git', ['init', '--bare', '-b', 'main', origin], { windowsHide: true, stdio: 'ignore' });
   const dir = path.join(base, 'Projects', name);
   writeTree(dir, files);
   gitIn(dir, 'init', '-b', 'main');
   gitIn(dir, 'add', '.');
   // Two weeks back, so the demo's history reads like a real project's.
   const start = new Date(Date.now() - 14 * 86_400_000).toISOString();
-  execFileSync('git', ['-c', 'user.email=demo@beluga.dev', '-c', 'user.name=Beluga demo', 'commit', '-q', '-m', 'Initial commit'], { cwd: dir, stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_DATE: start, GIT_COMMITTER_DATE: start } });
+  execFileSync('git', ['-c', 'user.email=demo@beluga.dev', '-c', 'user.name=Beluga demo', 'commit', '-q', '-m', 'Initial commit'], { windowsHide: true, cwd: dir, stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_DATE: start, GIT_COMMITTER_DATE: start } });
   gitIn(dir, 'remote', 'add', 'origin', origin);
   gitIn(dir, 'push', '-u', 'origin', 'main');
   gitIn(dir, 'remote', 'set-head', 'origin', 'main');
@@ -335,6 +335,21 @@ export async function createDemoWorkspaces(): Promise<WorkspaceManager> {
       store.saveHistory(asked.id, [
         { id: 'demo-asked-1', type: 'chat', channel: `ws:${asked.id}`, from: 'self', name: 'you', text: 'After login, send people back to the page they came from.', ts: Date.now() - 90_000, byAgent: false },
       ]);
+    }
+    // BELUGA_DEMO_SCENE=slack (BLG-1512): a worktree a mention of Beluga in Slack started, with its # mark.
+    if (belugaEnv('DEMO_SCENE') === 'slack') {
+      const fromSlack = await mgr.createWorktree(api.id, 'fix-invoice-totals');
+      mgr.setFromSlack(fromSlack.id, '#payments');
+    }
+    // BELUGA_DEMO_SCENE=threads (BLG-1688): add-auth started two threads, each saving to its own Scratch.
+    if (belugaEnv('DEMO_SCENE') === 'threads') {
+      writeTree(auth.path, { '.beluga/scratch/plan.md': '# Auth plan\n\n1. Session middleware\n2. Protect payments\n', '.beluga/scratch/routes.json': '{ "protected": ["/payments", "/refunds"] }\n' });
+      const parent = `ws:${auth.id}`;
+      const thread = (task: string, at: number) => ({ parent, parentTitle: 'add-auth', root: parent, depth: 1, task, startedAt: Date.now() - at, owed: [] });
+      const tests = await mgr.createWorktree(api.id, 'auth-tests', undefined, { thread: thread('Write tests for requireUser', 300_000) });
+      writeTree(tests.path, { '.beluga/scratch/test-run.txt': ' ✓ requireUser rejects no session\n ✓ requireUser lets a session through\n\n Tests  2 passed (2)\n', '.beluga/scratch/coverage.json': '{ "src/auth.ts": 100 }\n' });
+      const login = await mgr.createWorktree(api.id, 'login-page', undefined, { thread: thread('Build the login page', 120_000) });
+      writeTree(login.path, { '.beluga/scratch/01-login.png': demoScreenshot(), '.beluga/scratch/02-error-state.png': demoScreenshot() });
     }
     // Worktrees Claude Code sub-agents leave behind (listed after the project's own worktrees).
     for (const id of ['a3f9c1e07b2d', 'a8b24d6e91c0']) gitIn(api.root, 'worktree', 'add', '-q', '-b', `agent-${id}`, path.join(api.root, '.claude', 'worktrees', `agent-${id}`));

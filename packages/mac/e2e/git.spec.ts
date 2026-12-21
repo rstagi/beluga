@@ -118,8 +118,7 @@ test('the panel’s History tab lists commits and opens one in place', async ({ 
 test('Update main fast-forwards a clean main', async ({ page }) => {
   await openLanding(page);
   await page.getByRole('button', { name: 'Update main' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'main is up to date (3 new commits)' })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Up to date with origin/main')).toBeVisible();
+  await expect(page.getByText('Up to date with origin/main')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('button', { name: 'Update main' })).toHaveCount(0);
 });
 
@@ -129,7 +128,8 @@ test('changes in the way: stash, update, and put them back', async ({ page }) =>
   await page.getByRole('button', { name: 'Fetch' }).click();
   await expect(page.getByText('1 behind origin/main')).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Update main' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'main is up to date (1 new commit)' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Up to date with origin/main')).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => git(root, 'rev-parse', 'HEAD'), { timeout: 15_000 }).toBe(git(root, 'rev-parse', 'origin/main'));
   // Now a teammate edits the top of the file while you edit its end, uncommitted.
   teammatePushes(root, 'notes.txt', notes({ 0: 'from the teammate' }), 'Edit the notes');
   writeFileSync(path.join(root, 'notes.txt'), notes({ 11: 'mine, not committed' }));
@@ -141,7 +141,9 @@ test('changes in the way: stash, update, and put them back', async ({ page }) =>
   await expect(alert.getByText('notes.txt')).toBeVisible();
   await expect(alert.getByRole('button', { name: 'Move to Worktree' })).toBeVisible();
   await alert.getByRole('button', { name: 'Stash and Update' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'main is up to date (1 new commit) · your changes are back' })).toBeVisible({ timeout: 15_000 });
+  await expect(alert).toHaveCount(0);
+  await expect.poll(() => git(root, 'stash', 'list').trim(), { timeout: 15_000 }).toBe('');
+  await expect.poll(() => readFileSync(path.join(root, 'notes.txt'), 'utf8'), { timeout: 15_000 }).toBe(notes({ 0: 'from the teammate', 11: 'mine, not committed' }));
   expect(readFileSync(path.join(root, 'notes.txt'), 'utf8')).toBe(notes({ 0: 'from the teammate', 11: 'mine, not committed' }));
   expect(git(root, 'stash', 'list').trim()).toBe('');
   // Leave the demo's main folder clean for the other tests.

@@ -118,7 +118,7 @@ it('names the current topic with a bounded one-turn side call', async () => {
   expect(requests).toHaveLength(1);
   expect(requests[0]?.prompt).toContain('Now plan the database migration');
   expect(requests[0]?.prompt.length).toBeLessThan(12_200);
-  expect(requests[0]).toMatchObject({ cwd: '/demo', model: 'haiku' });
+  expect(requests[0]).toMatchObject({ cwd: os.tmpdir(), model: 'haiku' });
   expect(requests[0]?.tools).toBeUndefined();
   expect(requests[0]?.signal).toBeInstanceOf(AbortSignal);
 });

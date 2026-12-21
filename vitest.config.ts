@@ -2,7 +2,8 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { workerCount } from './scripts/test-lock.mjs';
 
-const SLOW_RUNNER = Boolean(process.env.CI) && process.platform === 'win32';
+// Windows starts processes and runs git several times slower than a Mac, on a runner or a desk.
+const SLOW_RUNNER = process.platform === 'win32';
 
 export default defineConfig({
   // The tests load a few of the phone app's files (packages/companion, an Expo app): read them with

@@ -1,4 +1,4 @@
-/* Runs on [icon] [name] (RunsOn.tsx): beside the mode and model, and its menu. */
+/* Where work runs, [icon] [name] (RunsOn.tsx, BLG-1441): beside the mode and model, and its menu. */
 
 .chip {
   gap: 4px;
@@ -63,4 +63,40 @@
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* A started worktree's chip (RunsOnSwitch.tsx, BLG-1413): the pick waiting for Send, and its ✕. */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.tail {
+  color: var(--text-3);
+  font-weight: 400;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.undo {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.undo:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+@container composer (max-width: 600px) {
+  .tail {
+    display: none;
+  }
 }

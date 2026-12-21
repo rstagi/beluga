@@ -40,11 +40,11 @@ function pair(opts: { sync?: boolean; online?: () => boolean } = {}) {
     if (!r.ok) throw new Error(r.error ?? 'Request failed');
     return reply as T;
   };
-  ownerSync = new FolderSync({ dispatch: (a: SyncAction) => ownerEvents.push(a), request: ask, send: () => true, shares, selfId: () => OWNER, selfName: () => 'Kayra', nameOf: () => 'Bran', folders: () => [], trash, watch: false, settleMs: 0 });
+  ownerSync = new FolderSync({ dispatch: (a: SyncAction) => ownerEvents.push(a), request: ask, send: () => true, shares, selfId: () => OWNER, selfName: () => 'Kayra', nameOf: () => 'Theo', folders: () => [], trash, watch: false, settleMs: 0 });
   const ownerEvents: SyncAction[] = [];
   const friendActions: SyncAction[] = [];
   const known: KnownFolder[] = [{ owner: OWNER, ownerName: 'Kayra', share: 'Key_and_Board', label: 'Key and Board', sync: opts.sync !== false }];
-  const friendSync = new FolderSync({ dispatch: (a) => friendActions.push(a), request: ask, send: () => true, shares: new ShareService([]), selfId: () => FRIEND, selfName: () => 'Bran', nameOf: () => 'Kayra', folders: () => known, trash, watch: false, settleMs: 0 });
+  const friendSync = new FolderSync({ dispatch: (a) => friendActions.push(a), request: ask, send: () => true, shares: new ShareService([]), selfId: () => FRIEND, selfName: () => 'Theo', nameOf: () => 'Kayra', folders: () => known, trash, watch: false, settleMs: 0 });
   void ownerFiles;
   const view = (): SyncLinkView | undefined => [...friendActions].reverse().find((a): a is Extract<SyncAction, { type: 'sync_links' }> => a.type === 'sync_links')?.links[0];
   const events = (): SyncEvent[] => friendActions.flatMap((a) => (a.type === 'sync_events' ? [...a.events] : []));
@@ -74,9 +74,9 @@ describe('synced folders (BLG-1313)', () => {
     expect(readFileSync(path.join(ctx.friendRoot, 'plan.md'), 'utf8')).toBe('# plan');
     expect(ctx.view()?.phase).toBe('synced');
 
-    writeFileSync(path.join(ctx.friendRoot, 'notes.txt'), 'from Bran');
+    writeFileSync(path.join(ctx.friendRoot, 'notes.txt'), 'from Theo');
     await ctx.run();
-    expect(readFileSync(path.join(ctx.ownerRoot, 'notes.txt'), 'utf8')).toBe('from Bran');
+    expect(readFileSync(path.join(ctx.ownerRoot, 'notes.txt'), 'utf8')).toBe('from Theo');
     expect(ctx.events().map((e) => `${e.dir} ${e.what} ${e.path}`)).toContain('out added notes.txt');
   });
 
@@ -102,7 +102,7 @@ describe('synced folders (BLG-1313)', () => {
     writeFileSync(path.join(ctx.friendRoot, 'doc.md'), 'friend edit, longer');
     await ctx.run();
     expect(readFileSync(path.join(ctx.friendRoot, 'doc.md'), 'utf8')).toBe('owner edit');
-    const copy = files(ctx.ownerRoot).find((f) => f.includes("Bran's conflict"));
+    const copy = files(ctx.ownerRoot).find((f) => f.includes("Theo's conflict"));
     expect(copy).toBeDefined();
     expect(readFileSync(path.join(ctx.ownerRoot, copy!), 'utf8')).toBe('friend edit, longer');
     expect(files(ctx.friendRoot)).toContain(copy);
@@ -124,14 +124,14 @@ describe('synced folders (BLG-1313)', () => {
     expect(existsSync(path.join(ctx.ownerRoot, '..', 'escape'))).toBe(false);
   });
 
-  it('waits while the owner’s Mac is offline, then catches up', async () => {
+  it('waits while the owner’s computer is offline, then catches up', async () => {
     let online = false;
     const off = pair({ online: () => online });
     writeFileSync(path.join(off.ownerRoot, 'later.txt'), 'hi');
     await off.friendSync.link(OWNER, 'Key_and_Board', off.friendRoot);
     await off.run();
     expect(off.view()?.phase).toBe('offline');
-    expect(off.view()?.detail).toMatch(/Kayra’s Mac is offline/);
+    expect(off.view()?.detail).toMatch(/Kayra’s computer is offline/);
     online = true;
     await off.run();
     expect(off.view()?.phase).toBe('synced');
@@ -154,5 +154,62 @@ describe('synced folders (BLG-1313)', () => {
     expect(files(ctx.ownerRoot)).toEqual(['pics', path.join('pics', 'a.png'), 'readme.txt']);
     await ctx.friendSync.removeRemote(OWNER, 'Key_and_Board', 'pics');
     expect(files(ctx.ownerRoot)).toEqual(['readme.txt']);
+  });
+});
+
+/**
+ * Two computers of one person (BLG-1485): a synced share kept on both stays the same on both. Their
+ * FolderSyncs talk over the channel between your computers, here straight from one to the other.
+ */
+describe('a synced share kept on two of your computers', () => {
+  it('stays the same on both, and a file changed on both keeps both copies, named by computer', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'beluga-own-'));
+    const computer = (address: string, name: string) => {
+      const sync = new FolderSync({ dispatch: () => undefined, request: () => Promise.reject(new Error('no friends here')), send: () => true, shares: new ShareService([]), selfId: () => OWNER, selfName: () => 'Kayra', nameOf: () => 'Theo', folders: () => [], trash: path.join(tmp, 'trash'), watch: false, settleMs: 0, computerName: () => name });
+      sync.ledger.bindSelf(address);
+      return { address, sync, root: path.join(tmp, name, 'Board') };
+    };
+    const studio = computer('aaaa1111', 'Studio');
+    const macbook = computer('bbbb2222', 'MacBook');
+    const meet = (): void => {
+      for (const [x, y] of [[studio, macbook], [macbook, studio]] as const) y.sync.ledger.take(x.sync.ledger.items([...x.sync.ledger.versions().keys()]), x.address);
+    };
+    mkdirSync(studio.root, { recursive: true });
+    writeFileSync(path.join(studio.root, 'plan.md'), '# plan');
+    // Shared to sync on the Studio; the MacBook keeps it too, in a folder of its own.
+    const id = studio.sync.ledger.put({ label: 'Board', sync: true, writable: false, private: true, allowed: [FRIEND] }, studio.root, 'Studio');
+    meet();
+    await macbook.sync.keepHere(id, macbook.root);
+    meet();
+    for (const c of [studio, macbook]) {
+      c.sync.placeShares();
+      // Each run is started by hand here, not by a folder's watcher.
+      await c.sync.host.stop();
+      const other = c === studio ? macbook : studio;
+      c.sync.own.attach({ self: c.address, linked: () => [other.address], send: (_to, payload) => (setImmediate(() => void other.sync.own.receive(c.address, payload)), true) });
+    }
+    // The one whose address sorts first runs the link; the other answers it.
+    expect(studio.sync.own.running()).toEqual([`${macbook.address}/${id}`]);
+    expect(macbook.sync.own.running()).toEqual([]);
+
+    await studio.sync.own.syncNow();
+    expect(readFileSync(path.join(macbook.root, 'plan.md'), 'utf8')).toBe('# plan');
+    writeFileSync(path.join(macbook.root, 'notes.txt'), 'from the MacBook');
+    await studio.sync.own.syncNow();
+    expect(readFileSync(path.join(studio.root, 'notes.txt'), 'utf8')).toBe('from the MacBook');
+
+    // Changed on both before they met again: both copies kept, the Studio's named by its computer.
+    writeFileSync(path.join(studio.root, 'plan.md'), 'studio edit');
+    writeFileSync(path.join(macbook.root, 'plan.md'), 'macbook edit!');
+    await studio.sync.own.syncNow();
+    expect(readFileSync(path.join(studio.root, 'plan.md'), 'utf8')).toBe('macbook edit!');
+    const copy = files(macbook.root).find((f) => f.includes("Kayra's conflict on Studio"));
+    expect(copy).toBeDefined();
+    expect(readFileSync(path.join(macbook.root, copy!), 'utf8')).toBe('studio edit');
+    expect(files(studio.root)).toContain(copy);
+
+    await studio.sync.stop();
+    await macbook.sync.stop();
+    rmSync(tmp, { recursive: true, force: true });
   });
 });

@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { isUtf8 } from 'node:buffer';
 import { MAX_FILE_BYTES } from '../protocol.js';
+import { gitEnv } from '../workspaces/git.js';
 import { windowsFileName } from '../shared/os-path.js';
 
 /**
@@ -186,7 +187,7 @@ export function ripgrepArgs(query: string, opts: ContentSearchOptions): string[]
 function searchWithRipgrep(rg: string, root: string, query: string, opts: ContentSearchOptions, signal: AbortSignal | undefined): Promise<ContentResults> {
   return new Promise((resolve) => {
     const found = new Collector();
-    const child = spawn(rg, ripgrepArgs(query, opts), { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(rg, ripgrepArgs(query, opts), { windowsHide: true, cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
     let rest = '';
     let stderr = '';
     let stopped = false;
@@ -271,7 +272,7 @@ export function matchLines(text: string, re: RegExp, max = MAX_PER_FILE): LineMa
 /** The workspace's files the way git sees them (tracked and new, not ignored), or undefined outside a repository. */
 function gitFiles(root: string): Promise<string[] | undefined> {
   return new Promise((resolve) => {
-    const child = spawn('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] });
+    const child = spawn('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { windowsHide: true, cwd: root, env: { ...process.env, ...gitEnv(root) }, stdio: ['ignore', 'pipe', 'ignore'] });
     const chunks: Buffer[] = [];
     child.stdout.on('data', (c: Buffer) => chunks.push(c));
     child.on('error', () => resolve(undefined));
@@ -366,7 +367,7 @@ export const MAX_NAMES = 500;
 /** Every file under `root` as ripgrep lists it (hidden ones too, not .git or what .gitignore leaves out), or undefined without ripgrep. */
 function rgFiles(rg: string, root: string, signal: AbortSignal | undefined): Promise<string[] | undefined> {
   return new Promise((resolve) => {
-    const child = spawn(rg, ['--files', '--hidden', '--no-require-git', '--glob', '!.git', '--no-messages'], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'], signal });
+    const child = spawn(rg, ['--files', '--hidden', '--no-require-git', '--glob', '!.git', '--no-messages'], { windowsHide: true, cwd: root, stdio: ['ignore', 'pipe', 'ignore'], signal });
     const chunks: Buffer[] = [];
     child.stdout.on('data', (c: Buffer) => chunks.push(c));
     child.on('error', () => resolve(undefined));
@@ -573,7 +574,7 @@ export function formatWithPrettier(root: string, rel: string, content: string, m
   if (!found) return Promise.reject(new FileEditError('Prettier isn’t available'));
   return new Promise((resolve, reject) => {
     // The daemon runs on Node, so Prettier's script runs on the same one (no PATH needed).
-    const child = spawn(process.execPath, [found.bin, '--stdin-filepath', file], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+    const child = spawn(process.execPath, [found.bin, '--stdin-filepath', file], { windowsHide: true, cwd: root, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
     const out: Buffer[] = [];
     let err = '';
     const timer = setTimeout(() => child.kill(), timeoutMs);

@@ -15,6 +15,12 @@ export const STOPPING_FOR = 'Your agent stops its current step to read this';
 /** What a queued message's card says when Claude took it in while it worked (see AgentHost.steer). */
 export const STEERED_IN = 'Your agent read this while it worked; the answer above covers it.';
 
+/**
+ * A message read mid-turn (B2-158): its card ends as done with STEERED_IN, but its turn is the one it
+ * was read in, so that card's end is never a turn's end (the running turn's end is).
+ */
+export const foldedIn = (status: string, text: string): boolean => status === 'done' && text === STEERED_IN;
+
 /** What a steered message's card says once you took it back before Claude read it (Cancel: see AgentHost.cancelSteer). */
 export const TAKEN_BACK = 'Taken back before your agent read it';
 
@@ -65,7 +71,7 @@ export function steeredMessages(items: readonly LogItem[]): Steered {
     cards.add(l.requestId);
     const how = steerWaiting(l);
     if (how) waiting.set(message, { request: l.requestId, waiting: how });
-    const readIn = l.status === 'done' && l.text === STEERED_IN;
+    const readIn = foldedIn(l.status, l.text);
     if (how || readIn) notes.add(l.id);
     if (readIn && l.endTs !== undefined) read.set(message, l.endTs);
     if (l.status === 'error' && l.text === TAKEN_BACK) {

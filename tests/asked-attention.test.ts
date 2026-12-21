@@ -39,12 +39,11 @@ describe('asked work rings on the asker', () => {
     expect(store.getState().inbox[0]).not.toHaveProperty('askedBy');
   });
 
-  it('an asker heard lately but not linked: nothing rings here, and nothing is sent', async () => {
+  it('an asker heard lately but not linked can’t hear it: it rings here, and nothing is sent (BLG-1426)', async () => {
     const { desktop, devices, approval } = setup({ [MAC.id]: false });
     approval('ws:asked');
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => desktop.length === 1, 1000);
     expect(devices).toEqual([]);
-    expect(desktop).toEqual([]);
   });
 
   it('with the asker gone for the set time, this computer rings', async () => {

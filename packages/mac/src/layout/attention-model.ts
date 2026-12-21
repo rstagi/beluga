@@ -1,11 +1,11 @@
 import { type AppState, type LogItem, isRunning } from '../../../../src/core/store.js';
-import { type Plan, planPrs, planTitle } from '../../../../src/core/plans/model.js';
-import { isLivePlan, isPlanOwned, planConversations, planOwnerOf, planShelf } from '../../../../src/core/plans/owner.js';
+import { type Plan, planPrs, planTitle, stuckLine } from '../../../../src/core/plans/model.js';
+import { isListedPlan, isPlanOwned, isQuietPlan, planConversations, planOwnerOf, planShelf } from '../../../../src/core/plans/owner.js';
 import { type Sentinel, sentinelChannels, sentinelOfChannel } from '../../../../src/core/sentinel/model.js';
 import { heldNews } from '../../../../src/core/threads/family.js';
 import { heldIn, rowHolders } from '../../../../src/core/threads/holder.js';
 import { chatsWithThreadsWorking } from '../../../../src/core/threads/model.js';
-import { channelsOf, laterUntil, triageFacts } from '../../../../src/core/triage/facts.js';
+import { channelsOf, laterUntil, quietPlanChannels, triageFacts } from '../../../../src/core/triage/facts.js';
 import { type ChatCategory, type ChatTriage, categoryOf, inboxAt, triageKey } from '../../../../src/core/triage/model.js';
 import { hhmm, span } from '../../../../src/shared/clock.js';
 import { dateLocale } from '../i18n/index.js';
@@ -103,9 +103,8 @@ export function signalOf(state: Source, channel: string, ws?: string): Signal {
 }
 
 /**
- * A conversation put off till later: what's new and what's wrong wait, and so does what your agent
- * asked before you put it off (you saw it); your agent at work still shows. Anything it asks after
- * that ends the wait (laterUntil), so it shows as usual.
+ * A conversation put off till later: what's new, what's wrong and what your agent asks you all wait
+ * for the reminder (BLG-74); your agent at work still shows.
  */
 export function laterSignal(signal: Signal, at: number, now = Date.now()): Signal {
   const label = remindLabel(at, now);
@@ -182,7 +181,7 @@ const projectConversations = (state: Pick<LaterSource, 'projects' | 'plans' | 'b
   p.workspaces.filter((w) => !w.archived && w.kind !== 'main' && !isPlanOwned(state, w.id) && !rowHolders(state).has(w.id) && !isSentinelOwned(state, `ws:${w.id}`));
 
 /** The live plans whose chats are in a project, or in your chats (each one item, however many tasks and projects it runs in). */
-export const projectPlans = (state: Pick<Source, 'plans'>, p: Project): readonly Plan[] => state.plans.plans.filter((x) => planShelf(x) === p.id && isLivePlan(x));
+export const projectPlans = (state: Pick<Source, 'plans'>, p: Project): readonly Plan[] => state.plans.plans.filter((x) => planShelf(x) === p.id && isListedPlan(x) && !x.movedTo);
 
 /** A chat put off till later adds nothing, with the categories on or off: not to a project's tally, not to the Dock. */
 type QuietSource = Source & Pick<AppState, 'triage' | 'prefs' | 'projects' | 'shared'>;
@@ -230,10 +229,8 @@ function stuckOf(state: Source, plan: Plan): { readonly tip: string; readonly ta
     const issue = state.board.issues.find((i) => (issueId !== undefined && i.id === issueId) || (i.plan?.id === plan.id && i.plan.task === task));
     return { tip: `${issue?.key ?? 'A task'} stopped twice: ${w.reason}`, task, ...(issue?.worktrees?.[0] ? { ws: issue.worktrees[0] } : {}) };
   }
-  const given = Object.entries(plan.rescue ?? {}).find(([, r]) => r.yours);
-  if (!given) return undefined;
-  const title = plan.body?.milestones.find((m) => m.id === given[0])?.title;
-  return { tip: title ? `Stuck on “${title}”` : 'Stuck: Beluga couldn’t move it on' };
+  const line = stuckLine(plan);
+  return line ? { tip: `${line.text}: ${line.todo}` } : undefined;
 }
 
 /** A plan that is done or closed: nothing in it works or waits on you any more. */
@@ -262,7 +259,9 @@ export function planSignal(state: Source, plan: Plan): Signal & { readonly at?: 
   const unread = list.reduce((n, x) => n + x.signal.unread, 0);
   const working = list.some((x) => x.signal.working);
   const news = unread ? `${unread} update${unread === 1 ? '' : 's'}` : '';
-  const waiting = list.find((x) => x.signal.need);
+  // Paused or archived (BLG-75): what it asked waits, quietly, until you resume or restore it.
+  const quiet = isQuietPlan(plan);
+  const waiting = quiet ? undefined : list.find((x) => x.signal.need);
   if (waiting) {
     const owner = planOwnerOf(state.plans, state.board, waiting.ws);
     const who = owner?.issue.key ?? 'Your agent';
@@ -271,7 +270,7 @@ export function planSignal(state: Source, plan: Plan): Signal & { readonly at?: 
     return { level: 'needs', unread, need, working, tip: [`${who} ${NEED_WORDS[need]}`, news].filter(Boolean).join(' · '), at };
   }
   // Nothing asks, but the plan gave up on something by itself: it says what, and why.
-  const stuck = stuckOf(state, plan);
+  const stuck = quiet ? undefined : stuckOf(state, plan);
   if (stuck) return { level: 'needs', unread, need: 'stuck', working, tip: [stuck.tip, news].filter(Boolean).join(' · '), ...(stuck.task && stuck.ws ? { at: { ws: stuck.ws, task: stuck.task } } : {}) };
   if (unread) return { level: 'unread', unread, working, tip: news };
   if (working) return { level: 'working', unread: 0, working, tip: 'Your agent is working' };
@@ -459,14 +458,6 @@ export function categoriesOf(state: CategorySource): Readonly<Record<ChatCategor
   return out;
 }
 
-/**
- * The Inbox offers "Talk to your agent about anything" while it holds no chat of yours outside a
- * project, as the Chats list did: a friend's message or a worktree there never hides the way to start one.
- */
-export function inboxOffersNewChat(inbox: readonly UnreadEntry[]): boolean {
-  return !inbox.some((e) => e.kind === 'workspace' && !e.project);
-}
-
 /** A worktree made outside Beluga that nobody talked in has no chat to sort: the Projects list has it. With news or a run it still shows. */
 const isQuietOutside = (e: UnreadEntry): boolean => e.kind === 'workspace' && e.ws.kind === 'worktree' && e.ws.external && !e.ws.archived && !counts(e.signal) && !e.signal.working;
 
@@ -552,7 +543,9 @@ function categoryEntry(state: CategorySource, e: UnreadEntry): CategoryEntry {
   const channels = e.kind === 'plan' ? e.channels : [e.channel];
   // Its threads' runs count as its work; one that stopped is in its signal, until you saw it.
   const held = e.kind === 'workspace' ? heldIn(state, e.ws.id).map((id) => ({ ...runIndexOf(state)(`ws:${id}`), stopped: false })) : [];
-  const log = [...channels.map((c) => runIndexOf(state)(c)), ...held];
+  // A plan's row never says a bare "Stopped" (BLG-1598): its retired checkers and merged tasks' worktrees
+  // end their last run as stopped, and what really stops it is said as Stuck (stuckOf), with why.
+  const log = [...channels.map((c) => (e.kind === 'plan' ? { ...runIndexOf(state)(c), stopped: false } : runIndexOf(state)(c))), ...held];
   // What Remind Me Later keeps quiet stays quiet on its row (a worktree's signal is quiet already).
   const signal = category === 'snoozed' && record?.snoozed && e.signal.remindAt === undefined ? laterSignal(e.signal, record.snoozed.until) : e.signal;
   const bold = signal.unread > 0 || (category === 'active' && record?.backAt !== undefined);
@@ -643,7 +636,8 @@ export function workingCount(state: Pick<AppState, 'log' | 'selfId'>): number {
 export function dockCount(state: ListSource & QuietSource & Pick<AppState, 'inbox' | 'knocks'>): number {
   const { entries, quiet } = dockEntries(state);
   const channelsOf = (e: UnreadEntry): readonly string[] => (e.kind === 'plan' || e.kind === 'sentinel' ? e.channels : e.kind === 'workspace' ? [e.channel, ...heldIn(state, e.ws.id).map((id) => `ws:${id}`)] : [e.channel]);
-  const listed = new Set([...entries.flatMap(channelsOf), ...quiet.flatMap(channelsOf)]);
+  // A paused or archived plan's conversations (BLG-75) count for nothing, as a snoozed chat's.
+  const listed = new Set([...entries.flatMap(channelsOf), ...quiet.flatMap(channelsOf), ...quietPlanChannels(state)]);
   const inListed = (channel: string | undefined): boolean => channel !== undefined && listed.has(channel);
   const covered = new Set([...state.approvals.filter((a) => inListed(a.channel)).map((a) => a.id), ...state.questions.filter((q) => inListed(q.channel)).map((q) => q.qid)]);
   // A sentinel run's conversation counts only while it needs you (its entry, above): its notices never.

@@ -8,6 +8,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { belugaHome } from '../core/home.js';
+import { tarCommand } from '../shared/tar.js';
 
 /**
  * Claude Code itself (BLG-384). The Agent SDK runs a native `claude` binary from its platform
@@ -49,12 +50,22 @@ const CLAUDE_EXE = process.platform === 'win32' ? 'claude.exe' : 'claude';
 
 export const claudeCodeBinary = (pin: ClaudeCodePin, home = belugaHome()): string => path.join(claudeCodeDir(home), pin.version, CLAUDE_EXE);
 
+/** Your own Claude Code from PATH, when Settings › Advanced uses it and it checked out (claude-code-path.ts, #891). */
+let fromPath: string | undefined;
+
+export function useClaudeCodeFromPath(bin: string | undefined): void {
+  fromPath = bin;
+}
+
+export const claudeCodeFromPath = (): string | undefined => fromPath;
+
 /**
- * The path to hand the SDK (`pathToClaudeCodeExecutable`), known at once: the downloaded one in a
+ * The path to hand the SDK (`pathToClaudeCodeExecutable`), known at once: PATH's when it's used, the downloaded one in a
  * build that pinned it (which `claudeCodeReady` makes sure is there), else undefined: the SDK finds
  * its own.
  */
 export function claudeCodePath(): string | undefined {
+  if (fromPath) return fromPath;
   const pin = claudeCodePin();
   return pin ? claudeCodeBinary(currentClaudeCode(pin) ?? pin) : undefined;
 }
@@ -171,7 +182,7 @@ export async function installClaudeCode(pin: ClaudeCodePin, opts: { home?: strin
     if ((await sha512(tgz)) !== pin.integrity) throw new Error('The Claude Code download didn’t match what this build expects');
     await rm(unpack, { recursive: true, force: true });
     mkdirSync(unpack, { recursive: true });
-    await promisify(execFile)('tar', ['-xzf', tgz, '-C', unpack, '--strip-components=1', `package/${CLAUDE_EXE}`]);
+    await promisify(execFile)(tarCommand(), ['-xzf', tgz, '-C', unpack, '--strip-components=1', `package/${CLAUDE_EXE}`], { windowsHide: true });
     await chmod(path.join(unpack, CLAUDE_EXE), 0o755);
     await rm(path.dirname(bin), { recursive: true, force: true });
     await rename(unpack, path.dirname(bin));
@@ -193,7 +204,7 @@ const watchers = new Set<(p: ClaudeCodeProgress) => void>();
  */
 export function claudeCodeReady(onProgress?: (p: ClaudeCodeProgress) => void): Promise<void> {
   const pin = claudeCodePin();
-  if (!pin || existsSync(claudeCodeBinary(pin)) || currentClaudeCode(pin)) return Promise.resolve();
+  if (fromPath || !pin || existsSync(claudeCodeBinary(pin)) || currentClaudeCode(pin)) return Promise.resolve();
   if (onProgress) watchers.add(onProgress);
   pending ??= installClaudeCode(pin, { onProgress: (p) => watchers.forEach((w) => w(p)) })
     .then(() => undefined)

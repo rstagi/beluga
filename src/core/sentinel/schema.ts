@@ -51,6 +51,7 @@ export const TriggerSchema = z.discriminatedUnion('kind', [
   // Its organization and project may be filled in later (empty: the page says to).
   z.object({ kind: z.literal('sentry'), org: text(100), project: text(100), what: z.enum(SENTRY_EVENTS) }),
   z.object({ kind: z.literal('webhook'), signature: z.enum(['github', 'stripe']).optional() }),
+  z.object({ kind: z.literal('plastic'), branch: text(200).optional(), minutes: z.number().int().min(1).max(60).optional() }),
 ]);
 
 const stepId = z.string().min(1).max(40).optional();

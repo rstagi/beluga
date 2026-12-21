@@ -18,3 +18,23 @@
   min-height: 0;
   min-width: 0;
 }
+
+/* The sidebar in Work mode (WorkSidebar.tsx): a plan's bar of tasks done, and an empty list's line. */
+.bar {
+  display: block;
+  width: 56px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+.bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--plan, var(--accent));
+}
+.none {
+  padding: 4px 8px;
+  color: var(--text-3);
+}

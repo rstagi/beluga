@@ -6,7 +6,7 @@ import { worktreeSharedWith, worktreeShareRows } from '../src/ui/worktree-share.
 
 const id = (c: string): string => c.repeat(32);
 const friend = (name: string): FriendView => ({ peerId: id(name[0]!), name, online: true, presence: { state: 'online' }, addedAt: 0, unread: 0 });
-const bran = friend('bran');
+const theo = friend('theo');
 const mia = friend('mia');
 
 describe('what a friend has after a share (one worktree stays one worktree)', () => {
@@ -32,15 +32,15 @@ describe('the sidebar’s shared mark on a worktree', () => {
   const base = {
     self,
     projects: [{ id: 'p1', name: 'beluga', workspaces: [{ id: 'w1' }, { id: 'w2' }, { id: 'w3' }] }],
-    network: { ...NO_NETWORK, enabled: true, friends: [bran, mia] },
+    network: { ...NO_NETWORK, enabled: true, friends: [theo, mia] },
     peers: [self, { peerId: id('z'), name: 'zed' }],
     members: {},
     projectShares: {},
   } as unknown as Parameters<typeof worktreeShareRows>[0];
 
   it('a friend with one worktree marks that one only, never a new one', () => {
-    const state = { ...base, projectShares: { p1: { [bran.peerId]: { role: 'contribute', only: ['w1'] } } } } as unknown as typeof base;
-    expect(worktreeSharedWith(state, 'w1')).toEqual([{ peerId: bran.peerId, name: 'bran', role: 'contribute' }]);
+    const state = { ...base, projectShares: { p1: { [theo.peerId]: { role: 'contribute', only: ['w1'] } } } } as unknown as typeof base;
+    expect(worktreeSharedWith(state, 'w1')).toEqual([{ peerId: theo.peerId, name: 'theo', role: 'contribute' }]);
     expect(worktreeSharedWith(state, 'w3')).toEqual([]);
   });
 

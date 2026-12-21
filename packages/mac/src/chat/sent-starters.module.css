@@ -1,0 +1,94 @@
+/* The starter prompts sent with a first message (BLG-1510): attachment chips inside its bubble. */
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  height: 26px;
+  padding: 0 10px 0 4px;
+  border-radius: 8px;
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 0.5px var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.06);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 500;
+  transition: box-shadow var(--dur-fast), transform var(--dur-fast);
+}
+.tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-raised));
+  color: var(--accent);
+}
+.chip:hover {
+  box-shadow: 0 0 0 0.5px var(--hairline-strong), 0 2px 5px rgba(0, 0, 0, 0.08);
+}
+.chip:active {
+  transform: scale(0.98);
+}
+.chipOpen,
+.chipOpen:hover {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent), 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.chipOpen .tile {
+  background: var(--accent);
+  color: white;
+}
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card {
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 0.5px var(--hairline), 0 1px 3px rgba(0, 0, 0, 0.06);
+  animation: open var(--dur) var(--ease-out);
+}
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-raised));
+  color: color-mix(in srgb, var(--accent) 75%, var(--text));
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.cardBody {
+  padding: 2px 12px;
+  color: var(--text);
+  font-size: 0.88rem;
+}
+@keyframes open {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chip,
+  .card {
+    transition: none;
+    animation: none;
+  }
+  .chip:active {
+    transform: none;
+  }
+}

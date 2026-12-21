@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './fixtures.js';
+import { newWorktreeNoChat } from './helpers.js';
 
 /**
  * Your own agent wants a credential file (BLG-1251): the card says in plain words what it is and what
@@ -15,7 +16,7 @@ test('a credential file asks Allow once, in plain words', async ({ page }) => {
   await page.goto('/');
   await expect(sidebar(page)).toBeVisible();
   await sidebar(page).getByRole('button', { name: 'bob-api' }).first().hover();
-  await sidebar(page).getByRole('button', { name: 'New worktree in bob-api', exact: true }).click();
+  await newWorktreeNoChat(page, 'bob-api');
   await page.getByLabel('Worktree name').fill('e2e-keys');
   await composer(page).fill('read my ssh key');
   await page.getByRole('button', { name: /Create Worktree/ }).click();

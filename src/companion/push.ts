@@ -21,8 +21,8 @@ export interface Nudge {
   /** Only for a phone linked with the app in the background (Stay connected), never pushed: the Mac's own "finished" notices. */
   readonly away?: boolean;
   /**
-   * From your friends network (a message, a request to join): told by the install that runs it,
-   * your Always On when you have one, never also by a Mac that only shows it (BLG-850).
+   * From your friends network (a message, a request to join): every computer of yours hears it, and
+   * one of them tells your phones (BLG-850, BLG-1486).
    */
   readonly friends?: boolean;
 }
@@ -165,6 +165,6 @@ export function macIdleMs(): Promise<number | undefined> {
   if (!how) return Promise.resolve(undefined);
   const [cmd, args, read] = how;
   return new Promise((resolve) => {
-    execFile(cmd, [...args], { timeout: 3_000 }, (err, out) => resolve(err ? undefined : read(String(out))));
+    execFile(cmd, [...args], { windowsHide: true, timeout: 3_000 }, (err, out) => resolve(err ? undefined : read(String(out))));
   });
 }

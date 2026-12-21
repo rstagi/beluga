@@ -22,15 +22,15 @@ export type SendPiece = (machine: string, n: number, file: string, off: number) 
 
 let nextUpload = Math.floor(Date.now() % 1_000_000_000);
 
-/** Send `files` there → the ones that arrived, as files there (a picture stays one). */
+/** Send `files` there → the ones that arrived, as files there (a picture stays one), each with its path here (`from`). */
 export async function sendFiles(
   send: SendPiece,
   machine: string,
   files: readonly PathInfo[],
   onProgress: (now: Sending | undefined) => void,
   onError: (file: PathInfo, err: unknown) => void,
-): Promise<PathInfo[]> {
-  const there: PathInfo[] = [];
+): Promise<(PathInfo & { readonly from: string })[]> {
+  const there: (PathInfo & { readonly from: string })[] = [];
   for (const f of files) {
     const n = nextUpload++;
     let off = 0;
@@ -40,7 +40,7 @@ export async function sendFiles(
         const r = await send(machine, n, f.path, off);
         onProgress({ name: f.name, sent: r.sent, total: r.total });
         if (r.path) {
-          there.push({ path: r.path, name: f.name, kind: 'file', size: r.total, image: r.image ?? f.image });
+          there.push({ path: r.path, name: f.name, kind: 'file', size: r.total, image: r.image ?? f.image, from: f.path });
           break;
         }
         // A piece that moved nothing would loop forever.

@@ -1,12 +1,9 @@
 import { useMemo } from 'react';
-import { t } from '../i18n/index.js';
-import { useNotChatRowShows } from '../layout/ChatFilter.js';
-import { type CcSession, outsideSessions, runningAgents, sessionsIn } from '@beluga/core/claude-code/model.js';
+import { type CcSession, outsideSessions, sessionAppLine, sessionsIn } from '@beluga/core/claude-code/model.js';
 import { useNow } from '../chat/Items.js';
 import { Icon } from '../components/Icon.js';
-import { Badge, Button, Dot, cx } from '../components/ui.js';
+import { Button, Dot, cx } from '../components/ui.js';
 import { useApp, useBeluga } from '../lib/beluga.js';
-import { Row } from '../layout/sidebar-parts.js';
 import { AgentCard } from './Cards.js';
 import { agentLabel, agentTone, openActivity, placeLabel, plural, sessionLabel, tokens } from './cc-model.js';
 import { cappedAgents, inStartOrder } from './subagents-model.js';
@@ -15,7 +12,7 @@ import s from './claude-code.module.css';
 
 /**
  * Where Claude Code's live sessions show outside Activity: a strip above a workspace's chat, a
- * panel on a worktree's info page, the Inspector, and the sidebar's Activity row.
+ * panel on a worktree's info page, and the Inspector.
  */
 
 /** The Claude Code sessions in one workspace (selected without making a new array each time). */
@@ -42,7 +39,7 @@ export function LiveStrip({ workspaceId }: { workspaceId: string }) {
     <div className={s.liveStrip} role="region" aria-label="Claude Code in this folder">
       <button type="button" className={s.liveLead} onClick={() => openActivity(client, session.id)} title={`${session.title} · ${st.label}`}>
         {st.tone === 'claude' ? <Dot tone="claude" live /> : <Dot tone={st.tone === 'ok' ? 'ok' : 'muted'} />}
-        <span className={s.liveName}>Claude Code</span>
+        <span className={s.liveName}>{sessionAppLine(session)}</span>
         <span className={s.liveTitle}>{session.title}</span>
         <span className={cx(s.liveState, s[`tone_${st.tone}`])}>{running ? `${running} running` : st.label}</span>
       </button>
@@ -166,34 +163,5 @@ export function ClaudeCodeInspector() {
         <SessionDetails key={x.id} session={x} />
       ))}
     </section>
-  );
-}
-
-/** Whether Activity has a row in the sidebar: only while a session runs outside Beluga, or you're looking at it; never while the chat filter is on, unless you're looking at it. */
-export function useActivityShown(): boolean {
-  const here = useApp((st) => st.view.kind === 'claude_code');
-  const live = useApp((st) => outsideSessions(st.claudeCode.sessions).length > 0);
-  // The chat filter on: not a conversation, so it goes (layout/ChatFilter.tsx).
-  return useNotChatRowShows(here) && (here || live);
-}
-
-/** The sidebar's Activity row: how many agents are running outside Beluga right now. */
-export function ActivityRow() {
-  const { client } = useBeluga();
-  const shown = useActivityShown();
-  const running = useApp((st) => runningAgents(outsideSessions(st.claudeCode.sessions)));
-  const live = useApp((st) => outsideSessions(st.claudeCode.sessions).length > 0);
-  const selected = useApp((st) => st.view.kind === 'claude_code');
-  if (!shown) return null;
-  return (
-    <Row
-      icon={<Icon name="pulse" size={14} />}
-      label="Activity"
-      second={{ line: t(running ? `${plural(running, 'agent')} running outside Beluga` : 'Claude Code outside Beluga') }}
-      detail={running ? `${plural(running, 'Claude Code agent')} running outside Beluga` : 'Claude Code sessions running outside Beluga (a terminal, another app), live'}
-      selected={selected}
-      onClick={() => openActivity(client)}
-      trailing={running ? <Badge count={running} /> : live ? <Dot tone="muted" /> : null}
-    />
   );
 }

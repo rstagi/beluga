@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { MachineView } from '../src/machines/machines.js';
-import { BEST, HERE, REMEMBERED_PICKS, chatStartArgs, holdReason, reachFirst, rememberPick, runsOnRows, startingPick, whyNot } from '../packages/mac/src/machines/runs-on-model.js';
+import { BEST, HERE, REMEMBERED_PICKS, chatStartArgs, factoryMachineId, holdReason, reachFirst, rememberPick, runsOnName, runsOnRows, startingPick, switchPlaces, whyNot, withFactories } from '../packages/mac/src/machines/runs-on-model.js';
+import { routeWork } from '../src/machines/route.js';
+import type { RunsOnFactory } from '../packages/mac/src/machines/runs-on-model.js';
 
 /**
  * Runs on (BLG-786): the rows of its menu, why a computer can't take the work, the one plain line
@@ -150,5 +152,57 @@ describe('a computer that looks asleep is reached first, not refused (BLG-1325)'
   it('a row that can’t run the agent stays greyed, asleep or not', () => {
     const rows = runsOnRows([box], 'codex', 'This Mac', NOW);
     expect(rows[1]).toMatchObject({ disabled: true });
+  });
+});
+
+describe('switchPlaces (BLG-1431)', () => {
+  it('lists a sleeping computer to wake, one on another version as held, and leaves out the one it is on', () => {
+    const on = computer({ id: 'a', name: 'on' });
+    const awake = computer({ id: 'b', name: 'awake' });
+    const asleep = computer({ id: 'c', name: 'asleep', status: 'offline', lastSeen: NOW - HOUR });
+    const older = computer({ id: 'd', name: 'older', readOnly: true });
+    expect(switchPlaces([on, awake, asleep, older], 'a')).toEqual([
+      { machine: awake, asleep: false },
+      { machine: asleep, asleep: true },
+      { machine: older, asleep: false, held: 'On another version: update it in Settings' },
+    ]);
+  });
+});
+
+describe('a factory member with no computer of their own (BLG-1530)', () => {
+  // machines.list leaves factories out: a member's factory is never one of their computers.
+  const factory = { id: 'f'.repeat(64), name: 'build-box', kind: 'Ubuntu 24.04', members: [], queue: [], online: true, limits: { running: 4, queued: 20 } } as unknown as RunsOnFactory;
+  const machines = withFactories([], [factory]);
+
+  it('lists This Mac and the factory, so the Runs on chip shows', () => {
+    expect(machines.map((m) => m.id)).toEqual([factoryMachineId(factory)]);
+    const rows = runsOnRows(machines, 'claude', 'This Mac', NOW, [factory]);
+    expect(rows.map((r) => [r.label, Boolean(r.factory), r.disabled])).toEqual([
+      ['This Mac', false, false],
+      ['build-box', true, false],
+      ['Best Available', false, false],
+    ]);
+  });
+
+  it('keeps the factory pick, which names the factory the model picker gets', () => {
+    const picked = startingPick(factoryMachineId(factory), HERE, machines);
+    expect(picked).toBe(factoryMachineId(factory));
+    expect(runsOnName(picked, machines, 'This Mac')).toBe('build-box');
+    // useFactoryPicked: the factory whose key starts with the pick.
+    expect([factory].find((f) => f.id.startsWith(picked))).toBe(factory);
+  });
+
+  it('sends new work to the factory while it is online, and holds it while it is not', () => {
+    const route = routeWork({ runsOn: factoryMachineId(factory), machines, hereName: 'This Mac', runtime: 'claude', factories: [factory] });
+    expect(route).toMatchObject({ where: 'computer', machine: { id: factoryMachineId(factory), name: 'build-box' } });
+    const off = { ...factory, online: false };
+    const offMachines = withFactories([], [off]);
+    expect(runsOnRows(offMachines, 'claude', 'This Mac', NOW, [off])[1]).toMatchObject({ disabled: true, line: 'Ubuntu 24.04 · offline' });
+    expect(routeWork({ runsOn: factoryMachineId(off), machines: offMachines, hereName: 'This Mac', runtime: 'claude', factories: [off] }).where).toBe('here');
+  });
+
+  it('adds nothing for a factory that is already one of your computers', () => {
+    const own = computer({ id: factoryMachineId(factory), name: 'build-box' });
+    expect(withFactories([own], [factory])).toEqual([own]);
   });
 });

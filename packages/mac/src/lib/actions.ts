@@ -23,8 +23,10 @@ import { mergeNeedsWarning } from './plan-merge.js';
 import { isPlanAction, runPlanAction } from './plan-task.js';
 import { openFolderThere } from './remote-open.js';
 import { folderRoute } from './folder-route.js';
-import { openFolderInFinder } from './files.js';
+import { openFolderInFinder, openWithDefaultApp } from './files.js';
+import { isProgram } from './link-check.js';
 import { filesWsOf, showPanelTab } from './panel.js';
+import { leaveStarts } from '../machines/starts.js';
 
 export interface Actions {
   /** Do what a clicked row, button or card means (the shared actions, some done this window's way). */
@@ -97,6 +99,10 @@ export function makeActions(client: SocketClient, ui: UiStore): Actions {
         void openExternal(link.url);
         return;
       case 'local':
+        // A program always asks first (Surface check): Run, Show in its folder, or Copy Path.
+        if (isProgram(link.path)) return openSheet({ kind: 'surface_check', path: link.path });
+        // Beluga's viewer, unless Settings says files open with their own app.
+        if (!link.dir && getPrefs().chatFiles === 'app') return void openWithDefaultApp(client, link.path);
         void client.api.session.localLocation(link.path, link.dir).then((at) => (link.dir ? openLocalFolder(at, link.path) : go(at, false)));
         return;
       case 'peer':
@@ -156,6 +162,8 @@ export function makeActions(client: SocketClient, ui: UiStore): Actions {
       if (action.type === 'ws' && (action.action === 'merge' || action.action === 'merge_claude') && mergeNeedsWarning(client.store.getState(), action.id)) return runPlanAction(client.store.getState(), action.id, 'merge_anyway', actions.run, action.action);
       // Starting Claude or changing git says what it will do first, however it was asked for.
       if (action.type === 'ws' && asksBeforeWork(action.action)) return askBeforeWork(action.id, action.action);
+      // New work always opens a fresh page: a start still on its way keeps going in its own row.
+      if (action.type === 'new_worktree' || action.type === 'new_chat') leaveStarts();
       runUiActionWith(uiCtx, action);
     },
     pick: (menu, index, confirmed = false) => {

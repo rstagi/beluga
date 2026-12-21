@@ -1,5 +1,5 @@
 import { shortVersion } from '../../../../src/net/mesh/features.js';
-import type { FriendOfferView, FriendView, GroupView, InvitationView, MemberView, MessageView, NetworkState, PersonView, Presence, PresenceState } from '../../../../src/net/mesh/views.js';
+import type { FriendOfferView, FriendView, GroupView, InvitationView, MemberView, MessageView, NetReach, NetworkSelf, NetworkState, PersonView, Presence, PresenceState } from '../../../../src/net/mesh/views.js';
 
 /**
  * What the Mac app's friends, groups and status screens say and decide, as plain functions
@@ -59,6 +59,18 @@ export function belugaLine(p: Pick<PersonView, 'beluga' | 'update'>): string {
   if (p.update === 'them') return `${version ?? 'An older version'} · they need to update to reach you`;
   if (p.update === 'you') return `${version ?? 'A newer version'} · update yours to reach them`;
   return version && version !== 'unknown' ? version : 'An older version (it doesn’t say)';
+}
+
+/** This Mac can't reach anyone now (BLG-1594), in words: it shows in place of your status. */
+export const REACH_LINE: Record<NetReach, string> = { reconnecting: 'Reconnecting…', unreachable: 'Not connected · retrying' };
+
+/**
+ * What your sidebar shows for you: your status, or, while this Mac reaches nobody (after a wake or a
+ * network change), that it's reconnecting, so it never reads Online while friends can't reach you.
+ */
+export function selfShown(self: Pick<NetworkSelf, 'presence' | 'reach'>, now = Date.now()): { readonly state: PresenceState; readonly line: string } {
+  if (self.reach) return { state: self.reach === 'reconnecting' ? 'away' : 'offline', line: REACH_LINE[self.reach] };
+  return { state: self.presence.state, line: selfLine(self.presence, now) };
 }
 
 /** Your status in words, as your sidebar and the menu bar say it ("Do Not Disturb until 3:30 PM"). */
@@ -311,51 +323,5 @@ export function keepsFollowing(was: boolean, before: number, now: { readonly top
 
 // ---- away when idle
 
-/** Minutes without using the Mac before your status turns to Away by itself. */
-export const IDLE_AWAY_MS = 10 * 60_000;
-
-/**
- * What the idle watcher should do: turn to Away when you've been idle a while and chose Online,
- * back to Online when you return (only if it was the watcher that made you Away).
- */
-export function idleStep(opts: { readonly presence: Presence; readonly idleMs: number; readonly autoAway: boolean; readonly threshold?: number }): 'away' | 'online' | undefined {
-  const threshold = opts.threshold ?? IDLE_AWAY_MS;
-  if (opts.presence.state === 'online' && opts.idleMs >= threshold) return 'away';
-  if (opts.autoAway && opts.presence.state === 'away' && opts.idleMs < threshold) return 'online';
-  return undefined;
-}
-
-/**
- * Where the watcher remembers that it made you Away. Your status itself is kept by the core, so
- * this has to outlive the window too: after a reload or a relaunch you still come back Online.
- */
-export const IDLE_AWAY_KEY = 'beluga.idleAway';
-
-type KeyStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-
-const localStore = (): KeyStore | undefined => {
-  try {
-    return globalThis.localStorage;
-  } catch {
-    return undefined;
-  }
-};
-
-/** Whether your Away is the watcher's doing (not one you chose). */
-export function wasIdleAway(store: KeyStore | undefined = localStore()): boolean {
-  try {
-    return store?.getItem(IDLE_AWAY_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-/** Mark Away as the watcher's (true) or yours (false: a status you picked is never undone). */
-export function rememberIdleAway(on: boolean, store: KeyStore | undefined = localStore()): void {
-  try {
-    if (on) store?.setItem(IDLE_AWAY_KEY, '1');
-    else store?.removeItem(IDLE_AWAY_KEY);
-  } catch {
-    // Storage full or blocked: the watcher just won't bring you back this time.
-  }
-}
+/** How often the app tells the core how long this Mac was idle (the core decides Away for all your computers, BLG-1501). */
+export const IDLE_REPORT_MS = 30_000;

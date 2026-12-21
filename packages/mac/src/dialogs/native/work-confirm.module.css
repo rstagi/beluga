@@ -69,3 +69,24 @@
   gap: 8px;
   margin-top: 10px;
 }
+/* A Plastic conflict in files that aren't text: one block per file, a button and its side's size and date per line. */
+.picks {
+  margin-top: 8px;
+}
+.pick {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+.pickFile {
+  font-family: var(--font-mono);
+  font-size: 0.92rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pickSides {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

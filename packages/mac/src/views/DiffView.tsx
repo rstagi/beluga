@@ -18,7 +18,7 @@ import { ChangedFileView, canShowFile, fileLookLabel, onlyAsFile, useChangeLocat
 import { CommentButton, type DiffComments, useDiffComments, useWaitingHere } from './DiffComment.js';
 import s from './diff.module.css';
 import { revealLabel } from '../lib/os-words.js';
-import { useRevealFileLabel } from '../lib/remote-open.js';
+import { copyPathThere, useRevealFileLabel } from '../lib/remote-open.js';
 
 /** Side by side: deletions on the left, additions on the right, aligned within each change. */
 function splitRows(lines: Line[]): Array<{ left?: Line; right?: Line; full?: Line }> {
@@ -121,7 +121,7 @@ export function useFileItems(): (f: ChangedFile, index: number) => ActionItem[] 
       { label: 'Show Changes', icon: 'diff', onSelect: () => actions.run({ type: 'review_file', index }) },
       ...(at && f.state !== 'deleted' ? [{ label: 'Open File', icon: 'file' as const, onSelect: open }] : []),
       ...(local ? [{ label: revealFile, icon: 'folder' as const, onSelect: () => void revealInFinder(client, local) }] : []),
-      { label: 'Copy Path', icon: 'copy', separate: true, onSelect: () => void copyText(local ?? f.path).then(() => say('Copied the path')) },
+      { label: 'Copy Path', icon: 'copy', separate: true, onSelect: () => void (local ? copyPathThere(client, local) : copyText(f.path).then(() => say('Copied the path'))) },
       { label: 'Mention in Chat', icon: 'chat', onSelect: ask },
     ];
   };

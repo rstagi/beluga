@@ -59,7 +59,7 @@
 /* The groups. */
 .groups {
   flex: none;
-  width: 122px;
+  width: 132px;
   padding: 6px;
   border-right: 0.5px solid var(--hairline-strong);
   background: color-mix(in srgb, var(--bg-sidebar-solid) 60%, var(--bg-raised));

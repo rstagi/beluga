@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
+import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { dropGitLocalEnv } from '../core/git-env.js';
 import { PROJECT_DIR } from '../shared/scratch-dir.js';
 import { limiter } from './limit.js';
 import { withSshRoutes } from './ssh-routes.js';
+import { type Stashed, stashApply, stashDrop, stashPush } from './sync.js';
 
 export class GitError extends Error {}
 
@@ -28,13 +29,76 @@ const GIT_ENV: NodeJS.ProcessEnv = { ...process.env, ...GIT_IN_ENGLISH, GIT_TERM
 dropGitLocalEnv(GIT_ENV);
 
 /**
+ * Projects whose git folder is kept outside their folder ("side git", side-git.ts): a Plastic
+ * workspace gets no `.git` of its own. Keyed by root, and by its real path too (a project moved to
+ * a Dev Drive keeps a junction at its old place). Every git run in such a root, or below it, gets
+ * GIT_DIR and GIT_WORK_TREE (gitEnv); its worktrees need nothing, their `.git` file points there.
+ */
+const sideGits = new Map<string, { readonly root: string; readonly gitDir: string }>();
+const caseless = process.platform === 'win32' || process.platform === 'darwin';
+const keyOf = (p: string): string => (caseless ? path.resolve(p).toLowerCase() : path.resolve(p));
+const realOf = (p: string): string | undefined => {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return undefined;
+  }
+};
+
+/** The projects with git outside their folder, root → git folder (the store's config.gitDirs). */
+export function setSideGits(dirs: Readonly<Record<string, string>>): void {
+  sideGits.clear();
+  for (const [root, gitDir] of Object.entries(dirs)) {
+    const entry = { root: path.resolve(root), gitDir: path.resolve(gitDir) };
+    sideGits.set(keyOf(root), entry);
+    const real = realOf(root);
+    if (real) sideGits.set(keyOf(real), entry);
+  }
+}
+
+/** The side git `cwd` is in: its root or a folder below it (not one inside a repository of its own there). */
+export function sideGitOf(cwd: string): { readonly root: string; readonly gitDir: string } | undefined {
+  if (!sideGits.size) return undefined;
+  for (const start of [cwd, realOf(cwd)]) {
+    if (!start) continue;
+    for (let dir = path.resolve(start); ; ) {
+      const hit = sideGits.get(keyOf(dir));
+      if (hit) return hit;
+      if (existsSync(path.join(dir, '.git'))) break;
+      const up = path.dirname(dir);
+      if (up === dir) break;
+      dir = up;
+    }
+  }
+  return undefined;
+}
+
+/** `dir` is the root of a project with its git outside it. */
+export const isSideGitRoot = (dir: string): boolean => {
+  const side = sideGitOf(dir);
+  return Boolean(side && (keyOf(dir) === keyOf(side.root) || keyOf(realOf(dir) ?? dir) === keyOf(realOf(side.root) ?? side.root)));
+};
+
+/** The project whose side git is `gitDir` (its common folder), if any. */
+export const sideGitRoot = (gitDir: string): string | undefined => [...sideGits.values()].find((e) => keyOf(e.gitDir) === keyOf(gitDir))?.root;
+
+/** What a git run in `cwd` needs besides git's usual environment: GIT_DIR and GIT_WORK_TREE in a side-git project. Every spawn of git passes it (a test checks). */
+export function gitEnv(cwd: string): Record<string, string> {
+  const side = sideGitOf(cwd);
+  return side ? { GIT_DIR: side.gitDir, GIT_WORK_TREE: side.root } : {};
+}
+
+/** git's environment for a run in `cwd`, with `env` over it. */
+const envFor = (cwd: string, env?: Readonly<Record<string, string>>): NodeJS.ProcessEnv => (sideGits.size || env ? { ...GIT_ENV, ...gitEnv(cwd), ...env } : GIT_ENV);
+
+/**
  * Run git in a directory; resolves stdout, rejects with git's own message. `env`: more of git's
  * environment (GIT_INDEX_FILE…). Commands that reach a remote go over SSH where https was found not
  * to work (ssh-routes.ts).
  */
 export function git(cwd: string, args: readonly string[], timeoutMs = 60_000, env?: Readonly<Record<string, string>>): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('git', [...withSshRoutes(args)], { cwd, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, env: env ? { ...GIT_ENV, ...env } : GIT_ENV }, (err, stdout, stderr) => {
+    execFile('git', [...withSshRoutes(args)], { windowsHide: true, cwd, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, env: envFor(cwd, env) }, (err, stdout, stderr) => {
       if (err) reject(new GitError((stderr || err.message).trim()));
       else resolve(stdout);
     });
@@ -44,19 +108,38 @@ export function git(cwd: string, args: readonly string[], timeoutMs = 60_000, en
 /** git push (or any git whose remote says something): both of what it printed, as the host's own words ("remote: …") go to stderr. */
 export function gitTalk(cwd: string, args: readonly string[], timeoutMs = 120_000): Promise<{ readonly out: string; readonly said: string }> {
   return new Promise((resolve, reject) => {
-    execFile('git', [...withSshRoutes(args)], { cwd, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: GIT_ENV }, (err, stdout, stderr) => {
+    execFile('git', [...withSshRoutes(args)], { windowsHide: true, cwd, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: GIT_ENV }, (err, stdout, stderr) => {
       if (err) reject(new GitError((stderr || err.message).trim()));
       else resolve({ out: stdout, said: stderr });
     });
   });
 }
 
+/**
+ * Whether a folder is in something git keeps (a `.git` here or above). Asked before git is started
+ * for a folder that may be a Plastic one: there git is never run, so a computer without git starts
+ * no failing process (B2-98).
+ */
+export function inGit(dir: string): boolean {
+  // A Plastic project whose tasks use git worktrees keeps its git folder beside it (side git).
+  if (sideGitOf(dir)) return true;
+  for (let at = path.resolve(dir); ; ) {
+    if (existsSync(path.join(at, '.git'))) return true;
+    const up = path.dirname(at);
+    if (up === at) return false;
+    at = up;
+  }
+}
+
+/** Whether git can be started here at all (a computer of a team that only uses Plastic may have none). */
+export const gitRuns = (): Promise<boolean> => git(process.cwd(), ['--version'], 10_000).then(() => true, () => false);
+
 export const tryGit = (cwd: string, args: readonly string[]): Promise<string | undefined> => git(cwd, args).then((s) => s, () => undefined);
 
 /** git with `input` on its stdin (a long list of paths, for --stdin); otherwise as git(). */
 export function gitInput(cwd: string, args: readonly string[], input: string, timeoutMs = 60_000, env?: Readonly<Record<string, string>>): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', [...args], { cwd, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, env: env ? { ...GIT_ENV, ...env } : GIT_ENV }, (err, stdout, stderr) => {
+    const child = execFile('git', [...args], { windowsHide: true, cwd, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, env: envFor(cwd, env) }, (err, stdout, stderr) => {
       if (err) reject(new GitError((stderr || err.message).trim()));
       else resolve(stdout);
     });
@@ -93,7 +176,12 @@ export function parseWorktreeList(porcelain: string): WorktreeEntry[] {
 }
 
 export async function listWorktrees(repo: string): Promise<WorktreeEntry[]> {
-  return parseWorktreeList(await git(repo, ['worktree', 'list', '--porcelain']));
+  // A project with its git kept outside it: git names the main checkout by that git folder (it isn't called .git).
+  // Said by the project's own folder, or the git folder shows as a worktree of its own (B2-81).
+  return parseWorktreeList(await git(repo, ['worktree', 'list', '--porcelain'])).map((w) => {
+    const root = sideGitRoot(w.path);
+    return root ? { ...w, path: root } : w;
+  });
 }
 
 export async function isGitRepo(dir: string): Promise<boolean> {
@@ -104,7 +192,8 @@ export async function isGitRepo(dir: string): Promise<boolean> {
 export async function mainCheckout(dir: string): Promise<string | undefined> {
   const common = (await tryGit(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']))?.trim();
   const gitDir = common ? fromGit(common) : undefined;
-  return gitDir && path.basename(gitDir) === '.git' ? path.dirname(gitDir) : undefined;
+  if (!gitDir) return undefined;
+  return path.basename(gitDir) === '.git' ? path.dirname(gitDir) : sideGitRoot(gitDir);
 }
 
 /** origin's default branch, e.g. "origin/main"; falls back to a local main/master. */
@@ -242,11 +331,19 @@ export interface Status {
   readonly upstream?: { readonly name: string; readonly ahead: number; readonly behind: number };
   /**
    * Its commits are already in the base (or what the base tracks, e.g. origin/main): merged
-   * there by a pull request, squashed, or merged by hand outside Beluga.
+   * there by a pull request, squashed, or merged by hand outside Beluga. With nothing ahead too: work
+   * made in this checkout is in the base (merged and pushed), not a branch that never had any (BLG-1428).
    */
   readonly landed?: true;
   /** Commits on neither the base nor any remote (BLG-617): deleting the branch would lose them. Absent: none. */
   readonly unpushed?: number;
+  /**
+   * A Plastic task in pending changes mode (plastic-pending.ts): of its `changed` files, `waiting`
+   * aren't in the main folder yet, and `inMain` files it put there are still pending there.
+   */
+  readonly pendingMode?: { readonly waiting: number; readonly inMain: number };
+  /** Local changes that came along and are still as they came (B2-57, carried.ts): not counted in `changed`. Absent: none. */
+  readonly carried?: number;
 }
 
 /** Whether a branch's work is in a base, by (HEAD, base) commit: the answer never changes for the same two. */
@@ -326,6 +423,49 @@ async function hasLanded(dir: string, base: string, tip = 'HEAD'): Promise<boole
   return false;
 }
 
+/** How far back a checkout's own history (its HEAD reflog) is read for the last commit made in it. */
+const MADE_HERE_LOOKBACK = 500;
+
+/**
+ * A branch with nothing ahead of `base` whose own work is in it (BLG-1428): the newest commit made in
+ * this checkout (by its HEAD reflog: "commit", "commit (merge)", "commit (amend)") has landed there.
+ * A branch just made from `base`, or one whose commits were thrown away, made nothing that landed.
+ */
+async function madeHereLanded(dir: string, base: string): Promise<boolean> {
+  const made = await lastMade(dir, 'HEAD');
+  return made ? hasLanded(dir, base, made) : false;
+}
+
+/** The newest commit made on `ref` (by its reflog: "commit", "commit (merge)", "commit (amend)"); undefined: none. */
+async function lastMade(dir: string, ref: string): Promise<string | undefined> {
+  const log = await tryGit(dir, ['--no-optional-locks', 'log', '-g', '--format=%H%x09%gs', '-n', String(MADE_HERE_LOOKBACK), ref]);
+  return log
+    ?.split('\n')
+    .find((l) => /^[0-9a-f]{7,64}\tcommit\b/.test(l))
+    ?.split('\t')[0];
+}
+
+/**
+ * Whether commit `tip`'s work is on the remote branch `upstream` ("origin/main") as last fetched or
+ * pushed: merged, squashed or rebased in (see landedIn). Only the remote-tracking ref counts, never
+ * the local branch of that name: a merge kept on this computer is not on the remote yet (BLG-1391).
+ */
+export async function onRemote(dir: string, tip: string, upstream: string): Promise<boolean> {
+  const sha = (ref: string): Promise<string | undefined> => tryGit(dir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).then((s) => s?.trim() || undefined);
+  const [head, into] = await Promise.all([sha(tip), sha(`refs/remotes/${upstream}`)]);
+  return Boolean(head && into && (await landedIn(dir, head, into)));
+}
+
+/**
+ * Whether the work made on `branch` (its newest commit, by the branch's reflog) is on the remote branch
+ * `upstream` (BLG-1428): merged outside Beluga and pushed. A branch nothing was committed on: false.
+ */
+export async function branchOnRemote(repo: string, branch: string, upstream: string): Promise<boolean> {
+  if (!branch || branch.startsWith('-')) return false;
+  const made = await lastMade(repo, `refs/heads/${branch}`);
+  return made ? onRemote(repo, made, upstream) : false;
+}
+
 /** What a remote already has: every remote-tracking branch, and the fork pull requests' heads kept here. */
 const ON_A_REMOTE = ['--remotes', `--glob=${PULL_HEADS}/*`] as const;
 
@@ -390,9 +530,12 @@ export async function catchUpForDelete(repo: string, branch: string, base: strin
 /** Status reads run a few at a time (each is one or two git processes): a refresh of many worktrees never forks dozens at once. */
 export const statusSlots = limiter(4);
 
-/** Uncommitted file count plus commits ahead/behind `base`. `shipped`: its merged pull requests' heads (see unpushedCommits). */
-export function status(dir: string, base?: string, shipped: readonly string[] = []): Promise<Status> {
-  return statusSlots(() => readStatus(dir, base, shipped));
+/**
+ * Uncommitted file count plus commits ahead/behind `base`. `shipped`: its merged pull requests' heads (see unpushedCommits).
+ * `merged`: the commit Beluga merged into the base (Merge into main, a merged PR): while HEAD is still that commit, its work is landed.
+ */
+export function status(dir: string, base?: string, shipped: readonly string[] = [], merged?: string): Promise<Status> {
+  return statusSlots(() => readStatus(dir, base, shipped, merged));
 }
 
 /**
@@ -419,7 +562,10 @@ const MAX_MARKED = 5_000;
 async function gitDirsOf(dir: string): Promise<{ own: string; common: string } | undefined> {
   const dotGit = path.join(dir, '.git');
   const st = await stat(dotGit).catch(() => undefined);
-  if (!st) return undefined;
+  if (!st) {
+    const side = sideGitOf(dir);
+    return side && isSideGitRoot(dir) ? { own: side.gitDir, common: side.gitDir } : undefined;
+  }
   if (st.isDirectory()) return { own: dotGit, common: dotGit };
   const line = /^gitdir: (.+)$/m.exec(await readFile(dotGit, 'utf8').catch(() => ''))?.[1]?.trim();
   if (!line) return undefined;
@@ -474,8 +620,8 @@ export async function refsMark(dir: string): Promise<string | undefined> {
  * Commits ahead of and behind `base`, whether they landed there, and how many are pushed nowhere:
  * git asked only when its refs moved (or every few minutes), or a pull request of it merged since.
  */
-async function countAgainst(dir: string, base: string, shipped: readonly string[]): Promise<{ ahead: number; behind: number; landed: boolean; unpushed: number }> {
-  const key = `${dir}\0${base}\0${shipped.join(' ')}`;
+async function countAgainst(dir: string, base: string, shipped: readonly string[], merged?: string): Promise<{ ahead: number; behind: number; landed: boolean; unpushed: number }> {
+  const key = `${dir}\0${base}\0${shipped.join(' ')}\0${merged ?? ''}`;
   // Marked before git counts, so a ref that moves while it counts shows as a change next time.
   const mark = await refsMark(dir).catch(() => undefined);
   const known = refsCounts.get(key);
@@ -483,7 +629,10 @@ async function countAgainst(dir: string, base: string, shipped: readonly string[
   const counts = (await tryGit(dir, ['rev-list', '--left-right', '--count', `${base}...HEAD`]))?.trim().split(/\s+/);
   const behind = Number(counts?.[0] ?? 0) || 0;
   const ahead = Number(counts?.[1] ?? 0) || 0;
-  const landed = ahead > 0 && (await hasLanded(dir, base));
+  // Nothing ahead: merged and pushed by hand (or a fresh branch), told apart by the work made here (BLG-1428).
+  // Beluga merged this very commit (a squash whose result main has since changed, or that took
+  // conflict fixes, reads unlike the branch): it's in the base, though none of its commits are.
+  const landed = ahead > 0 ? (await isMergedHead(dir, merged)) || (await hasLanded(dir, base)) : await madeHereLanded(dir, base);
   // What a merged pull request had is on GitHub for good (BLG-833): the Delete step's hint agrees with Delete's own check.
   const unpushed = ahead > 0 && !landed ? await countUnpushed(dir, 'HEAD', base, await shippedHeads(dir, shipped)) : 0;
   if (refsCounts.size > 2000) refsCounts.clear();
@@ -492,14 +641,21 @@ async function countAgainst(dir: string, base: string, shipped: readonly string[
   return { ahead, behind, landed, unpushed };
 }
 
-async function readStatus(dir: string, base?: string, shipped: readonly string[] = []): Promise<Status> {
+/** Whether HEAD is `merged`, the commit Beluga merged into the base. */
+async function isMergedHead(dir: string, merged: string | undefined): Promise<boolean> {
+  if (!merged) return false;
+  return (await tryGit(dir, ['rev-parse', 'HEAD']))?.trim() === merged;
+}
+
+async function readStatus(dir: string, base?: string, shipped: readonly string[] = [], merged?: string): Promise<Status> {
   // Never take the index lock just to look: a commit (yours or Claude's) may be running.
   // Always asked: files you edit, and new ones, change nothing git's refs or index would show.
+  if (!inGit(dir)) throw new GitError('not a git repository');
   const out = await git(dir, ['--no-optional-locks', 'status', '--porcelain=v1', '-b']);
   const [head = '', ...files] = out.split('\n').filter(Boolean);
   const branch = /^## (?:No commits yet on )?([^.\s]+)/.exec(head)?.[1];
   if (base) {
-    const { ahead, behind, landed, unpushed } = await countAgainst(dir, base, shipped);
+    const { ahead, behind, landed, unpushed } = await countAgainst(dir, base, shipped, merged);
     return { branch, changed: files.length, ahead, behind, ...(landed ? { landed: true as const } : {}), ...(unpushed ? { unpushed } : {}) };
   }
   // "## main...origin/main [ahead 1, behind 2]": how the checkout compares to what it tracks.
@@ -513,6 +669,8 @@ export interface ChangedFile {
   readonly added: number;
   readonly removed: number;
   readonly state: 'modified' | 'added' | 'deleted' | 'untracked' | 'renamed';
+  /** It came along as the task started (B2-57). local: still as it came, left out of commits and check-ins. taken: the task changed or committed it, so it is the task's own, whole. */
+  readonly carried?: 'local' | 'taken';
 }
 
 export interface Review {
@@ -582,8 +740,19 @@ export async function withLockRetry(cwd: string, args: readonly string[], tries 
   }
 }
 
-export async function commitAll(dir: string, message: string, opts: { readonly orAsBeluga?: boolean } = {}): Promise<boolean> {
+/** `opts.leave`: paths left out, uncommitted as they are (local changes that came along, carried.ts). */
+export async function commitAll(dir: string, message: string, opts: { readonly orAsBeluga?: boolean; readonly leave?: readonly string[] } = {}): Promise<boolean> {
   await withLockRetry(dir, ['add', '-A']);
+  if (opts.leave?.length) {
+    // From a file: hundreds of paths never fit a Windows command line.
+    const list = path.join(os.tmpdir(), `beluga-leave-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    await writeFile(list, opts.leave.join('\0'));
+    try {
+      await withLockRetry(dir, ['--literal-pathspecs', 'reset', '-q', `--pathspec-from-file=${list}`, '--pathspec-file-nul']);
+    } finally {
+      await rm(list, { force: true });
+    }
+  }
   const staged = (await tryGit(dir, ['--no-optional-locks', 'diff', '--cached', '--name-only']))?.trim();
   if (!staged) return false;
   // A commit Beluga makes for you (moving work to another computer) on a computer with no git
@@ -593,29 +762,107 @@ export async function commitAll(dir: string, message: string, opts: { readonly o
   return true;
 }
 
+export interface MergeOpts {
+  readonly squash?: string;
+  readonly task?: string;
+  /** Uncommitted files of the main folder that `branch` was built on and changed (a carried file its task took): the branch's version takes their place. */
+  readonly taken?: readonly string[];
+}
+
 export type MergeResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly reason: 'dirty' | 'conflict'; readonly files: readonly string[] }
+  /** `mainFolder`: a Plastic merge happens on the server; this says what the main folder did after it (`clash`: your own changes there stopped it). */
+  | { readonly ok: true; readonly mainFolder?: { readonly kind: 'updated' | 'up_to_date' | 'skipped' | 'failed'; readonly message: string; readonly clash?: true } }
+  /** `untracked`: the files are ones git doesn't track in the main folder, which the branch adds (merge-keep.ts). */
+  | { readonly ok: false; readonly reason: 'dirty' | 'conflict'; readonly files: readonly string[]; readonly untracked?: boolean }
   | { readonly ok: false; readonly reason: 'wrong_branch'; readonly files: readonly string[]; readonly current: string; readonly expected: string };
 
 /**
  * Merge `branch` into the main checkout, which must be on `target`. Aborts cleanly on conflicts.
+ * The main folder's own uncommitted changes (B2-70) are set aside, the merge happens, and they go
+ * back on top; git merges them file by file, so edits to other lines of the same file are fine.
+ * When they clash with the merged work, nothing is merged and they are exactly as they were
+ * (`dirty`, with the files that clash).
  * `squash`: its commits become one commit with this message (as GitHub's Squash and Merge), not a merge commit.
+ * `task`: without squash, the merge commit's message names the task.
+ * `taken` (B2-74): those changes are in the branch already, so they never clash: they are set aside, and are back only if nothing is merged.
  */
-export async function mergeInto(mainDir: string, branch: string, target?: string, opts: { readonly squash?: string } = {}): Promise<MergeResult> {
+export async function mergeInto(mainDir: string, branch: string, target?: string, opts: MergeOpts = {}): Promise<MergeResult> {
   if (target) {
     const current = (await tryGit(mainDir, ['rev-parse', '--abbrev-ref', 'HEAD']))?.trim() ?? 'HEAD';
     if (current !== target) return { ok: false, reason: 'wrong_branch', files: [], current, expected: target };
   }
-  // Untracked files don't stop a merge (git says so itself if the merge would overwrite one).
-  // --no-optional-locks: this look must never take the index lock itself, just before the merge.
+  const taken = opts.taken?.length ? await stashPush(mainDir, `in ${branch} already`, { paths: opts.taken }) : undefined;
+  if (!taken) return mergeAround(mainDir, branch, opts);
+  let merged: MergeResult;
+  try {
+    merged = await mergeAround(mainDir, branch, opts);
+  } catch (err) {
+    // If they can't go back either, the stash keeps them: the merge's own reason is the one to say.
+    await reapply(mainDir, taken).catch(() => undefined);
+    throw err;
+  }
+  if (merged.ok) await stashDrop(mainDir, taken.sha);
+  else await reapply(mainDir, taken);
+  return merged;
+}
+
+/** The merge, around the main folder's own uncommitted changes. */
+async function mergeAround(mainDir: string, branch: string, opts: MergeOpts): Promise<MergeResult> {
+  // Untracked files alone don't need setting aside (git says so itself if the merge would overwrite one).
   const dirty = (await git(mainDir, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=no'])).split('\n').filter(Boolean);
-  if (dirty.length) return { ok: false, reason: 'dirty', files: dirty.map((l) => l.slice(3)) };
+  if (!dirty.length) return mergeClean(mainDir, branch, opts);
+  const before = (await git(mainDir, ['rev-parse', 'HEAD'])).trim();
+  const kept = await stashPush(mainDir, `merging ${branch}`);
+  if (!kept) return mergeClean(mainDir, branch, opts);
+  let merged: MergeResult;
+  try {
+    merged = await mergeClean(mainDir, branch, opts);
+  } catch (err) {
+    await putBack(mainDir, before, kept);
+    throw err;
+  }
+  if (!merged.ok) {
+    await putBack(mainDir, before, kept);
+    return merged;
+  }
+  const back = await stashApply(mainDir, kept.sha);
+  if (back.ok) {
+    await stashDrop(mainDir, kept.sha);
+    return merged;
+  }
+  // They clash with the merged work: the merge is undone and the changes go back where they were.
+  // A new file of yours that the merged work has too stops the apply with no conflict to list: those are named.
+  const brought = new Set(back.conflicts.length ? [] : ((await tryGit(mainDir, ['diff', '--name-only', '-z', before, 'HEAD'])) ?? '').split('\0'));
+  const clash = back.conflicts.length ? back.conflicts : (await newFilesIn(mainDir, kept)).filter((f) => brought.has(f));
+  await putBack(mainDir, before, kept);
+  return { ok: false, reason: 'dirty', files: clash.length ? clash : dirty.map((l) => l.slice(3)) };
+}
+
+/** The untracked files a stash holds. */
+const newFilesIn = async (mainDir: string, kept: Stashed): Promise<string[]> => ((await tryGit(mainDir, ['ls-tree', '-r', '-z', '--name-only', `${kept.sha}^3`])) ?? '').split('\0').filter(Boolean);
+
+/** The main folder back on `before` with the stashed changes `kept` on it, staged as they were. Throws (naming the stash) if they can't go back. */
+async function putBack(mainDir: string, before: string, kept: Stashed): Promise<void> {
+  await git(mainDir, ['reset', '--hard', '--quiet', before]);
+  // A failed apply may have written the stash's new files already; the stash still has them.
+  await Promise.all((await newFilesIn(mainDir, kept)).map((f) => rm(path.join(mainDir, f), { force: true })));
+  await reapply(mainDir, kept);
+}
+
+/** A stash back on the folder it was taken from, staged as it was, and dropped. Throws (naming the stash) if it can't go back. */
+async function reapply(mainDir: string, kept: Stashed): Promise<void> {
+  const exact = await tryGit(mainDir, ['stash', 'apply', '--index', kept.sha]);
+  const back = exact !== undefined ? { ok: true as const } : await stashApply(mainDir, kept.sha);
+  if (!back.ok) throw new GitError(`Couldn’t put your main folder’s changes back (${back.message}). They’re safe in the stash “${kept.message}”.`);
+  await stashDrop(mainDir, kept.sha);
+}
+
+async function mergeClean(mainDir: string, branch: string, opts: MergeOpts): Promise<MergeResult> {
   // Another git (Beluga's own, an agent's commit, an editor) may have the index this moment: each
   // step waits and tries again (BLG-1323), putting back what a failed try left first.
   const undo = (): Promise<void> => undoMerge(mainDir, opts.squash !== undefined);
   try {
-    if (opts.squash === undefined) await withLockRetry(mainDir, ['merge', '--no-ff', '--no-edit', branch], undefined, () => undo().catch(() => undefined));
+    if (opts.squash === undefined) await withLockRetry(mainDir, ['merge', '--no-ff', ...(opts.task ? ['-m', `Merge branch '${branch}': ${opts.task}`] : ['--no-edit']), branch], undefined, () => undo().catch(() => undefined));
     else {
       await withLockRetry(mainDir, ['merge', '--squash', branch], undefined, () => undo().catch(() => undefined));
       // Already all there: --squash stages nothing, and there's nothing to commit.
@@ -689,9 +936,10 @@ export async function neededBranches(repo: string, branches: readonly string[], 
 export type CombineResult =
   | { readonly ok: true; readonly branch: string }
   /** `merging` conflicted: the merge is left in `dir` to fix (conflict markers in `files`). */
-  | { readonly ok: false; readonly branch: string; readonly dir: string; readonly merging: string; readonly files: readonly string[] };
+  | { readonly ok: false; readonly branch: string; readonly dir: string; readonly merging: string; readonly files: readonly string[]; /** In a Plastic workspace (Beluga checks the fix in), not a git worktree. */ readonly plastic?: true };
 
-const MARKER = /^(<{7}|>{7})( |$)|^={7}$/m;
+/** A conflict marker line (git's, and Beluga's own for Plastic). */
+export const MARKER = /^(<{7}|>{7})( |$)|^={7}$/m;
 
 /**
  * `branch`: the first of `branches` with the others merged in (--no-ff), made in the worktree `dir`

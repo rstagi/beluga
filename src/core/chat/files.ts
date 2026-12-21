@@ -62,7 +62,7 @@ export class ChatFiles {
   constructor(private readonly opts: ChatFilesOptions) {
     const { mesh } = opts;
     this.store = new FileStore(opts.dir);
-    this.links = { send: (peerId, frame) => mesh.sendFile(peerId, frame), isLinked: (peerId) => mesh.isLinked(peerId) };
+    this.links = { send: (peerId, frame, address) => mesh.sendFile(peerId, frame, address), computers: (peerId) => mesh.computersOf(peerId) };
     this.server = new FileServer(this.links, (sha) => this.store.pathOf(sha), (peerId, sha) => this.mayHave(peerId, sha));
     for (const s of mesh.sharedFiles()) this.index(s.conversation, s.from, s.file);
     for (const [sha, s] of this.shared) {
@@ -70,19 +70,20 @@ export class ChatFiles {
       if (at) this.setState(sha, { state: 'here', path: at, size: first(s).size });
     }
     this.flush();
-    const onFile = (from: string, frame: FileFrame): void => this.onFrame(from, frame);
+    const onFile = (from: string, frame: FileFrame, address: string): void => this.onFrame(from, frame, address);
     const onMessage = (m: MessageView): void => this.onMessage(m);
-    const onLink = (peerId: string): void => {
-      for (const p of this.pulls.values()) p.linked(peerId);
+    // Every computer of theirs, not only their first: the one that has the file may come up second.
+    const onComputer = (peerId: string, address: string): void => {
+      for (const p of this.pulls.values()) p.linked(peerId, address);
     };
     mesh.on('file', onFile);
     mesh.on('message', onMessage);
-    mesh.on('link', onLink);
+    mesh.on('computer', onComputer);
     mesh.pullingFrom((peerId) => [...this.pulls.values()].some((p) => p.source === peerId));
     this.off = () => {
       mesh.off('file', onFile);
       mesh.off('message', onMessage);
-      mesh.off('link', onLink);
+      mesh.off('computer', onComputer);
       mesh.pullingFrom(() => false);
     };
   }
@@ -213,15 +214,15 @@ export class ChatFiles {
     for (const f of m.files) if (f.size <= auto && !this.store.has(f.sha)) this.download(f.sha, m.conversation);
   }
 
-  private onFrame(from: string, frame: FileFrame): void {
+  private onFrame(from: string, frame: FileFrame, address: string): void {
     if (frame.t === 'f_get') {
-      void this.server.onGet(from, frame);
+      void this.server.onGet(from, frame, address);
       return;
     }
     for (const p of this.pulls.values()) {
       if (p.rid !== frame.rid) continue;
-      if (frame.t === 'f_data') p.onData(from, frame);
-      else p.onError(from, frame);
+      if (frame.t === 'f_data') p.onData(from, frame, address);
+      else p.onError(from, frame, address);
       return;
     }
   }

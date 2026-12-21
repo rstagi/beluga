@@ -3,7 +3,7 @@ import { type NativeRow, nativeDropdown } from '../lib/native-menu.js';
 import { FitContent } from '../components/SpecMenu.js';
 import { type ReactNode, useMemo, useState } from 'react';
 import { Icon, type IconName } from '../components/Icon.js';
-import { cx } from '../components/ui.js';
+import { Tip, cx } from '../components/ui.js';
 import m from '../components/SpecMenu.module.css';
 import t from './tasks.module.css';
 
@@ -36,13 +36,30 @@ export interface PickMenuProps<T extends string> {
   readonly onCreate?: (text: string) => void;
   /** Under the choices, after a line ("New Label…"): each closes the menu. */
   readonly actions?: ReadonlyArray<{ readonly label: string; readonly icon: IconName; readonly onSelect: () => void }>;
+  /** A button at each row's right end, shown on hover like a menu row's pin ("Only This"): the menu stays open. */
+  readonly only?: { readonly label: string; readonly onOnly: (value: T) => void };
+  /** With `multiple`: unticking the last ticked choice ticks every one again (the ticks fill in, top to bottom), and its row has no `only` button. */
+  readonly refill?: boolean;
   readonly align?: 'start' | 'end';
   readonly placeholder?: string;
 }
 
-export function PickMenu<T extends string>({ label, choices, chosen, onPick, children, multiple, search, onCreate, actions, align = 'start', placeholder }: PickMenuProps<T>) {
+/** Swallowed so the row under the button isn't picked too (Radix picks a row on pointer up). */
+const keepRow = (e: { stopPropagation: () => void; preventDefault: () => void }): void => {
+  e.stopPropagation();
+  e.preventDefault();
+};
+
+export function PickMenu<T extends string>({ label, choices, chosen, onPick, children, multiple, search, onCreate, actions, only, refill, align = 'start', placeholder }: PickMenuProps<T>) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
+  // The last tick unticked: every tick fills in again (a new key each time plays it again).
+  const [refilled, setRefilled] = useState(0);
+  const lone = (value: T): boolean => Boolean(multiple && refill && chosen.length === 1 && chosen[0] === value);
+  const pick = (value: T): void => {
+    if (lone(value)) setRefilled((n) => n + 1);
+    onPick(value);
+  };
   const searchable = search ?? (choices.length > 8 || Boolean(onCreate));
   const q = query.trim().toLowerCase();
   const shown = useMemo(() => (q ? choices.filter((c) => c.label.toLowerCase().includes(q) || c.hint?.toLowerCase().includes(q)) : choices), [choices, q]);
@@ -85,7 +102,7 @@ export function PickMenu<T extends string>({ label, choices, chosen, onPick, chi
             const c = shown[n - 1];
             if (!c) return;
             e.preventDefault();
-            onPick(c.value);
+            pick(c.value);
             if (!multiple) setOpen(false);
           }}
         >
@@ -112,24 +129,57 @@ export function PickMenu<T extends string>({ label, choices, chosen, onPick, chi
           {shown.map((c, i) => {
             const on = chosen.includes(c.value);
             const section = c.section && c.section !== shown[i - 1]?.section ? c.section : undefined;
+            const trail = (
+              <>
+                {on ? (
+                  <span
+                    key={refilled}
+                    className={cx(t.pickCheck, refilled > 0 && t.pickRefill)}
+                    style={refilled > 0 ? { animationDelay: `${Math.min(i, 12) * 22}ms` } : undefined}
+                  >
+                    <Icon name="check" size={12} />
+                  </span>
+                ) : null}
+                {!searchable && i < 9 ? <kbd className={m.keys}>{i + 1}</kbd> : null}
+              </>
+            );
             return (
               <div key={c.value}>
                 {section ? <Dropdown.Label className={t.pickSection}>{section}</Dropdown.Label> : null}
                 <Dropdown.Item
-                  className={m.item}
+                  className={cx(m.item, only && m.pinned, only && t.pickOnly)}
                   onSelect={(e) => {
                     if (multiple) e.preventDefault();
-                    onPick(c.value);
+                    pick(c.value);
                   }}
                   data-checked={on || undefined}
+                  data-lone={lone(c.value) || undefined}
                 >
                   <span className={m.line}>
                     {c.mark ? <span className={t.pickMark}>{c.mark}</span> : null}
                     <span className={m.label}>{c.label}</span>
-                    {on ? <Icon name="check" size={12} className={t.pickCheck} /> : null}
-                    {!searchable && i < 9 ? <kbd className={m.keys}>{i + 1}</kbd> : null}
+                    {only ? null : trail}
                   </span>
+                  {only ? <span className={t.pickTrail}>{trail}</span> : null}
                   {c.hint ? <span className={cx(m.hint, c.mark ? m.hintIndent : undefined)}>{c.hint}</span> : null}
+                  {only && !lone(c.value) ? (
+                    <Tip label={only.label}>
+                      <button
+                        type="button"
+                        className={m.pin}
+                        aria-label={`${only.label}: ${c.label}`}
+                        onPointerDown={keepRow}
+                        onPointerUp={keepRow}
+                        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ' ? (keepRow(e), only.onOnly(c.value)) : undefined)}
+                        onClick={(e) => {
+                          keepRow(e);
+                          only.onOnly(c.value);
+                        }}
+                      >
+                        <Icon name="focus" size={14} />
+                      </button>
+                    </Tip>
+                  ) : null}
                 </Dropdown.Item>
               </div>
             );

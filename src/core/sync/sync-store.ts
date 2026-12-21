@@ -17,7 +17,7 @@ export interface SyncLinkView {
   /** The folder on this Mac it's kept in step with. */
   readonly localRoot: string;
   readonly phase: SyncPhase;
-  /** In words, for the error and offline phases ("Bran's Mac is offline"). */
+  /** In words, for the error and offline phases ("Theo's Mac is offline"). */
   readonly detail?: string;
   /** When both sides were last the same (epoch ms). */
   readonly lastSynced?: number;
@@ -36,7 +36,7 @@ export interface SyncEvent {
   readonly owner: string;
   readonly share: string;
   readonly ts: number;
-  /** Who did it, in words ("Bran", "You"). */
+  /** Who did it, in words ("Theo", "You"). */
   readonly who: string;
   readonly what: 'added' | 'changed' | 'removed' | 'conflict' | 'folder';
   readonly path: string;

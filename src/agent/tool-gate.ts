@@ -1,4 +1,6 @@
 import { OWNER_DECLINED, type PolicyContext, SECRET_DECLINED, declinedReason, decideTool, denyReason } from './policy.js';
+import { signInStoreVeto } from './sign-in-stores.js';
+import { lockWriteVeto } from '../factory/lock.js';
 import type { AgentRunInput } from './types.js';
 
 export { OWNER_DECLINED };
@@ -10,6 +12,12 @@ export { OWNER_DECLINED };
  * does the stdio tool server (agent/tool-host.ts), so a call denied one way is denied the other.
  */
 export async function gateTool(toolName: string, toolInput: Record<string, unknown>, input: Pick<AgentRunInput, 'vetTool' | 'canUseTool' | 'canUseSecret' | 'asksFirst'>, policy: PolicyContext): Promise<string | undefined> {
+  // Sign-in stores (yours, a teammate's on a factory): refused first, whoever would approve (BLG-1541).
+  const store = signInStoreVeto(toolName, toolInput, policy.cwd);
+  if (store) return store;
+  // The device lock's folder (BLG-1581): read it, never write it.
+  const lock = lockWriteVeto(toolName, toolInput, policy.cwd);
+  if (lock) return lock;
   const veto = input.vetTool?.(toolName, toolInput);
   if (veto) return veto;
   const decision = decideTool(toolName, toolInput, policy);

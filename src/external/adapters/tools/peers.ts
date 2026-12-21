@@ -30,7 +30,7 @@ export function peerTools(port: PeersPort): ExternalToolDef[] {
 
   const reportProject = (args: Record<string, unknown>, grant: Grant): Resolved => {
     const projectId = port.projectId(String(args.project));
-    if (!projectId) return { denial: 'not_found', message: 'No such project.' };
+    if (!projectId) return { denial: 'not_found', message: 'No such project. beluga_project_list lists the ones this agent reaches.' };
     return { target: `project:${projectId}`, inScope: reachesProject(grant, projectId), detail: `It wants everyone to read a report: ${untrusted(String(args.title), 200).text}` };
   };
   /** Only a file in a project it reaches goes out: not anything on this Mac. */

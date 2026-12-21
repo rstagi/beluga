@@ -65,7 +65,6 @@ test('Shift+click selects a range, a click elsewhere keeps its start, and Archiv
   const alert = page.getByRole('alertdialog', { name: /Archive 3 chats\?/ });
   await shot(page, 'chat-select-3-confirm');
   await alert.getByRole('button', { name: 'Archive 3 Chats' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Archived 3 chats.' })).toBeVisible({ timeout: 20_000 });
   await shot(page, 'chat-select-4-done');
   await expect(page.getByRole('status').filter({ hasText: /^Archived\. / })).toHaveCount(0);
   await expect(status).toBeHidden();
@@ -100,13 +99,18 @@ test('Cmd+click picks a chat and a worktree together, and the bar offers only wh
   await expect(alert).toBeVisible();
   await shot(page, 'mixed-select-3-confirm');
   await alert.getByRole('button', { name: 'Archive 2 Items' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Archived 1 chat and 1 worktree.' })).toBeVisible({ timeout: 30_000 });
   await expect(status).toBeHidden();
+  // Archiving is done once both show as archived in the overview.
+  await expect(page.getByRole('listitem', { name: 'mixed-chat, archived' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('listitem', { name: 'mixed-tree, archived' })).toBeVisible({ timeout: 30_000 });
 
   // Cmd+click again drops a row from the selection.
   await daemon(page, `async (c, { project }) => { await c.api.workspaces.newChat(project, 'mixed-again'); }`, { project });
-  await row('mixed-again').click({ modifiers: ['Meta'] });
-  await expect(status).toContainText('1 chat selected');
+  // The batch stays busy a moment after its rows are archived, and a click while busy picks nothing.
+  await expect(async () => {
+    await row('mixed-again').click({ modifiers: ['Meta'] });
+    await expect(status).toContainText('1 chat selected', { timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
   await row('mixed-again').click({ modifiers: ['Meta'] });
   await expect(status).toBeHidden();
 });

@@ -8,7 +8,7 @@ import { clean } from '../store.js';
 import type { Action } from '../store.js';
 import type { MyPlanShare, PlanReview, PlanReviewKind, SharedPlan, TeamState } from './model.js';
 import type { TeamMsg } from './protocol.js';
-import type { TeamBoards, TeamLink, TeamPart } from './service.js';
+import type { TeamBoards, TeamLink, TeamPart, TeamRoute } from './service.js';
 
 /**
  * Plan drafts shared with teammates (BLG-225). A plan stays yours until you share it (its •••
@@ -163,6 +163,12 @@ export class TeamPlans implements TeamPart {
   }
 
   // ------------------------------------------------------------------ TeamPart
+
+  /** A review is for the computer of yours that shares the plan (BLG-1484). */
+  route(_from: string, m: TeamMsg): TeamRoute | undefined {
+    if (m.k !== 'review') return undefined;
+    return this.shares[m.plan] ? 'here' : 'siblings';
+  }
 
   receive(from: string, m: TeamMsg): boolean {
     if (m.k !== 'plan' && m.k !== 'plan_gone' && m.k !== 'review') return false;

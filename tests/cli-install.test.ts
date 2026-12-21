@@ -5,6 +5,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Io } from '../src/cli/io.js';
 import { INSTALL_LINE, update, updateScript } from '../src/cli/update.js';
+import { tarCommand } from '../src/shared/tar.js';
 
 const INSTALL = path.resolve('scripts/install.sh');
 const LAUNCHER = path.resolve('scripts/server-launcher.sh');
@@ -27,7 +28,7 @@ function fakeBundle(version: string): string {
   chmodSync(path.join(top, 'bin/beluga'), 0o755);
   chmodSync(path.join(top, 'node/node'), 0o755);
   const tarball = path.join(stage, 'beluga-server.tar.gz');
-  execFileSync('tar', ['-czf', tarball, '-C', stage, 'beluga']);
+  execFileSync(tarCommand(), ['-czf', tarball, '-C', stage, 'beluga']);
   return tarball;
 }
 

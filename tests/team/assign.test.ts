@@ -64,6 +64,17 @@ describe('assigning team tasks', () => {
     expect(tasksView(ata.store.getState()).projects[0]?.groups.flatMap((g) => g.tasks).find((x) => x.id === t.id)?.assignee).toBe('kay');
   }, 60_000);
 
+  it('your own assignment passed back by a teammate is no card: nobody gave it to you', async () => {
+    const [ata, kay] = await pair();
+    const t = kay.board.create({ projectId: 'pk', title: 'Mine already' }, personOf(kay));
+    // The assignee field kay set, reaching kay again through ata (another computer of kay's, or a fresh record).
+    const part = kay.team.part(TeamAssign) as unknown as { theirs(i: unknown, f: unknown): void };
+    part.theirs(kay.board.get(t.id), { v: personOf(kay), l: 99, a: kay.id });
+    expect(kay.store.getState().team.assigned).toEqual([]);
+    expect(kay.notices.some((n) => n.tag === 'task')).toBe(false);
+    void ata;
+  }, 60_000);
+
   it('a task given to a teammate’s Claude before still takes its answer: proof and a note for both', async () => {
     const [ata, kay] = await pair();
     const t = ata.board.create({ projectId: 'pa', title: 'Add rate limits' }, personOf(ata));

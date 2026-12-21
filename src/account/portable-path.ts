@@ -1,4 +1,4 @@
-import { IDENTITY_FILE, NETWORK_DIRS, NETWORK_FILES } from '../machines/always-on-bundle.js';
+import { IDENTITY_FILE, NETWORK_DIRS, NETWORK_FILES } from '../machines/network-files.js';
 
 /**
  * The paths inside an account file (BLG-1343). They are always written with `/` and are relative to

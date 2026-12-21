@@ -176,6 +176,20 @@
 }
 .table td.key {
   color: var(--text-2);
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+  width: 1%;
+}
+.table td.block {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.table td.block > div {
+  max-height: 14em;
+  overflow: auto;
 }
 .mono {
   font-family: var(--font-mono);

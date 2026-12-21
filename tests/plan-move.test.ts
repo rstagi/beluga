@@ -1,4 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { CARRIED_PATCH, PlanCarry, landCarried } from '../src/core/plans/carry.js';
+import { packWip } from '../src/core/worktree-carry.js';
 import { boardOf } from '../src/core/board/model.js';
 import { Board } from '../src/core/board/board.js';
 import { BoardWork } from '../src/core/board/work.js';
@@ -247,7 +253,7 @@ describe('what Move To asks first (BLG-806)', () => {
     const to: MoveCaller = { call: async (method: string) => (calls.push(`to:${method}`), method === 'plans.moveLand' ? { id: 'pl_1' } : null) };
     return { from, to, calls };
   };
-  const run = (f: ReturnType<typeof fake>, opts: { pause?: boolean; commit?: boolean } = {}) =>
+  const run = (f: ReturnType<typeof fake>, opts: { pause?: boolean } = {}) =>
     movePlan({ from: f.from, to: f.to, planId: 'pl_1', fromPlace: { name: 'This Mac' }, toPlace: { name: 'build-box' }, projectThere: async () => 'p', sleep: async () => undefined, ...opts });
 
   it('Move To when nothing runs; Pause and Move when something does', async () => {
@@ -263,14 +269,12 @@ describe('what Move To asks first (BLG-806)', () => {
     expect(waits.calls).toEqual(['plans.moveCheck', 'plans.setPaused:true', 'plans.moveCheck', 'plans.moveCheck', 'plans.movePack', 'plans.moveChunk', 'to:plans.moveReceive', 'to:plans.moveLand', 'plans.moveDone', 'to:plans.setPaused']);
   });
 
-  it('asks about changes not committed, and commits them only when you say so', async () => {
-    const dirty = fake([check({ dirty: ['“Fast”'] })]);
-    const asked = await run(dirty).catch((e: unknown) => e);
-    expect((asked as MoveAsk).kind).toBe('dirty');
-    expect(dirty.calls).toEqual(['plans.moveCheck']);
-    const yes = fake([check({ dirty: ['“Fast”'] })]);
-    await run(yes, { commit: true });
-    expect(yes.calls).toContain('plans.movePack');
+  it('never asks about changes not committed: they go along as they are (BLG-1447)', async () => {
+    const dirty = fake([check({ dirty: ['“Fast”'], paused: true })]);
+    const steps: string[] = [];
+    await run(dirty, { onStep: (_s: string, words: string) => steps.push(words) } as object);
+    expect(dirty.calls).toEqual(['plans.moveCheck', 'plans.movePack', 'plans.moveChunk', 'to:plans.moveReceive', 'to:plans.moveLand', 'plans.moveDone']);
+    expect(steps.join(' ')).toContain('changes not committed');
   });
 
   it('a plan that can’t move says why and changes nothing', async () => {
@@ -327,5 +331,104 @@ describe('landing a plan (BLG-806)', () => {
     expect(landed.watch).toBeUndefined();
     expect(landed.paused).toBe(true);
     expect(landed.home).toBe('ws:new');
+  });
+});
+
+describe('a moved plan carries its worktrees’ changes, never committed (BLG-1447)', () => {
+  const sh = (dir: string, ...args: string[]): string => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+  const temp: string[] = [];
+  afterEach(() => temp.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
+  /** A repo on one commit, and a copy of it: the milestone's worktree there, and its new one here. */
+  const repos = () => {
+    const a = mkdtempSync(path.join(tmpdir(), 'carry-a-'));
+    temp.push(a);
+    sh(a, 'init', '-q', '-b', 'main');
+    writeFileSync(path.join(a, 'lexer.ts'), 'export const lex = 1;\n');
+    sh(a, 'add', '-A');
+    sh(a, 'commit', '-q', '-m', 'lexer');
+    const b = mkdtempSync(path.join(tmpdir(), 'carry-b-'));
+    temp.push(b);
+    sh(b, 'clone', '-q', a, '.');
+    return { a, b };
+  };
+
+  it('packs each open milestone worktree’s changes and scratch files, lands them for its next agent, who gets them as they were', async () => {
+    const a = computer('api', 'bob-api');
+    const b = computer('api2', 'bob-api');
+    const plan = await runningPlan(a);
+    // Its pilot has started “Fast”'s agent; paused, it starts nothing more while we stand in for that worktree.
+    for (let i = 0; i < 20 && !a.made.length; i++) await new Promise((r) => setTimeout(r, 5));
+    a.plansWork.setPaused(plan.id, true);
+    const dirs = repos();
+    // “Fast” is under way in a worktree here, with work not committed and a screenshot in its scratch folder.
+    writeFileSync(path.join(dirs.a, 'lexer.ts'), 'export const lex = 2;\n');
+    writeFileSync(path.join(dirs.a, 'grammar.ts'), 'export const g = 1;\n');
+    mkdirSync(path.join(dirs.a, '.beluga', 'scratch'), { recursive: true });
+    writeFileSync(path.join(dirs.a, '.beluga', 'scratch', '01-lexer.png'), 'png');
+    const w = { ...ws('api-m1', 'api', 'Fast', 'worktree'), path: dirs.a, branch: 'beluga/fast' } as Workspace;
+    a.store.dispatch({ type: 'projects', projects: a.store.getState().projects.map((p) => (p.id === 'api' ? { ...p, workspaces: [...p.workspaces, w] } : p)) });
+    a.plans.setAgent(plan.id, 'm1', { worktree: w.id, branch: 'beluga/fast', at: 1, tasks: ['a', 'b'] });
+
+    expect((await a.plansWork.mover.check(plan.id)).dirty).toEqual(['“Fast”']);
+    const pkg = await a.plansWork.mover.pack(plan.id, { to: 'build-box' });
+    expect(pkg.version).toBe(2);
+    expect(pkg.carry).toHaveLength(1);
+    expect(pkg.carry![0]).toMatchObject({ milestone: 'm1', project: 'api' });
+    // Nothing was committed there.
+    expect(sh(dirs.a, 'log', '--format=%s')).toBe('lexer');
+    expect(sh(dirs.a, 'status', '--porcelain')).toContain('lexer.ts');
+
+    await b.plansWork.mover.land(pkg, 'api2', { name: 'This Mac', at: 5 });
+    // Its next agent's worktree here (on the branch it left): the work is in it, not committed.
+    const landedWords = await (b.plansWork as unknown as { landCarried: (p: string, m: string, pr: string, d: string) => Promise<string | undefined> }).landCarried(plan.id, 'm1', 'api2', dirs.b);
+    expect(landedWords).toBe('brought its changes not committed and its scratch folder from This Mac');
+    expect(readFileSync(path.join(dirs.b, 'lexer.ts'), 'utf8')).toBe('export const lex = 2;\n');
+    expect(readFileSync(path.join(dirs.b, 'grammar.ts'), 'utf8')).toBe('export const g = 1;\n');
+    expect(readFileSync(path.join(dirs.b, '.beluga', 'scratch', '01-lexer.png'), 'utf8')).toBe('png');
+    expect(sh(dirs.b, 'log', '--format=%s')).toBe('lexer');
+    // Taken once: a later agent of that milestone starts from its branch alone.
+    expect(await (b.plansWork as unknown as { landCarried: (p: string, m: string, pr: string, d: string) => Promise<string | undefined> }).landCarried(plan.id, 'm1', 'api2', dirs.b)).toBeUndefined();
+  });
+
+  it('a patch that no longer applies is kept in the new worktree’s scratch folder, never lost', async () => {
+    const dirs = repos();
+    writeFileSync(path.join(dirs.a, 'lexer.ts'), 'export const lex = 2;\n');
+    const wip = await packWip(dirs.a);
+    // The branch here went on differently.
+    writeFileSync(path.join(dirs.b, 'lexer.ts'), 'export const lex = 9;\n');
+    sh(dirs.b, 'commit', '-q', '-am', 'other');
+    const said = await landCarried(dirs.b, { milestone: 'm1', project: 'p', wip: wip! }, 'Gaming PC');
+    expect(said).toMatch(/didn’t apply/);
+    expect(said).toContain(`.beluga/scratch/${CARRIED_PATCH}`);
+    expect(readFileSync(path.join(dirs.b, '.beluga', 'scratch', CARRIED_PATCH)).toString('base64')).toBe(wip);
+  });
+
+  it('changes from a Mac land on a Windows checkout (CRLF line endings) as they were', async () => {
+    const dirs = repos();
+    writeFileSync(path.join(dirs.a, 'lexer.ts'), 'export const lex = 2;\n');
+    const wip = await packWip(dirs.a);
+    // The PC checks files out with CRLF (core.autocrlf), as Git for Windows does.
+    sh(dirs.b, 'config', 'core.autocrlf', 'true');
+    writeFileSync(path.join(dirs.b, 'lexer.ts'), 'export const lex = 1;\r\n');
+    expect(await landCarried(dirs.b, { milestone: 'm1', project: 'p', wip: wip! }, 'This Mac')).toBe('brought its changes not committed from This Mac');
+    expect(readFileSync(path.join(dirs.b, 'lexer.ts'), 'utf8')).toBe('export const lex = 2;\r\n');
+  });
+
+  it('keeps what a plan carried on disk until it’s taken, and drops it with the plan', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'carry-store-'));
+    temp.push(dir);
+    new PlanCarry(dir).put('pl_1', [
+      { milestone: 'm1', project: 'p', wip: 'AAAA' },
+      { milestone: 'm2', project: 'p' },
+    ]);
+    // A daemon that restarts still has it; what carried nothing isn't kept.
+    const again = new PlanCarry(dir);
+    expect(again.list('pl_1')).toEqual([{ milestone: 'm1', project: 'p', wip: 'AAAA' }]);
+    expect(again.take('pl_1', 'm1', 'other')).toBeUndefined();
+    expect(again.take('pl_1', 'm1', 'p')).toMatchObject({ wip: 'AAAA' });
+    expect(new PlanCarry(dir).list('pl_1')).toEqual([]);
+    again.put('pl_2', [{ milestone: 'm1', project: 'p', wip: 'BBBB' }]);
+    again.drop('pl_2');
+    expect(new PlanCarry(dir).list('pl_2')).toEqual([]);
   });
 });

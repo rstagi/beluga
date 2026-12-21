@@ -13,8 +13,10 @@ import { type TaskView, isFinal, targetLabel } from '@beluga/core/gateway/model.
 import { type WaitingItem, offlineNote, waitingLabel } from '@beluga/core/chat-people.js';
 import { usePrefs } from '../lib/prefs.js';
 import { Markdown } from '../chat/Markdown.js';
+import { FactoryInviteCard } from '../factory/join/FactoryInviteCard.js';
 import { plainText } from '../chat/message-menu.js';
 import { GroupAvatar, PersonAvatar } from './Avatars.js';
+import { ThreadWait } from '../threads/ThreadWait.js';
 import { ASK_EVENT, NetComposer, type Outgoing, QUOTE_EVENT, useChannelWorld } from './NetComposer.js';
 import { MessageFiles } from './ChatFiles.js';
 import { ReactButton, ReactionChips, useNetReact } from './Reactions.js';
@@ -122,6 +124,31 @@ function EditBubble({ m, done }: { m: MessageView; done: () => void }) {
 const tintOf = (peerId: string): React.CSSProperties => ({ ['--person' as string]: personColor(peerId) });
 
 /**
+ * A person's words and files: words alone in a bubble, files alone as their cards, and both in one
+ * bubble (the files on top, the words under them) so the words read as being about the files.
+ */
+function Bubble({ m, mine, tail, world }: { m: MessageView; mine: boolean; tail: boolean; world: MentionWorld }) {
+  const text = m.text.trim();
+  const files = m.files?.length ? <MessageFiles files={m.files} conversation={m.conversation} mine={mine} /> : null;
+  if (!text) return files;
+  const side = mine ? cx(s.bubbleMine, tail && s.tailMine) : cx(s.bubbleTheirs, tail && s.tailTheirs);
+  if (!files)
+    return (
+      <div className={cx(s.bubble, side)}>
+        <Markdown text={m.text} mentions={world} />
+      </div>
+    );
+  return (
+    <div className={cx(s.bubble, side, s.bubbleFiles)}>
+      {files}
+      <div className={s.bubbleCaption}>
+        <Markdown text={m.text} mentions={world} />
+      </div>
+    </div>
+  );
+}
+
+/**
  * One message, as a messaging app (BLG-210): your own words in a bubble of your colour on the right,
  * a friend's in a bubble of theirs on the left (their name above a run, their picture at its end),
  * and a Claude's answer full width under "<owner>'s Claude". `place`: where it sits in its run.
@@ -182,12 +209,9 @@ const Message = memo(function Message({ m, place, dm, last, resend, me, nameOf, 
             <div className={r.onMessage}>
               {editing ? (
                 <EditBubble m={m} done={() => setEditing(false)} />
-              ) : m.text.trim() ? (
-                <div className={cx(s.bubble, s.bubbleMine, place.last && s.tailMine)}>
-                  <Markdown text={m.text} mentions={world} />
-                </div>
-              ) : null}
-              {m.files?.length ? <MessageFiles files={m.files} conversation={m.conversation} mine /> : null}
+              ) : (
+                <Bubble m={m} mine tail={place.last} world={world} />
+              )}
               {editing ? null : reactButton('start')}
             </div>
             {chips}
@@ -231,14 +255,11 @@ const Message = memo(function Message({ m, place, dm, last, resend, me, nameOf, 
               </div>
             ) : null}
             <div className={r.onMessage}>
-              {m.text.trim() ? (
-                <div className={cx(s.bubble, s.bubbleTheirs, place.last && s.tailTheirs)}>
-                  <Markdown text={m.text} mentions={world} />
-                </div>
-              ) : null}
-              {m.files?.length ? <MessageFiles files={m.files} conversation={m.conversation} mine={false} /> : null}
+              <Bubble m={m} mine={false} tail={place.last} world={world} />
               {reactButton('end')}
             </div>
+            {/* A friend's invite to a factory (BLG-1527): Join… opens the Join sheet with the link. */}
+            <FactoryInviteCard text={m.text} />
             {chips}
             {edited ? <div className={s.under}>{edited}</div> : null}
             {m.via ? <div className={s.under} data-sent-by={m.via.id}>Sent by {m.via.name}</div> : null}
@@ -738,6 +759,7 @@ function Conversation({ id }: { id: string }) {
           <div data-attention="">
             <Attention channel={id} />
           </div>
+          <ThreadWait channel={id} />
           <NetComposer id={id} placeholder={friend ? `Message ${friend.name}` : `Message ${title}`} people={people} send={send} {...(note ? { note } : {})} {...(me ? { me } : {})} {...(group?.admin ? { addPeople: () => openNet({ kind: 'add_people', groupId: group.id }) } : {})} />
         </>
       )}

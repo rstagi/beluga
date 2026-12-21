@@ -4,6 +4,7 @@ import path from 'node:path';
 import { readJson, writeJson } from '../net/mesh/files.js';
 import { isDotenvPath, isNeverSent, isSecretPath } from './shares.js';
 import { freeName, moveToTrash } from './sync/fs-ops.js';
+import { THIS_COMPUTER } from '../shared/assistant.js';
 
 /**
  * This Mac's own files, for the Files page (BLG-1313): the usual places, any folder's contents, and
@@ -69,7 +70,7 @@ export class LocalFiles {
   private checked(abs: string): string {
     if (!path.isAbsolute(abs)) throw new Error('Give a whole path');
     const resolved = path.resolve(abs);
-    if (offLimits(resolved, this.home)) throw new Error('That is private to this Mac');
+    if (offLimits(resolved, this.home)) throw new Error(`That is private to ${THIS_COMPUTER}`);
     return resolved;
   }
 

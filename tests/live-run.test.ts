@@ -225,7 +225,7 @@ describe('how long a run stays open for background work', () => {
   };
 
   /** A run whose scripted Claude Code says each batch (up to three messages) when told to. */
-  function start(batches: number, turns: Turn[] = []) {
+  function start(batches: number, turns: Turn[] = [], over: Partial<AgentRunInput> = {}) {
     const gates = Array.from({ length: batches }, () => deferred<object[]>());
     script.prompts = [];
     script.extra = [];
@@ -247,6 +247,7 @@ describe('how long a run stays open for background work', () => {
         seen.offers.push(Boolean(s));
         send = s;
       },
+      ...over,
     });
     const done = createClaudeBackend({ cwd: process.cwd(), autoEdit: false, additionalDirectories: [], bridge }).run(input);
     let next = 0;
@@ -289,6 +290,40 @@ describe('how long a run stays open for background work', () => {
     expect(closed()).toBe(true);
     expect(run.seen.offers).toEqual([true, false]);
     expect(await run.done).toBe('one\n\ntwo');
+  });
+
+  it('a background command that ends in time wakes Claude, and nothing is said stopped (B2-161)', async () => {
+    const stopped: string[][] = [];
+    const run = start(2, [], { onShellsStopped: (jobs) => void stopped.push([...jobs]) });
+    await run.turn(shells('check'), text('waiting for the check'), result('waiting for the check'));
+    vi.advanceTimersByTime(30 * MINUTE);
+    // Claude Code's task-notification turn: the job ended, and Claude reports its result.
+    await run.turn({ type: 'system', subtype: 'background_tasks_changed', tasks: [] }, text('check passed'), result('check passed'));
+    expect(await run.done).toBe('waiting for the check\n\ncheck passed');
+    expect(stopped).toEqual([]);
+  });
+
+  it('says which background commands its time limit stopped, so their result is not silently lost (B2-161)', async () => {
+    const stopped: string[][] = [];
+    const run = start(1, [], { onShellsStopped: (jobs) => void stopped.push([...jobs]) });
+    await run.turn({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'a', task_type: 'local_bash', description: 'Full board check' }] }, text('one'), result('one'));
+    vi.advanceTimersByTime(44 * MINUTE);
+    expect(stopped).toEqual([]);
+    vi.advanceTimersByTime(MINUTE);
+    expect(closed()).toBe(true);
+    expect(stopped).toEqual([['Full board check']]);
+    await run.done;
+  });
+
+  it('ends a run kept open for a background command at once when its worktree goes (archive aborts the run, B2-161)', async () => {
+    const stop = new AbortController();
+    const run = start(1, [], { signal: stop.signal });
+    await run.turn(shells('check'), text('one'), result('one'));
+    expect(closed()).toBe(false);
+    // workspace-controller.endRunsIn → AgentHost.endIn aborts it: Claude Code exits, and its shells with it.
+    stop.abort();
+    expect(closed()).toBe(true);
+    await run.done.catch(() => undefined);
   });
 
   it('never closes the run in the middle of a turn; the limit counts again from its end', async () => {

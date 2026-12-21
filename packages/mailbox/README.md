@@ -1,8 +1,8 @@
 # Beluga mailbox
 
 A Cloudflare Worker that holds sealed frames for friends who are never online at the same time
-(BLG-272). A Mac posts a frame here when a friend's Mac hasn't acknowledged it for a while
-(settings `mailboxAfterMin`, default 2), or at once when you quit; the friend's Mac takes its mail when it starts, wakes, and
+(BLG-272). A computer posts a frame here when a friend's computer hasn't acknowledged it for a while
+(settings `mailboxAfterMin`, default 2), or at once when you quit; the friend's computer takes its mail when it starts, wakes, and
 every few minutes while some friend is offline. Frames are sealed to the recipient's box key and
 signed by the sender: the Worker sees who wrote to whom, when and how much, never what.
 
@@ -15,7 +15,7 @@ $ npx wrangler login
 $ npx wrangler deploy
 ```
 
-Then set its URL as `DEFAULT_MAILBOX_URL` in `src/net/mesh/mailbox.ts`, or per Mac:
+Then set its URL as `DEFAULT_MAILBOX_URL` in `src/net/mesh/mailbox.ts`, or per computer:
 `"mailbox": "https://…workers.dev"` in `~/.beluga/settings.json` (or `BELUGA_MAILBOX`; `"off"` turns it off).
 
 ## TURN for calls (BLG-1232)
@@ -34,6 +34,6 @@ To turn it on:
 
 Without them, `/v1/ice` answers 503 and calls use STUN only, as before.
 
-Fits the Workers Free plan for a group of friends: 100,000 requests a day. Each Mac checks every
+Fits the Workers Free plan for a group of friends: 100,000 requests a day. Each computer checks every
 3 minutes only while a friend is offline (at most ~500 checks a day), plus one request per frame
 that had to wait.

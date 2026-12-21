@@ -23,11 +23,13 @@ const ME = 'me-me-me-me-me-me-me-me-me-me-me0';
 const FRIEND = 'friend-friend-friend-friend-frie';
 const SOURCE = 'ws:src';
 const TARGET = 'ws:tgt';
+/** TARGET shared with a contributor: a send into it keeps its rate limits (only your own chats skip them). */
+const SHARED_TARGET = { members: { tgt: { [FRIEND]: 'contribute' } } } as const;
 const refOf = (channel: string, owner = ME): string => `${owner}/${channel}`;
 
 const ws = (id: string, extra: Record<string, unknown> = {}) => ({ id, name: `chat ${id}`, projectId: 'p1', projectRoot: '/p', path: `/p/${id}`, kind: 'worktree', createdAt: 1000, ...extra });
 
-function setup(opts: { sentinel?: (channel: string) => { inRun: boolean; access?: 'look' | 'work' | 'ship' } | undefined; lateEvents?: boolean; recipients?: (channel: string) => string[]; canSee?: (peer: string, channel: string) => boolean; runtimeOf?: (channel: string) => 'claude' | 'codex'; categories?: boolean } = {}) {
+function setup(opts: { sentinel?: (channel: string) => { inRun: boolean; access?: 'look' | 'work' | 'ship' } | undefined; lateEvents?: boolean; recipients?: (channel: string) => string[]; canSee?: (peer: string, channel: string) => boolean; runtimeOf?: (channel: string) => 'claude' | 'codex'; categories?: boolean; restore?: boolean; selfControl?: boolean; members?: DomainState['members'] } = {}) {
   const base = initialState('room', 'auto', opts.categories ? { chatCategories: true, settleIdleDays: 0 } : {});
   const store = new Store({
     ...base,
@@ -35,6 +37,7 @@ function setup(opts: { sentinel?: (channel: string) => { inRun: boolean; access?
     projectsLoaded: true,
     projects: [{ id: 'p1', name: 'Beluga', root: '/p', workspaces: [ws('main1', { kind: 'main' }), ws('src'), ws('tgt'), ws('other'), ...['s1', 's2', 's3', 's4', 's5', 's6'].map((id) => ws(id)), ws('gone', { archived: true })] }],
     shared: [{ owner: FRIEND, id: 'theirs', name: 'Their work', project: 'x', role: 'contribute', share: 's' }],
+    ...(opts.members ? { members: opts.members } : {}),
   } as unknown as DomainState);
   const prompts: Array<[string, string]> = [];
   const plans: Array<[string, boolean]> = [];
@@ -90,8 +93,16 @@ function setup(opts: { sentinel?: (channel: string) => { inRun: boolean; access?
   const place = (channel: string): AgentPlace | undefined => (/^(ws|dm):/.test(channel) ? ({ cwd: `/p/${channel}`, additionalDirectories: [], autoEdit: true, onSession: () => undefined, ...places.get(channel) } as AgentPlace) : undefined);
   const driving = new Set<string>();
   const triage = opts.categories ? new TriageService({ store, file: path.join(mkdtempSync(path.join(os.tmpdir(), 'chat-send-')), 'triage.json'), notify: () => undefined, history: () => [] }) : undefined;
+  const restored: string[] = [];
+  // The app's Restore: the workspace is back in the list, not archived.
+  const restoreChat = async (id: string): Promise<void> => {
+    restored.push(id);
+    store.dispatch({ type: 'projects', projects: store.getState().projects.map((p) => ({ ...p, workspaces: p.workspaces.map((w) => (w.id === id ? { ...w, archived: false } : w)) })) });
+  };
   const h = new AgentHost({
     store,
+    ...(opts.restore ? { restoreChat } : {}),
+    ...(opts.selfControl ? { selfControl: () => ({ merge: async () => 'Merged', autopilot: () => 'On' }) } : {}),
     ...(triage ? { settleAfterRun: (channel, ids) => triage.settleAfterRun(channel, ids) } : {}),
     selfId: () => ME,
     send: send as never,
@@ -129,7 +140,7 @@ function setup(opts: { sentinel?: (channel: string) => { inRun: boolean; access?
       if (h.runningIn(channel)) await end(channel);
     }
   };
-  return { h, store, say, working, card, runsIn, finish, steered, live, places, driving, end, tools, requesters, inputs, plans, sent, triage };
+  return { h, store, say, working, card, runsIn, finish, steered, live, places, driving, end, tools, requesters, inputs, plans, sent, triage, restored };
 }
 
 const parsed = (text: string): { message_id: string; state: string; delivery: string; note?: string; answer?: string } => JSON.parse(text);
@@ -217,12 +228,21 @@ describe('send_to_chat: the state of the target', () => {
     await t.end(SOURCE, TARGET);
   });
 
-  it('archived: refused, and it stays archived with no run', async () => {
+  it('archived: refused, and it stays archived with no run, where Beluga cannot restore it', async () => {
     const t = setup();
     const from = await t.working(SOURCE);
     await expect(from.send(refOf('ws:gone'), 'hi', {})).rejects.toThrow(/^chat_archived:/);
     expect(t.runsIn('ws:gone')).toEqual([]);
     await t.end(SOURCE);
+  });
+
+  it('archived, a chat of yours: restored first, then it takes the message', async () => {
+    const t = setup({ restore: true });
+    const from = await t.working(SOURCE);
+    expect(parsed(await from.send(refOf('ws:gone'), 'hi', {})).delivery).toBe('started');
+    expect(t.restored).toEqual(['gone']);
+    await waitFor(() => t.runsIn('ws:gone').length === 1);
+    await t.end(SOURCE, 'ws:gone');
   });
 
   it.each([
@@ -381,6 +401,16 @@ describe('a run that only looks, with nobody there, lists and reads chats and se
       await t.end(SOURCE, TARGET);
     }
   });
+
+  it('merge_worktree and set_autopilot: your own run has them, a sentinel run never', async () => {
+    for (const [sentinel, has] of [[undefined, true], [{ inRun: true, access: 'ship' }, false]] as const) {
+      const t = setup({ selfControl: true, sentinel: (channel) => (channel === SOURCE ? sentinel : undefined) });
+      await t.working(SOURCE);
+      const names = chatToolNames(t);
+      expect([names.includes('merge_worktree'), names.includes('set_autopilot')]).toEqual([has, has]);
+      await t.end(SOURCE);
+    }
+  });
 });
 
 describe('a guard refusal starts no run and returns its code', () => {
@@ -405,7 +435,7 @@ describe('a guard refusal starts no run and returns its code', () => {
   });
 
   it('pair_rate says when to retry', async () => {
-    const t = setup();
+    const t = setup(SHARED_TARGET);
     const from = await t.working(SOURCE);
     await t.working(TARGET);
     for (let i = 0; i < MAX_PAIR_MESSAGES; i++) await from.send(refOf(TARGET), `m${i}`, {});
@@ -697,7 +727,7 @@ describe('a chain at a limit asks you (BLG-150)', () => {
   });
 
   it('a limit that passes by itself asks nothing', async () => {
-    const t = setup();
+    const t = setup(SHARED_TARGET);
     const from = await t.working(SOURCE);
     await expect(from.send(refOf(SOURCE), 'x', {})).rejects.toThrow(/^self:/);
     for (let i = 0; i < MAX_PAIR_MESSAGES; i++) await from.send(refOf(TARGET), `m${i}`, {});

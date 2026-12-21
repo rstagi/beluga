@@ -94,6 +94,20 @@ export const STAND_IN_SYSTEM = [
   'Never ask anything back. Reply with one JSON object only, no other text.',
 ].join('\n');
 
+/**
+ * What the stand-in is told, with the user's own instructions (Settings › Agent › Autopilot) when they
+ * gave some. They come after the rules above, which they can't loosen: a preference, never a permission.
+ */
+export function standInSystem(note: string | undefined): string {
+  const mine = note?.trim();
+  if (!mine) return STAND_IN_SYSTEM;
+  return [
+    STAND_IN_SYSTEM,
+    'The user wrote these instructions for you. Follow them when you choose, as long as they keep to the rules above (they never let you allow what those rules refuse):',
+    `"""\n${mine}\n"""`,
+  ].join('\n\n');
+}
+
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /** What the stand-in knows: the plan it's for (goal, decisions) and the conversation's last words. */

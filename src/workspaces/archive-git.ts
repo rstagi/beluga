@@ -4,7 +4,8 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { GIT_IN_ENGLISH } from './git.js';
+import { GIT_IN_ENGLISH, gitEnv } from './git.js';
+import { tarCommand } from '../shared/tar.js';
 
 /**
  * The git side of a smart archive (archive.ts): running git and tar, the checks that keep it
@@ -29,7 +30,7 @@ export const RAW_ARGS = ['-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false
 
 export function run(cmd: string, args: readonly string[], opts: { cwd: string; env?: Partial<NodeJS.ProcessEnv>; timeoutMs?: number; input?: string }): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = execFile(cmd, [...args], { cwd: opts.cwd, timeout: opts.timeoutMs ?? 120_000, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...GIT_IN_ENGLISH, GIT_TERMINAL_PROMPT: '0', ...opts.env } }, (err, stdout, stderr) => {
+    const child = execFile(cmd, [...args], { windowsHide: true, cwd: opts.cwd, timeout: opts.timeoutMs ?? 120_000, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...GIT_IN_ENGLISH, GIT_TERMINAL_PROMPT: '0', ...opts.env } }, (err, stdout, stderr) => {
       if (err) reject(new Error((stderr || err.message).trim()));
       else resolve(stdout);
     });
@@ -50,7 +51,7 @@ export async function ignoredIn(dir: string): Promise<string[]> {
 /** `git check-ignore -v` over these paths (exit 1 is "none of them": not a failure). */
 function checkIgnore(dir: string, rels: readonly string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', ['check-ignore', '-v', '-z', '--stdin'], { cwd: dir, timeout: LONG_MS, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const child = execFile('git', ['check-ignore', '-v', '-z', '--stdin'], { windowsHide: true, cwd: dir, env: { ...process.env, ...gitEnv(dir) }, timeout: LONG_MS, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err && (err as { code?: unknown }).code !== 1) reject(new Error((stderr || err.message).trim()));
       else resolve(stdout);
     });
@@ -155,6 +156,8 @@ export interface Snapshot {
   readonly head?: string;
   /** Git repos of yours inside the folder that aren't submodules (their files and history go in the packed file). */
   readonly nested: readonly string[];
+  /** Nothing uncommitted: the folder and the staging are what HEAD has. */
+  readonly clean: boolean;
 }
 
 /**
@@ -178,19 +181,49 @@ export async function snapshot(dir: string, message: string): Promise<Snapshot> 
     const nested = (await gitlinks(dir, temp)).filter((p) => !submodules.has(p));
     const stagedCommit = (await git(dir, ['commit-tree', staged ?? tree, ...parents, '-m', `${message} (staged)`], env)).trim();
     const commit = (await git(dir, ['commit-tree', tree, ...parents, '-p', stagedCommit, '-m', message], env)).trim();
-    return { commit, tree, nested, ...(head ? { head } : {}) };
+    const headTree = head ? await tryGit(dir, ['rev-parse', '--verify', '--quiet', `${head}^{tree}`]) : undefined;
+    // Asked of git's own status, not the raw tree: with core.autocrlf (Git for Windows' default) or LFS the raw tree never matches HEAD's.
+    const status = headTree && staged === headTree ? await tryGit(dir, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']) : undefined;
+    return { commit, tree, nested, clean: status === '', ...(head ? { head } : {}) };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 }
 
 /**
- * Which tar this is: macOS's bsdtar (libarchive) or GNU tar (Linux). They differ in how xz's level
+ * The tar archives use, with the arguments it always takes. On Windows, Git's GNU tar when there is
+ * one: System32's bsdtar crashes on a name outside the ANSI code page (a "⌘" in a Playwright
+ * test-results folder), without a word. `--force-local`: else GNU tar reads `C:\…` as host `C`;
+ * `--no-unquote`: else it reads the `\t` of `C:\…\to` as a tab. The third item: folders to put first
+ * on PATH, where Git keeps the gzip and xz GNU tar runs by name (a PATH outside Git Bash has neither).
+ */
+let archiveTar: Promise<[string, string[], string[]]> | undefined;
+export function archiveTarCommand(platform: NodeJS.Platform = process.platform): Promise<[string, string[], string[]]> {
+  archiveTar ??= (async (): Promise<[string, string[], string[]]> => {
+    if (platform !== 'win32') return [tarCommand(platform), [], []];
+    // <Git>\<ucrt64|mingw64>\libexec\git-core → <Git>\usr\bin\tar.exe (gzip beside it), xz in <Git>\<ucrt64|mingw64>\bin
+    const exec = (await run('git', ['--exec-path'], { cwd: os.tmpdir() }).catch(() => '')).trim();
+    const gnu = exec ? path.join(exec, '..', '..', '..', 'usr', 'bin', 'tar.exe') : '';
+    return gnu && existsSync(gnu) ? [gnu, ['--force-local', '--no-unquote'], [path.dirname(gnu), path.join(exec, '..', '..', 'bin')]] : [tarCommand(platform), [], []];
+  })();
+  return archiveTar;
+}
+async function runTar(args: readonly string[], opts: Parameters<typeof run>[2], low = false): Promise<string> {
+  const [cmd, pre, helpers] = await archiveTarCommand();
+  const [c, a] = low ? lowPriority(cmd, [...pre, ...args]) : [cmd, [...pre, ...args]];
+  if (!helpers.length) return run(c, a, opts);
+  // The key Windows gave ("Path"): a second "PATH" beside it would be ambiguous.
+  const key = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+  return run(c, a, { ...opts, env: { [key]: [...helpers, process.env[key] ?? ''].join(path.delimiter), ...opts.env } });
+}
+
+/**
+ * Which tar this is: macOS's bsdtar (libarchive) or GNU tar (Linux, Git's on Windows). They differ in how xz's level
  * is set and in what `-k` does with a file that's there (bsdtar skips it, GNU tar fails).
  */
 let flavor: Promise<'bsd' | 'gnu'> | undefined;
 export function tarFlavor(): Promise<'bsd' | 'gnu'> {
-  flavor ??= run('tar', ['--version'], { cwd: os.tmpdir() }).then(
+  flavor ??= runTar(['--version'], { cwd: os.tmpdir() }).then(
     (v) => (/GNU tar/i.test(v) ? 'gnu' : 'bsd'),
     () => 'bsd',
   );
@@ -200,7 +233,7 @@ export function tarFlavor(): Promise<'bsd' | 'gnu'> {
 /** Unpack `file` into `dir`, keeping every file that's already there (both tars, the same way). */
 export async function unpackKeeping(file: string, dir: string): Promise<void> {
   const keep = (await tarFlavor()) === 'gnu' ? '--skip-old-files' : '-k';
-  await run('tar', ['-x', keep, '-p', '-f', file, '-C', dir], { cwd: dir, timeoutMs: TAR_TIMEOUT_MS });
+  await runTar(['-x', keep, '-p', '-f', file, '-C', dir], { cwd: dir, timeoutMs: TAR_TIMEOUT_MS });
 }
 
 /**
@@ -232,7 +265,7 @@ export async function pack(dir: string, rels: readonly string[], base: string): 
     const gnu = (await tarFlavor()) === 'gnu';
     const xz = `${base}.xz`;
     const gz = `${base}.gz`;
-    const tar = (args: readonly string[], env?: Record<string, string>): Promise<string> => run(...lowPriority('tar', args), { cwd: dir, timeoutMs: TAR_TIMEOUT_MS, ...(env ? { env } : {}) });
+    const tar = (args: readonly string[], env?: Record<string, string>): Promise<string> => runTar(args, { cwd: dir, timeoutMs: TAR_TIMEOUT_MS, ...(env ? { env } : {}) }, true);
     const create = (file: string, args: readonly string[], env?: Record<string, string>): Promise<string> => tar(['-c', ...args, '-f', file, '-C', dir, '--null', '-T', list], env);
     let file = xz;
     try {
@@ -243,7 +276,8 @@ export async function pack(dir: string, rels: readonly string[], base: string): 
       file = gz;
       await create(gz, ['-z']);
     }
-    const listed = new Set((await tar(['-t', '-f', file])).split(/\r?\n/).map((l) => l.replace(/\/$/, '')));
+    // GNU tar writes "⌘" as "\342\214\230" unless told not to.
+    const listed = new Set((await tar([...(gnu ? ['--quoting-style=literal'] : []), '-t', '-f', file])).split(/\r?\n/).map((l) => l.replace(/\/$/, '')));
     const missing = names.find((n) => !listed.has(n));
     if (missing) throw new ArchiveError(`Couldn’t pack ${missing}`);
     return file;

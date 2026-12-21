@@ -1,3 +1,4 @@
+import { unsavedWord } from '@beluga/shared/copy-choice.js';
 import type { AgentOrigin } from '../../../../../src/core/claude-code/model.js';
 import type { AppState } from '../../../../../src/core/store.js';
 import type { ArchivePhase } from '../../../../../src/workspaces/archive.js';
@@ -59,13 +60,13 @@ function madeBy(state: State, ws: Workspace, origin: AgentOrigin | undefined): M
 
 function work(state: State, ws: Workspace): WorktreeRow['work'] {
   const changed = ws.status?.changed ?? 0;
-  if (changed) return { done: false, label: plural(changed, 'uncommitted file') };
+  if (changed) return { done: false, label: plural(changed, unsavedWord(ws.plasticTask)) };
   const pr = state.prs[ws.id];
   if (pr?.state === 'MERGED') return { done: true, label: `Merged (#${pr.number})` };
   const ahead = ws.status?.ahead;
   if (ahead === 0) return { done: true, label: 'Nothing new' };
   if (ahead === undefined) return { done: false, label: 'Not checked yet' };
-  return { done: false, label: `${plural(ahead, 'commit')} not in main` };
+  return { done: false, label: ws.plasticTask ? `${plural(ahead, 'changeset')} not in ${ws.base ?? 'its branch'}` : `${plural(ahead, 'commit')} not in main` };
 }
 
 /** Every live worktree in the projects, biggest first. */

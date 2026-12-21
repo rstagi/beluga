@@ -15,8 +15,11 @@ const FIND_MAX = 20;
 const NAME_MAX = 100;
 const QUERY_MAX = 200;
 
-/** What a client lists: the tools given here, then find and call. `others` stay reachable through those two. */
-export function withDiscovery(listed: readonly ExternalToolDef[], others: readonly ExternalToolDef[]): ExternalToolDef[] {
+/** Tools only a Plastic project uses: find leaves them out while no project is on Plastic. */
+export const isPlasticOnlyTool = (name: string): boolean => name.startsWith('plastic_') || name === 'project_set_worked_on' || name === 'project_set_tasks_use' || name === 'project_set_pending_changes';
+
+/** What a client lists: the tools given here, then find and call. `others` stay reachable through those two. `shows` (default: all) says which hidden tools find may return now. */
+export function withDiscovery(listed: readonly ExternalToolDef[], others: readonly ExternalToolDef[], shows: (def: ExternalToolDef) => boolean = () => true): ExternalToolDef[] {
   const reachable = new Map([...listed, ...others].map((def) => [def.name as string, def]));
   const hidden = new Map(others.map((def) => [def.name as string, def]));
   let bm25: ToolRanking | undefined;
@@ -32,7 +35,7 @@ export function withDiscovery(listed: readonly ExternalToolDef[], others: readon
       run: async (args, grant) => {
         const hits = await rank(String(args.query));
         // The catalog only ranks: what the level denies goes here, before anything comes back.
-        const allowed = hits.flatMap((id) => hidden.get(id) ?? []).filter((def) => decide({ operation: TOOL_ACCESS[def.name], level: grant.level, inScope: true }).outcome !== 'deny');
+        const allowed = hits.flatMap((id) => hidden.get(id) ?? []).filter((def) => shows(def) && decide({ operation: TOOL_ACCESS[def.name], level: grant.level, inScope: true }).outcome !== 'deny');
         return { tools: allowed.slice(0, (args.limit as number | undefined) ?? FIND_DEFAULT).map((def) => ({ name: def.name, description: def.description, inputSchema: schemaOf(def) })) };
       },
     },

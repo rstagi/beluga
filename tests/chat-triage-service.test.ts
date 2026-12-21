@@ -175,10 +175,12 @@ describe('the setting', () => {
     expect(notices).toEqual([]);
   });
 
-  it('off: a new question brings it back', () => {
+  it('off: a new question waits for the reminder too (BLG-74)', () => {
     const store = makeStore(false);
     start(store).snooze(CH, NOW + HOUR);
     store.dispatch({ type: 'question_add', question: question('q1') });
+    expect(store.getState().triage[CH]?.snoozed?.until).toBe(NOW + HOUR);
+    vi.advanceTimersByTime(HOUR);
     expect(store.getState().triage[CH]?.snoozed).toBeUndefined();
   });
 
@@ -274,7 +276,7 @@ describe('messages and turns', () => {
     expect(store.getState().unread[CH]).toBeGreaterThan(0);
   });
 
-  it('a new question ends a snooze; one open when you snoozed does not', () => {
+  it('a new question leaves a snooze till its time; then the chat needs you (BLG-74)', () => {
     const store = makeStore();
     store.dispatch({ type: 'question_add', question: question('q1') });
     const service = start(store);
@@ -282,8 +284,35 @@ describe('messages and turns', () => {
     expect(store.getState().triage[CH]?.snoozed?.seen).toEqual(['q1']);
     expect(category(store)).toBe('snoozed');
     store.dispatch({ type: 'question_add', question: question('q2') });
+    expect(store.getState().triage[CH]?.snoozed?.until).toBe(NOW + HOUR);
+    expect(category(store)).toBe('snoozed');
+    vi.advanceTimersByTime(HOUR);
     expect(store.getState().triage[CH]?.snoozed).toBeUndefined();
-    expect(store.getState().triage[CH]?.backAt).toBe(NOW);
+    expect(store.getState().triage[CH]?.backAt).toBe(NOW + HOUR);
+    expect(triageFacts(store.getState(), CH).handRaised).toBe(true);
+    expect(category(store)).toBe('active');
+  });
+
+  it('a chat snoozed with a question open stays in Later, and needs you again when its time ends', () => {
+    const store = makeStore();
+    store.dispatch({ type: 'question_add', question: question('q1') });
+    start(store).snooze(CH, NOW + HOUR);
+    expect(category(store)).toBe('snoozed');
+    vi.advanceTimersByTime(HOUR);
+    expect(category(store)).toBe('active');
+    expect(triageFacts(store.getState(), CH).handRaised).toBe(true);
+  });
+
+  it('a question in a thread leaves its snoozed chat in Later', () => {
+    const thread = ws('t1', { kind: 'chat', thread: { parent: CH, parentTitle: 'w1', root: CH, depth: 1, task: 't', startedAt: 1, owed: [] } } as Partial<Workspace>);
+    const store = makeStore(true, [project(ws('w1'), thread)]);
+    store.dispatch({ type: 'prefs', prefs: { agentThreads: true } });
+    start(store).snooze(CH, NOW + HOUR);
+    store.dispatch({ type: 'question_add', question: question('q1', 'ws:t1') });
+    expect(triageFacts(store.getState(), CH).handRaised).toBe(true);
+    expect(category(store)).toBe('snoozed');
+    vi.advanceTimersByTime(HOUR);
+    expect(category(store)).toBe('active');
   });
 
   it('your answer ends a snooze with no Back; a question that timed out does not', () => {
@@ -298,7 +327,7 @@ describe('messages and turns', () => {
     expect(store.getState().triage[CH]?.backAt).toBeUndefined();
   });
 
-  it('a run that fails after the snooze ends it; an older failure does not', () => {
+  it('a run that fails after the snooze leaves it till its time; an older failure raises no hand', () => {
     const store = makeStore();
     run(store, 'started');
     run(store, 'error');
@@ -309,11 +338,11 @@ describe('messages and turns', () => {
     vi.setSystemTime(NOW + 2_000);
     run(store, 'started', 'r2');
     run(store, 'error', 'r2');
-    expect(store.getState().triage[CH]?.snoozed).toBeUndefined();
-    expect(store.getState().triage[CH]?.backAt).toBe(NOW + 2_000);
+    expect(triageFacts(store.getState(), CH).handRaised).toBe(true);
+    expect(category(store)).toBe('snoozed');
   });
 
-  it('a usage-limit stop that Beluga continues leaves a snooze; with auto-continue off it ends it', () => {
+  it('a usage-limit stop leaves a snooze, with auto-continue on or off', () => {
     const limit = (store: Store, requestId: string) => {
       run(store, 'started', requestId);
       store.dispatch({ type: 'agent_event', owner: 'me', requestId, requester: 'me', event: 'error', text: encodeFailure({ kind: 'usage_limit', detail: 'limit' }, NOW), ts: Date.now(), channel: CH });
@@ -329,8 +358,8 @@ describe('messages and turns', () => {
     start(off).snooze(CH, NOW + HOUR);
     vi.setSystemTime(NOW + 1_000);
     limit(off, 'r2');
-    expect(off.getState().triage[CH]?.snoozed).toBeUndefined();
-    expect(off.getState().triage[CH]?.backAt).toBe(NOW + 1_000);
+    expect(triageFacts(off.getState(), CH).handRaised).toBe(true);
+    expect(category(off)).toBe('snoozed');
   });
 
   it('the automatic Continue after a usage limit leaves a snooze; on a settled chat its turn gives Working', () => {
@@ -493,7 +522,7 @@ describe('notifications', () => {
   const unread = (store: Store) => store.getState().inbox.filter((n) => !n.read).map((n) => n.title);
 
   for (const on of [true, false]) {
-    it(`a turn finishing in a chat put off till later is quiet (already read, no desktop); a question in it is not (categories ${on ? 'on' : 'off'})`, () => {
+    it(`a turn finishing in a chat put off till later is quiet (already read, no desktop); a question in it too (BLG-74), unless Mute Chats in Later is off (categories ${on ? 'on' : 'off'})`, () => {
       const store = makeStore(on);
       const desktop: string[] = [];
       const notifier = new Notifier({ store, desktop: (n) => desktop.push(n.title) });
@@ -505,6 +534,11 @@ describe('notifications', () => {
       expect(unread(store)).toEqual([]);
       expect(desktop).toEqual([]);
       store.dispatch({ type: 'question_add', question: question('q1') });
+      vi.advanceTimersByTime(5_000);
+      expect(unread(store)).toEqual([]);
+      expect(desktop).toEqual([]);
+      store.dispatch({ type: 'prefs', prefs: { notify: { ...store.getState().prefs.notify, muteLater: false } } });
+      store.dispatch({ type: 'question_add', question: question('q2') });
       expect(unread(store)).toHaveLength(1);
       notifier.stop();
     });
@@ -608,12 +642,11 @@ describe('auto-settle', () => {
       expect(store.getState().triage[CH]?.settledPr).toBe(7);
     });
 
-    it('a question opened after the snooze still ends the snooze', () => {
+    it('a question opened after the snooze keeps it in Later, and a merge does not settle it', () => {
       const store = makeStore();
       start(store).snooze(CH, NOW + HOUR);
       store.dispatch({ type: 'question_add', question: question('q1') });
-      expect(store.getState().triage[CH]?.snoozed).toBeUndefined();
-      expect(store.getState().triage[CH]?.backAt).toBe(NOW);
+      expect(store.getState().triage[CH]?.snoozed).toBeDefined();
       setPr(store, 7);
       expect(store.getState().triage[CH]?.settled).toBeUndefined();
     });
@@ -676,6 +709,16 @@ describe('auto-settle', () => {
     };
     /** Every milestone passed, so the plan is done, and its own PR merged: how it really looks when that PR merges. */
     const merged = (store: Store, number = 9) => store.dispatch({ type: 'plan_put', plan: plan({ status: 'done', along: { p1: { pr: pr(number, 'MERGED') } }, shipped: { at: 1, how: 'pr', number } }) });
+
+    it('a question in a snoozed plan leaves the row in Later till its time (BLG-74)', () => {
+      const store = planStore();
+      start(store).snooze(KEY, NOW + HOUR);
+      store.dispatch({ type: 'question_add', question: { ...question('q1', HOME), question: { kind: 'plan', plan: 'Do it' } } as PendingQuestion });
+      expect(triageFacts(store.getState(), KEY).handRaised).toBe(true);
+      expect(category(store, KEY)).toBe('snoozed');
+      vi.advanceTimersByTime(HOUR);
+      expect(category(store, KEY)).toBe('active');
+    });
 
     it('the plan’s own PR merging settles the row with its number', () => {
       const store = planStore();

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_CAPABILITIES } from '../../src/core/gateway/access.js';
 import { pretendSystem } from '../../src/core/gateway/demo-system.js';
 import { takesScreenshot } from '../../src/core/gateway/serve.js';
+import { MAX_AGENT_ASKS } from '../../src/core/gateway/gateway.js';
 import { type Crowd, befriend, crowd, settle } from '../mesh/helpers.js';
 import { type Node, node, task } from './helpers.js';
 
@@ -36,16 +37,14 @@ function answering(n: Node, answers: Array<'yes' | 'no'>): () => void {
 }
 
 describe('turns and time', () => {
-  it('a friend’s task runs with a turn limit', async () => {
+  it('a friend’s task has no turn limit, only its time limit', async () => {
     const [kay, bob] = await pair('limA1', 'limA2');
     kay.trust(bob.id, 'trusted');
     bob.trust(kay.id, 'trusted');
-    bob.claude.answer = () => {
-      throw new Error('Agent stopped: error max turns');
-    };
     const t = kay.gw.ask({ person: 'limA2', ask: 'open this text full screen', by: 'agent' });
-    await settle(() => task(kay, t.id)?.state === 'failed');
-    expect(bob.claude.runs[0]!.maxTurns).toBe(50);
+    await settle(() => bob.claude.runs.length === 1);
+    expect(bob.claude.runs[0]!.maxTurns).toBeUndefined();
+    await settle(() => task(kay, t.id)?.state === 'done');
   }, 60_000);
 
   it('a task that runs too long is stopped', async () => {
@@ -56,6 +55,33 @@ describe('turns and time', () => {
     const t = kay.gw.ask({ person: 'limB2', ask: 'keep looking at the screen', by: 'agent' });
     await settle(() => task(kay, t.id)?.state === 'failed');
     expect(task(bob, t.id)?.state).toBe('failed');
+  }, 60_000);
+
+  it('asks you for more time before the end; Allow lets it finish (BLG-1504)', async () => {
+    const [kay, bob] = await pair('limE1', 'limE2', { runLimitMs: 2000 });
+    kay.trust(bob.id, 'trusted');
+    bob.trust(kay.id, 'trusted');
+    bob.claude.hold();
+    const t = kay.gw.ask({ person: 'limE2', ask: 'a long look around', by: 'agent' });
+    await settle(() => bob.approvals.some((p) => p.title.includes('keep working')));
+    bob.approvals.find((p) => p.title.includes('keep working'))!.answer('yes');
+    // Past the first limit it still works, then finishes with its real answer.
+    await new Promise((r) => setTimeout(r, 2200));
+    expect(task(bob, t.id)?.state).toBe('working');
+    bob.claude.open();
+    await settle(() => task(kay, t.id)?.state === 'done');
+  }, 60_000);
+
+  it('a no to more time stops it at the end, and says why', async () => {
+    const [kay, bob] = await pair('limF1', 'limF2', { runLimitMs: 2000 });
+    kay.trust(bob.id, 'trusted');
+    bob.trust(kay.id, 'trusted');
+    bob.claude.hold();
+    const t = kay.gw.ask({ person: 'limF2', ask: 'a long look around', by: 'agent' });
+    await settle(() => bob.approvals.some((p) => p.title.includes('keep working')));
+    bob.approvals.find((p) => p.title.includes('keep working'))!.answer('no');
+    await settle(() => task(kay, t.id)?.state === 'failed');
+    expect(JSON.stringify(task(kay, t.id))).toContain('more time');
   }, 60_000);
 
   it('its deadline stops it too, when that comes sooner', async () => {
@@ -174,12 +200,12 @@ describe('screenshots by command', () => {
 });
 
 describe('your Claude asking again', () => {
-  it('one conversation’s Claude asks the same person at most 3 times in 10 minutes', async () => {
+  it('one conversation’s Claude asks the same person at most MAX_AGENT_ASKS times in 10 minutes', async () => {
     const [kay, bob] = await pair('limH1', 'limH2');
     kay.trust(bob.id, 'trusted');
     bob.claude.hold();
-    for (let i = 0; i < 3; i++) kay.gw.ask({ person: 'limH2', ask: `open this text full screen (${i})`, by: 'agent', conversation: 'ws:abc' });
-    expect(() => kay.gw.ask({ person: 'limH2', ask: 'open this text full screen, again', by: 'agent', conversation: 'ws:abc' })).toThrow(/3 requests/);
+    for (let i = 0; i < MAX_AGENT_ASKS; i++) kay.gw.ask({ person: 'limH2', ask: `open this text full screen (${i})`, by: 'agent', conversation: 'ws:abc' });
+    expect(() => kay.gw.ask({ person: 'limH2', ask: 'open this text full screen, again', by: 'agent', conversation: 'ws:abc' })).toThrow(new RegExp(`${MAX_AGENT_ASKS} requests`));
     // Another conversation, you yourself, or a file: not held back.
     expect(() => kay.gw.ask({ person: 'limH2', ask: 'something else', by: 'agent', conversation: 'ws:other' })).not.toThrow();
     expect(() => kay.gw.ask({ person: 'limH2', ask: 'from me', by: 'person', conversation: 'ws:abc' })).not.toThrow();

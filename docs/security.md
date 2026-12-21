@@ -11,7 +11,7 @@ Inviting someone exposes your agent, with your permissions, to other people. Bel
 - **Editing files never quietly becomes running commands.** A friend's change to a file that makes code run later (git hooks and `.git/config`, `.claude/` and `.mcp.json`, `.vscode/`, `.husky/`, `.envrc`, `package.json`, `Makefile`, CI workflows, shell start-up files, login items, `.command` files) asks you every time, even in a `:rw` folder, with only **Allow once** and **Decline**. Only **full trust** skips it.
 - **Commands from friends are yours to approve.** A friend (or their agent) asking to run a command on your computer always shows you the exact command first, unless you fully trust them. It runs with no input, a time limit and capped output, and you get a notice afterwards.
 - **A chat run never makes a worktree by hand.** Runs in the room, a DM or a group, and a friend's request in your project, may not run `git worktree add` or `git clone`: code work starts in a worktree Beluga makes in its own folder (`task_start`). Whoever asked follows that worktree as a viewer only at Trusted or Full trust.
-- **A friend's request can't run on and on.** It stops after 20 minutes or 50 turns, after asking you to approve 8 steps, or when you decline 2 in a row, and the friend is told why. It takes at most 4 screenshots, commands like `screencapture` included.
+- **A friend's request can't run on and on.** It stops after 30 minutes unless you allow more time on the card it shows you 5 minutes before (there is no turn limit), after asking you to approve 8 steps, or when you decline 2 in a row, and the friend is told why. It takes at most 4 screenshots, commands like `screencapture` included.
 - **Secrets stay put unless you send one yourself.** `.env` files, keys, `.ssh`, `.aws` and similar are never shared or readable by friends' requests, and commands or asks to their agent that touch them are refused, whatever the trust level. A friend can only ask for one secret file at a time (`get_file`): you then get a separate approval that says what it is ("kay's agent wants your private SSH key id_ed25519"), every time, with only **Allow once** and **Decline**. Trust, rules and Always never cover it. If you allow it, Beluga sends that one file (no agent reads it), and their agent is told you approved it. Beluga's own private files in `~/.beluga` (your identity, settings, rules) and the keychains are never sent, whoever approves.
 - **A folder search skips the secrets in it.** A search over a folder (Grep, Glob, LS) doesn't open the `.env` files, keys and credential files it finds there, a harmlessly named link to one included. Claude's search runs with them left out; one that can't leave them out (it has a filter of its own that picks one, a name Beluga can't put in the filter, a listing) is refused. A folder too big to look through to the end (over 20,000 entries, `node_modules` and `.git` not counted), searched with a filter of its own that could still pick a key, asks you first, whatever the trust. Your own agent's `.env` asks you, as below.
 - **A friend's Claude doesn't get your environment.** A friend's or guest's Claude run starts with only the basics (`PATH`, `HOME`, language, temp folder), Claude Code's own settings that aren't secrets (where its config is, its endpoint, Bedrock or Vertex and their region) and a proxy with no password in it. Your keys, tokens and cloud credentials stay out. So if Claude Code signs in on this Mac only through variables (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, a gateway's `ANTHROPIC_AUTH_TOKEN`, Bedrock's or Vertex's credentials), friends' tasks can't sign in, and their card names the variable. Sign Claude Code in on this Mac (`claude`, then `/login`) for friends' tasks to run. Your own runs keep your environment.
@@ -26,7 +26,7 @@ Inviting someone exposes your agent, with your permissions, to other people. Bel
 - **Direct connections are pinned.** A direct (peer-to-peer) connection is encrypted with Noise, has forward secrecy, and only completes with the host whose key is in the invite. The relay and the DHT see IP addresses, never content. See [docs/p2p.md](p2p.md).
 - **Untrusted files are handled carefully.** Images from friends are size-checked before decoding, and SVGs can't load files from your disk.
 - **MCP Apps stay in their frame.** Only runs that load your MCP servers (yours, or Full trust; never a friend's) show them. A tool's view runs in a sandboxed frame on a loopback origin of its own, with a CSP that lets it reach only the domains its server declared. It calls only tools of its own server that are meant for apps; a tool that isn't read-only asks you first (**Allow / Allow Always / Decline**). It opens only http(s) links, and what it tells your agent reaches the next turn as data, never instructions. See [docs/mcp-apps.md](mcp-apps.md).
-- **Your Chrome asks you, unless you asked.** Every Claude run can use Claude in Chrome (Claude Code's `--chrome`): in worktrees, chats, DMs, the room, Sentinels and dialogues. Your Chrome is signed in as you, so who asked decides how it's used. A message you sent yourself, from the Mac app or your phone, uses it as Claude Code always does, under your usual approvals. Any other run asks you before its first Chrome step: a Sentinel run (even one you started), a friend's request (even with full trust), an external agent, a thread, a plan's step, a dialogue, or a message Beluga sent for you. Each request gets one card with **Allow once** and **Decline**. Allow covers that request's Chrome steps. Decline refuses all of them without asking again. When your own agent's run works in a project, the card also offers **Always for <project>**: later runs of your agent there use Chrome without a card. A friend's or an external agent's run never gets that choice. Settings › People & access › Your Chrome lists those projects (**Ask Again** takes one back) and your last 100 answers on Chrome cards, kept in `~/.beluga/chrome-access.json`. A run that isn't clearly yours asks you. Guests never get Chrome, and `--no-chrome` in Settings › Agents › Launch flags turns it off for every run. Claude's own terminal follows Claude Code's `/chrome` setting. In a chat, `mcp_servers` lists Claude in Chrome with how it is (connected, extension not found, off, or why the run has none), and `mcp_sign_in claude-in-chrome` reconnects it in the running session, so getting the browser back never needs a new chat.
+- **Your Chrome is your agent's; others ask.** Every Claude run can use Claude in Chrome (Claude Code's `--chrome`): in worktrees, chats, DMs, the room, Sentinels and dialogues. Every run of your own agent uses it as Claude Code always does, under your usual approvals: a message you sent, a Sentinel run, a thread, a plan's step, a dialogue, or a message Beluga sent for you. A friend's request (even with full trust) or an external agent asks you before its first Chrome step, with one card per request (**Allow once** and **Decline**), never with Always, as your Chrome is signed in as you. Settings › People & access › Your Chrome lists your last 100 answers on Chrome cards, kept in `~/.beluga/chrome-access.json`. Guests never get Chrome, and `--no-chrome` in Settings › Agents › Launch flags turns it off for every run. Claude's own terminal follows Claude Code's `/chrome` setting. In a chat, `mcp_servers` lists Claude in Chrome with how it is (connected, extension not found, off, or why the run has none), and `mcp_sign_in claude-in-chrome` reconnects it in the running session, so getting the browser back never needs a new chat.
 - **Your friends don't see each other through you.** Making a friend never puts them in a channel with your other friends (the old main channel that did is closed when it was never used). Friends of your friends can find you by name in Add a Friend only through a friend you share, only your name, only while both of you allow it (Settings › Friends › **Friends of friends can find you** and **Help friends find your friends**), for at least two letters typed and at most 8 people per friend: never anyone's whole list. A request passed on that way pairs your Macs only if you accept, and the pairing checks the sender's keys. External agents can't search or pass requests on.
 - **Be aware:** a friend's message can try to talk your agent into things (prompt injection). Keep approvals on for people you don't fully trust.
 
@@ -55,6 +55,12 @@ remove its files, and link it to a folder on their own Mac (`src/core/sync/`).
   These abilities are announced in `fs_tree_result.caps`, so an older Mac never receives them.
 - `fs_synced` (BLG-1375) carries only a folder digest. It goes from a friend to the owner, only for
   a folder shared with them by name, so the owner can see who has the latest version.
+- Your own computers (BLG-1485): a synced share kept on several of them is kept the same between
+  them over the channel between your computers (`share.own`), which only computers of your account
+  can use. A computer answers another only about a synced share the ledger says both keep, with the
+  same path rules as a friend's write. A friend's request passed to another computer of yours
+  (`share.relay`) is checked again there (shared with them by name, and kept there) before it is
+  answered. Which computers keep a share, and where, never goes to a friend.
 - `fs_tree`, `fs_put`, `fs_op` and `fs_chunks` are replay-guarded like `fs_fetch`. External agents can't call
   the Files page's methods (`files.listLocal`, `sync.*`); they are your own screens' only.
 
@@ -64,7 +70,7 @@ Claude Code asks Beluga before every step it takes, so the rules above are check
 
 On Linux, runs that keep your home private (a friend's task below Full trust, an external agent below Full trust, and quick side calls) start with Codex's minimal system-tool reads and explicit grants for the run's folders and your git config. Other user folders stay unreadable. This also keeps read-only shared folders usable: Codex 0.164's Linux sandbox cannot reopen them beneath a denied home directory. Beluga omits redundant nested masks while retaining secret denials inside readable shared folders. Tool-free side calls skip project instruction files, using only the instructions supplied with the call. Your own runs and other platforms keep their existing baseline.
 
-- Writes go only to the run's own folders. A project's main folder, and a plan while it's being made, are read only.
+- Writes go only to the run's own folders. A plan while it's being made is read only. A project's main folder is read only: a change request in a main-folder chat moves that chat into a new worktree. Syncing main is the exception (any command, any file).
 - `.env` files, keys and credential stores (`.ssh`, `.aws`, the GitHub CLI's token, the keychains, Beluga's own files in `~/.beluga`, Codex's and Claude's logins) can't be read at all, so no command reaches them however it's written. Templates like `.env.example` are hidden too: the sandbox can't tell them apart. On macOS, where your home is readable, two files in those stores that hold no secret read again: `~/.ssh/known_hosts` and the GitHub CLI's `config.yml` (its token, in `hosts.yml`, stays hidden).
 - Your own run in a worktree may write that worktree's git folders in the main repository's `.git` (its own one under `worktrees/`, and the shared objects and refs), so it can commit and add a worktree. Its hooks and config stay read-only there: nothing it writes makes code run later. Anyone else's run can't write them.
 - A friend's task runs with the network off, without your own Codex MCP servers, plugins, hooks and sub-agents (Codex's multi-agent), and without your environment's tokens. It can never ask to go past the sandbox. Beluga's own tools (the room, the board) still check each call against the friend's limits.
@@ -108,8 +114,9 @@ On Codex an agent's run at Full trust has the row "Your own run". Below Full tru
 - **Remote Full trust gives that to a hosted service.** It has your full power on this Mac, with no card. It can reach Beluga's own token, and anyone who runs that service gets it. With that token, it is no longer held by the rules on this page. It takes an explicit choice for one code (`--allow-remote-full`, or a second confirmation on the Mac), and a confirmation on the sign-in page that shows this warning. A full code made for this computer gets 403 through a route and makes no grant. You get a notice when such a grant is made, and the agent list marks it. Limits, suspension and the refused operations stay.
 - **A hosted agent's service holds the access.** Whoever runs that service, or steals from it, can do what you gave it. The sign-in page says so. Limits, suspension and the audit log bound the damage. They do not prevent it.
 - **Cloudflare carries the traffic of a public address** and can see it. Tailscale Serve stays on your tailnet.
+- **On a factory, an agent acts as the person it runs for.** Each of its factory tools shows a card first. The factory then checks each call with the same member check as that person's own (`src/factory/access.ts`), so a tool can never do more than they could. Who is in a factory, its sign-ins, keys and GitHub, its limits and upkeep, its Slack, a knock's answer and the name on your commits stay a person's, and no tool reaches them.
 
-**What each level allows.** A person answers `ask`. `ask-once` is the same, with no Always. `ask-project` is the same, and its Always holds for that one project until Beluga quits. Everything also needs the project or chat to be in the grant. The table is the same on every route, but `ask-project` is `ask-once` on a remote grant, for a chat with no project, and where an agent works now.
+**What each level allows.** A person answers `ask`. `ask-once` is the same, with no Always. `ask-project` is the same, and its Always holds for that one project until Beluga quits. Everything also needs the project or chat to be in the grant. The table is the same on every route, but `ask-project` is `ask-once` on a remote grant, and for a chat with no project.
 
 <!-- external-decision-table -->
 | Operation | Blocked | Ask each time | Trusted | Full trust |
@@ -289,16 +296,23 @@ kept as tightly as who may open a terminal on it.
   it, and everywhere else as the set reaches them; forgets only add up, so an older set can't undo
   one. A device paired again later gets a new certificate. What your Mac kept of a forgotten
   computer (its last state and the files you read) is cleared.
-- **Your identity moves only over your own link.** Make Always On… moves your identity and your
-  friends network to one computer, after a confirmation that says so, over your own end-to-end link.
-  Between your peers it moves by itself the same way, when the one that runs your network quits.
-  Each file is checked (SHA-256) before the hand-over commits, so there's never two of you and never
-  none.
-- **The lease keeps exactly one of you online.** Whichever install is you renews a lease every
-  minute: a record on the DHT under a key only your identity derives. Your Mac stands in only after
-  your Always On hasn't answered for 10 minutes and its lease is 10 minutes stale, and hands back by
-  itself when it answers. An install that finds a fresher lease than its own stops being you at
-  once, and one that was your Always On asks the lease before its network starts.
+- **Your account's key travels only over your own link.** A Mac or PC of yours gets a copy when it
+  joins (after the four pictures and Join), over your end-to-end link. A computer without the app
+  gets one only after you said **Let It** when it was added (or its ••• › Be Me While My Devices
+  Sleep); turned off, its copy goes.
+- **Every computer of yours is on the friends network as itself** (BLG-1486). Each runs it with your
+  account's key, never a key of its own, and at an address of its own, made from its own device
+  seed. Your account's key signs the list of those addresses, and each address signs its own entry,
+  so nobody can add a computer to your account, and a list can never bring back a computer you
+  forgot. Forgetting a computer in Your Computers takes it off that list too: friends and your other
+  computers stop talking to it, and it leaves the network.
+- **One runner where one is needed.** A friend's ask runs on one computer of yours (the one with the
+  project, else the one Run New Work On names, else the one that holds the asks duty): another
+  computer that gets it passes it on, unread, over the network's channel between your own computers,
+  which only your computers can open. A scheduled sentinel kept on more than one computer runs on one.
+- **Where a computer of yours is dialed** is a small DHT record under a key only your identity
+  derives (`beluga-where-v1`): its device id, name and companion address, nothing else. Anyone without
+  your key can't find or read it.
 - **Secrets only after the ask.** Your settings follow you to every computer; your own variables
   (Settings › Environment) don't, until you say Keep My Secrets in Sync With … for that computer.
   Then they go over the end-to-end link and never into a log: names and counts only, and a hash of
@@ -355,17 +369,18 @@ kept as tightly as who may open a terminal on it.
 One you on every device: your Macs and PCs with the app, your computers and your phone, and your
 account as a file (see [Your computers](machines.md) and the [accounts guide](guide/accounts.md)).
 
-- **Where your identity is kept.** One install runs your friends network at a time: the one that
-  holds the lease. Every peer of yours keeps a standby copy of your identity in
-  `~/.beluga/identity-standby.json`, readable only by you, so that it can take over. A standby copy
-  is never sent anywhere, except to the next holder in a handover over your end-to-end link. A
-  headless computer holds your identity only after you made it your Always On.
+- **Where your identity is kept.** Every Mac or PC of yours keeps your account's key: in
+  `~/.beluga/identity.json`, or a copy in `~/.beluga/identity-standby.json`, readable only by you.
+  With it each runs your friends network, signs a phone in, and adds a new device: it signs that
+  device in itself, and your other devices take the set it signed (BLG-1430). A copy is never sent
+  anywhere except over your end-to-end link, to a new Mac or PC of yours once you checked its four
+  pictures and pressed Join. A headless computer keeps one only after you let it on your network.
 - **Never two of you.** Before a copied `~/.beluga` goes online, Beluga compares a hash of this
   computer's hardware id with the one kept in `device-hardware.json`. A copy stays offline (no
   friends network, no phone link) until you choose: Make It One of My Devices gives it its own device
-  key and address, and your network stays where it runs. Signing in with an account file where your
-  account already runs makes this device one more peer, never a second holder. An install that finds
-  a fresher lease than its own stops being you at once.
+  key and address, so it never answers as the computer it was copied from. Signing in with an
+  account file where your account already runs makes this device one more computer of yours, with
+  its own key and address.
 - **Asked work says who asked, and nobody can fake it.** When a device of yours starts work on
   another, the host notes the asker from the link's certificate. A call can't name another asker.
   That work's questions and approvals go to the asker while it is around.
@@ -383,3 +398,210 @@ account as a file (see [Your computers](machines.md) and the [accounts guide](gu
   `~/.beluga/accounts/<peer id>/` on this device. Nothing of it is deleted or sent, and signing in
   brings it back as it was. While signed out, Beluga runs on a one-off key that is never saved, and
   starts nothing of the account. **Forget This Account…** deletes a parked account from this device.
+
+## One account on many computers (BLG-1482)
+
+Every computer of an account is its own peer on the network, under a device list the account's key
+signs (`net/mesh/devices.ts`; how it travels is in `docs/network.md`):
+
+- **Nobody adds a computer to your account.** A list counts only when your identity key signed it, its
+  key hashes to your peer id, and it's the key a friend already knows for you. Every entry is signed
+  by that computer's own address key too, so no account can list someone else's computer and have
+  that person's links taken for it. Friends' cards and lists are taken in order, and an address that
+  is already someone's is never given to another.
+- **No replays, no going back.** A friend keeps the list with the highest `seq`. An older list, one
+  replayed, or a newer one that drops a forget it already knows, is refused. A list changed after
+  signing is refused.
+- **A forgotten computer gets nothing new.** Once a computer is in `gone`, friends and your other
+  computers close its links, refuse it at their firewall and send it nothing. The limit: every app
+  computer of yours holds your account key (that's what lets any of them sign a list), so a computer
+  stolen with its key could sign itself back in under a new address. For a lost or stolen computer,
+  move to a new identity as well (see Identity moves below).
+- **Between your own computers only.** `acct` frames (keeping each other in step, duties, the channel
+  between your computers) are taken only on a link whose other end is a live computer in your own
+  list. A friend's link never carries them, and each store checks what it merges.
+- **Relays and friends see ciphertext.** A friend's Mac that carries a tunnel between two of your
+  computers passes Noise frames it can't read or change; the two computers check each other's address
+  key end to end.
+
+## Identity moves (BLG-1477)
+
+A friend's record, chat, trust level and team links move from one peer id to another only on a move
+notice signed by both keys (`net/mesh/moves.ts`, how it travels in `docs/network.md`):
+
+- **The old key signs**, so nobody but the person who held the old identity can move a friend away.
+- **The new key agrees**, so nobody can move a friend onto an id whose holder didn't ask for it.
+- **Both cards must check** (`verifyCard`), and the notice must come on a link made with the old key,
+  from a friend whose stored key is `from`'s. A forged or replayed notice for someone else is refused
+  and noted in the black box. The trust level moves as it was: a move never raises it.
+- The old identity is never deleted: it stays parked in `~/.beluga/moved/<peer id>/` (0700), with its
+  key (0600). A parked id counts as one of your own ids (`core/team/own-ids.ts`), never as a teammate.
+
+
+## Factory
+
+A factory is one always-on computer that a team works on together. Read [Factories](factory.md)
+first. This section says how it protects what it holds.
+
+**Its identity.** A factory has its own key, made on the factory when it is set up. It is never
+a member's account or device. Set-up refuses a Beluga that is someone's own computer, with their
+account on it. The factory's key, and the names and roles of its members, are kept in its own
+folder on the factory.
+
+**Invites.** An invite is a link (`beluga://factory#…`) with 128 random bits, or a 12-character
+code. Both work once, for one person, and for 24 hours. The factory keeps each invite's token and code
+in its own folder, readable only by its user, until the invite is used or expires. The joiner's
+own device must sign the connection, so a copied invite is not enough by itself. An admin can
+make a new invite at any time.
+
+**Member rosters.** The factory keeps a member book: each member's account, its role, and the
+member's device list. Each device list is signed by that member's own key. A device joins only if
+it is on a live member's current signed list. Removing a member cuts off all of that member's
+devices at once. The last admin can't be removed, can't leave, and can't be made a member.
+
+**The access check.** Every call a member makes reaches the factory's own daemon, and the daemon
+checks it there, not only in the member's app. Admin-only calls need the admin role. For a chat,
+worktree, plan, sentinel or task, the daemon checks Open, Claimed or Private. Only the owner,
+the people the owner lets in, or an admin may act on a Claimed or Private item. The access book
+is kept in the factory's folder, readable only by its user. A member's screen never gets another
+member's Private item.
+
+**Sign-in stores.** A member's own Claude, Codex or OpenCode sign-in on the factory is kept in its
+own folder there. Beluga never shows it again, and never puts it in a prompt, a log or the phone.
+Only the owner's work runs on that sign-in. The factory's book of who owns what holds peer ids and
+nothing else. A key the admin adds for the factory is kept on the factory and is never shown again.
+Every run on a factory runs as one Linux user. So a run could read a sign-in kept in another
+folder there. This is why a factory is for people who work together.
+
+**Slack tokens.** When an admin connects the team's Slack app, the app's tokens go to the factory,
+which keeps them in its own `slack.json`, readable only by its user. A Slack mention is handed to
+the factory as Slack ids only, never its text. The factory reads the text from Slack itself.
+
+**Variables.** A project's variables are kept in a file on the factory, readable only by its user.
+A value goes only to that file. It is never in the history, a log, the checklist or an answer. The
+screens show only the names.
+
+**What never goes there.** A member's account key or device key. A member's `.ssh`, `.aws` or
+`~/.beluga` folder, or anything in them, as a variable or a file. The factory's backup holds the
+factory's own state only: its name and key, its members, who owns what, its queue, and its
+settings. Sign-ins, GitHub tokens, invites and agent account keys are never in a backup.
+
+## The device lock (BLG-1581, BLG-1582, BLG-1583)
+
+A factory can be locked to its company's Tailscale. The steps to set it up are in
+[Factories](factory.md#lock-it-to-your-companys-tailscale). This section says how the lock works.
+
+**Where it lives.** The lock is one small file the device's administrator writes:
+`/etc/beluga/factory-lock.json` on Linux, `/Library/Application Support/Beluga/factory-lock.json`
+on macOS, and `ProgramData\Beluga\factory-lock.json` on Windows. The daemon and every agent run as
+the factory's ordinary user, so none of them can change it. The daemon obeys the file only when root
+owns it and its folder, and nobody else can write either (on Windows: only Administrators and
+SYSTEM). A file the daemon's own user could write is ignored, and the factory reports it loudly.
+
+**It can't silently go away.** The daemon keeps a note of the last lock it obeyed. When the file is
+then missing or can't be read, the factory stays locked and says why. Only `sudo beluga factory
+unlock` at the device lifts it. That command writes an explicit "unlocked" record, never a missing file.
+A trusted file that can't be read, with no lock to remember, closes the factory to everyone.
+
+**Nothing in Beluga can change it.** There is no API method for the lock. Any method whose name
+starts with `factory.lock` or `factory.unlock` is refused for every caller: a member, an admin, a
+driving app, a phone and an outside agent. An agent's tool gate refuses every write under the
+lock's folder, even where the file system would allow it. Reading the lock is fine. Backups don't
+carry the lock: a restored factory is locked only by the command on its own device.
+
+**The command.** `lock` and `unlock` need administrator rights and the device's own console. On
+Linux, Beluga asks systemd-logind which login session the command runs in: a remote session, or no
+session (the daemon's service, a Beluga terminal, an agent's shell), is refused. Without logind, only
+a real console terminal (`/dev/tty1`, `/dev/console`) is accepted. On macOS, a login from another
+host in `who` is refused. On Windows, only the Console session is accepted. A process under an ssh
+server is refused on every system.
+
+**While locked: three checks on every connection.**
+
+1. *The way in.* The factory stops listening on the public network: its key's firewall on the
+   network refuses everyone, and there is no relay, tunnel or public browser access. It listens on
+   one port (7643) bound to its Tailscale address only. Inside, the same end-to-end handshake and
+   device certificate run as before, so Tailscale never replaces Beluga's own check.
+2. *Who Tailscale says it is.* For each connection, the factory asks Tailscale on the device
+   (`tailscale whois`) who the address belongs to, before it reads a byte. It lets in only a person's
+   own device (not tagged, not shared in from another tailnet) whose key has not expired and whose
+   login is at one of the lock's domains. An answer is kept for 30 seconds only.
+3. *That it is this member.* A member's Tailscale login is recorded when they join. Later links must
+   come from that same login. A member's certificate used from another login is refused and noted. A
+   member who joined before the lock has their login recorded at their first link over the tailnet,
+   and the admins get a notice.
+
+**Gone from the company.** Every few minutes the factory reads the logins Tailscale knows. A member
+whose login is gone is refused at once, and removed with the full cleanup after the lock's grace
+(0 hours by default). When Tailscale isn't running on the factory, nobody gets in, the health line
+says so, and nothing falls back to the public way.
+
+**The rest of the device.** `beluga factory lock check` lists what still listens beyond the tailnet
+and changes nothing. `sudo beluga factory lock harden` applies only the firewall part (ufw on
+Ubuntu: allow in on `tailscale0`, allow Tailscale's own UDP port, deny everything else coming in)
+after it shows the commands and asks. It never edits the ssh server's or a model server's settings.
+
+**Who is the root of the lock.** Whoever holds the device's administrator password. Keep it with
+the people who own the company's Tailscale.
+
+## A factory's mailbox and its drop (BLG-1561, BLG-1562, BLG-1565)
+
+A factory keeps sealed mail for its members (`src/factory/mailbox.ts`), relays links between them
+(`src/factory/relay.ts`), and, when its admins allow it, keeps mail between a member and their
+friends who are not members in a separate process, the drop (`src/factory/drop/`).
+
+**What protects the mail.** Every mail is sealed to its receiver's box key and signed by its
+sender. The factory and the drop store sealed text only. Files go in pieces sealed with a key of
+their own, which travels inside the sealed message; the receiver checks the whole file's hash.
+Folder and file names are hashes, so no name holds a sender's id or address. Logs say how much,
+never who.
+
+**The drop is apart from the factory.**
+- It has its own key and address, never the factory's. The factory's address stays known to members.
+- It has its own folder and nothing else. On Linux with systemd it runs as a transient unit
+  (`SANDBOX` in `src/factory/drop/supervisor.ts`): no new privileges and no capabilities, its own
+  users, a read-only system, no home but its folder (node and Beluga's code read-only), a private
+  /tmp and no devices, IPv4 and IPv6 only and never this computer's own services, the
+  `@system-service` system calls, and caps on memory, tasks, files and CPU. When systemd can't make
+  that sandbox and the drop never started, it falls back to a plain process. On macOS, Windows, or
+  Linux without systemd it is a plain process in its folder, with that folder as its home, only
+  Beluga's loader flags (never `--inspect` or `--require`), and no environment but `PATH`. The
+  factory's view says which (`FactoryView.drop.isolation`).
+- What it tells the daemon is checked for shape, line by line, with a cap on a line's size.
+- It speaks no API method and no door protocol: hello with a pass, put, take, done.
+- The daemon gives it members' public keys, switches, take-back lists and limits, and moves a
+  member's own mail. The drop never calls the daemon.
+
+**The door.** A link gets 5 s for one first frame of fixed shape, at most 4 KB. The pass's
+signature is checked before anything in it is used, and only its one canonical base64 spelling is
+taken (so a pass can't be spelled anew to dodge a take-back). A bad or missing pass closes the
+link; three bad tries shut the address out for 10 minutes. Links are capped per address (4), in all
+(256), and before a pass (32 at once, since keys cost nothing to make). With a pass, a link takes
+2 MB a second at most, two requests at a time, and closes after a minute of silence; the drop takes
+8 MB a second in all. A pass works only on a link whose Noise key is the address the pass names,
+so a copied pass works for nobody else.
+
+**Taking passes back.** A member's Beluga keeps what it gave and took back on disk, takes the old
+pass back when it gives a new one, and says its list to each factory it's in when it grows and
+hourly. The factory keeps every signed list of a member's (one per computer) until the passes in
+it have surely ended, keeps them when the member is removed, and refuses a list dated in the
+future. A settings file that doesn't read leaves the drop off.
+
+**The rule** (`dropRule` in `src/net/mesh/drop-pass.ts`): one end is always the member. A friend with
+a member's pass puts mail for that member and takes what that member left for them. Mail for
+another outsider or for another member is refused, whatever passes are held. A pass ends after 30
+days, and a member's signed take-back list stops it at once.
+
+| Who | Can | Can't |
+| --- | --- | --- |
+| A friend with a pass | Put messages for that member and take that member's messages to them, within their share of the box (a quarter by default). See the drop's address. | Reach the factory's own address, other members, other friends' mail, or the API. Read anyone's mail. Send work requests (gateway, share, team frames are not mailed to a box, and dropped if found there). |
+| A stranger who learned the address | Open a link and send one small first frame, until three bad tries shut them out. | Store anything, or learn whose box is there. |
+| A member | Turn their own box on and off, give and take back passes, take their mail (over their own link to the factory). See their own box's use. | See other members' boxes or their friends. Read anyone else's mail. |
+| An admin | Turn the drop on and off for everyone, give it a new address (cuts every outside friend off). See one total for all mail. | Read mail, or see per-member counts or friends' names on the screens. The factory's files on disk still show box sizes to anyone with the factory's login. |
+| A compromised drop (sandboxed) | Read and delete sealed mail in its folder, see which addresses connect. | Open the mail, reach the factory's files, sign-ins, tokens or projects, reach this computer's own services, or call the daemon. |
+| A compromised drop (plain process) | The same, and everything the factory's own login can read: it runs as the same user. | Open the mail. The weaker isolation is why the view says so, and why Linux with systemd is the setup to use. |
+
+**The factory as a relay.** It admits a computer only when its account's signed device list
+belongs to a member now, carries tunnels between two members (ciphertext only: the two ends run
+their own Noise handshake inside), and drops any other frame. It learns who links to whom, and how
+much.

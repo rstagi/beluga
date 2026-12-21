@@ -2,11 +2,54 @@ import type { AgentRef } from '../protocol.js';
 import type { Effort } from '../shared/settings-schema.js';
 import type { ThreadRecord } from '../shared/threads.js';
 import type { AskedFrom } from '../shared/chat-work.js';
+import type { Carried } from './carried.js';
 import type { AskedBy } from '../shared/asked-by.js';
 import type { Status } from './git.js';
 import type { ForkOf } from './github.js';
 import type { DefaultBranch, FetchProblem } from './sync.js';
 import type { ProjectScripts, ResolvedScripts } from './scripts.js';
+
+/** How the main folder stands with Plastic (from `cm status --header`), as last asked. */
+export interface PlasticLine {
+  /** The Plastic branch the workspace is on ("/main"). */
+  readonly branch?: string;
+  /** The changeset the workspace has. */
+  readonly changeset?: number;
+  /** false: the branch has newer changesets than the workspace (Update main brings them). */
+  readonly atHead?: boolean;
+  /** Commits on main that aren't checked in to Plastic yet. */
+  readonly toCheckIn: number;
+  readonly checkedAt?: number;
+  /** Why the last `cm status` failed (cm missing, signed out, the server unreachable). */
+  readonly error?: string;
+  /** Tasks use Plastic (no git anywhere): each one a Plastic workspace on its own branch (plastic-tasks.ts). */
+  readonly native?: true;
+  /** The branch new tasks start from and merge into, when one is set (Project Settings); unset: the main folder's. */
+  readonly workedOn?: string;
+  /** New tasks keep their work as pending changes in the main folder, when that is set (Project Settings; plastic-pending.ts). */
+  readonly pendingChanges?: true;
+}
+
+/**
+ * A worktree's Plastic code review, in GitHub's pull request's place. The main folder's one
+ * workspace stays on main, so the review's child branch lives in a second, partial (Gluon) Plastic
+ * workspace that Beluga keeps for the project (`dir`): only the files the worktree's commits changed load there, are
+ * checked in to the child branch, and `cm codereview` opens the review on that branch.
+ */
+export interface PlasticReview {
+  /** The review's number in Plastic. */
+  readonly id: number;
+  /** Its Plastic branch ("/main/beluga-task"). */
+  readonly branch: string;
+  /** The worktree commit last checked in to it: commits after it aren't in the review yet. */
+  readonly head: string;
+  readonly changeset?: number;
+  /** As Plastic says it: "Under review", "Reviewed", "Rework required". */
+  readonly status?: string;
+  readonly checkedAt?: number;
+  /** Why the last status check failed. */
+  readonly error?: string;
+}
 
 /** Claude usage in one workspace, summed over every run. */
 export interface WorkspaceUsage {
@@ -53,7 +96,7 @@ export interface PullHead {
 export interface RenameResult {
   readonly name: string;
   readonly branch?: string;
-  readonly branchKept?: 'pushed';
+  readonly branchKept?: 'pushed' | 'plastic';
 }
 
 /** What we remember about a workspace between runs. */
@@ -69,8 +112,21 @@ export interface WorkspaceRecord {
   readonly base?: string;
   readonly createdAt: number;
   readonly archived?: boolean;
+  /** Being archived (B2-62): saved before the slow work, so an archive a quit cut short is finished at the next start. */
+  readonly archiving?: boolean;
+  /**
+   * Its sessions in OpenCode itself (B2-168): being archived there, archived (so Restore brings them
+   * back), or being brought back. One still "being" at the next start is asked once more.
+   */
+  readonly inOpenCode?: 'archiving' | 'archived' | 'restoring';
   /** Archived smartly: how much space it freed, what it kept, and what makes the rest again. */
   readonly archive?: { readonly freedBytes: number; readonly keptBytes: number; readonly remake: readonly string[]; readonly at: number };
+  /**
+   * Archived with nothing on its branch (no commit or changeset of its own, nothing uncommitted): the
+   * branch was removed, and Restore makes it again at `at` (a commit, or a Plastic changeset).
+   * `newest`: `at` couldn't be found, so the next Restore starts it from its base's newest point.
+   */
+  readonly branchRemoved?: { readonly at: string; readonly newest?: true };
   /** Its own Docker Compose projects whose containers archiving removed: their volumes, networks and images go when it's deleted (BLG-1173). */
   readonly dockerProjects?: readonly string[];
   /** Folders its agent made with `git worktree add` by hand (a milestone checker's temporary one): those worktrees are its own (`inChat`), wherever they are (BLG-1377). */
@@ -88,7 +144,11 @@ export interface WorkspaceRecord {
   /** Set on forks until their first run, so Claude branches the parent's conversation. */
   readonly forkFromSession?: string;
   readonly forkedFrom?: string;
-  /** Brought in from a Claude Code conversation that ran outside Beluga (its session id, BLG-321). */
+  /** Local changes that came along from another workspace as it started (B2-57, carried.ts): never committed or checked in while they are as they came. */
+  readonly carried?: Carried;
+  /** Carried files set aside while a Plastic task's merge is solved and checked in (bringParentIn, B2-147), each with its hash in the folder once set aside ('' : none there): they wait in its carried pack and come back after (layCarriedBack), unless the folder's file changed meanwhile. */
+  readonly carriedAside?: Readonly<Record<string, string>>;
+  /** Brought in from a conversation outside Beluga: Claude Code's or Codex's session id (BLG-321), else "gemini-cli:<id>" or "<app>:<id>" for an export's (BLG-1597). */
   readonly importedSession?: string;
   /** Hashes of env files copied into this worktree at creation, to detect changes later. */
   readonly envSnapshot?: Readonly<Record<string, string>>;
@@ -108,6 +168,8 @@ export interface WorkspaceRecord {
   readonly handedFrom?: string;
   /** An external agent started it: its grant's id and name, for the label and for what it may do here. */
   readonly startedByAgent?: { readonly id: string; readonly name: string };
+  /** A mention of Beluga in Slack started it (BLG-1512): where it was asked ("#general", or a direct message), for its row's mark. */
+  readonly fromSlack?: { readonly where: string };
   /** Started from a chat (BLG-1172): it reports back there, and who asked may follow it (core/chat-work). */
   readonly askedFrom?: AskedFrom;
   /** Another of your devices asked for it, over a device link (BLG-1340): that device owns it; Take Over Here clears it. */
@@ -118,6 +180,16 @@ export interface WorkspaceRecord {
   readonly continuedOn?: string;
   /** Continued here from another computer of yours (its name). */
   readonly continuedFrom?: string;
+  /**
+   * A chat: the worktrees it works in (their ids, in the order they were added). The first that
+   * isn't archived is its primary: its agent's working folder; the others are extra folders it may
+   * edit. A chat stays a chat: each worktree has its own branch, pull request and merge.
+   */
+  readonly worktrees?: readonly string[];
+  /** A worktree a chat works in (its id): no conversation of its own; its agent is that chat's. */
+  readonly chat?: string;
+  /** The folder this conversation's agent session last ran in: Beluga carries the session when its working folder changes. */
+  readonly sessionDir?: string;
   /** Another agent started this chat through the thread tools (core/threads). Its harness stays in `agent`. */
   readonly thread?: ThreadRecord;
   /** Archived because this chat (its id) was: restoring that chat restores it too. Unset: archived on its own. */
@@ -140,6 +212,33 @@ export interface WorkspaceRecord {
    * if they fail or it conflicts). Not GitHub's auto-merge: that merges at once when no check is required.
    */
   readonly mergeWhenReady?: MergeWait;
+  /** Its Plastic code review, a Plastic project's pull request: see plastic.ts. */
+  readonly plasticReview?: PlasticReview;
+  /**
+   * A Plastic project's task (plastic-tasks.ts): its folder is a Plastic workspace (`workspace`, its
+   * name there) on its own branch (`branch`) under the one it merges into (`base`), in repository
+   * `rep`. `baseCs`: the changeset of `base` it has (where it began, or what was last brought in).
+   */
+  readonly plasticTask?: {
+    readonly rep: string;
+    readonly baseCs: number;
+    readonly workspace: string;
+    /** Each message's restore point (its request id → the changeset the folder was on as it went). */
+    readonly points?: Readonly<Record<string, number>>;
+    /** Its branch's changeset Beluga last merged: a rewind can't go back past it. */
+    readonly merged?: number;
+    /** Files Beluga wrote conflict markers in (bringParentIn): nothing lands or merges while one still has them. */
+    readonly unsolved?: readonly string[];
+    /** A friend's task's branch it started from (Run Here: your agent on their task finds it again). */
+    readonly from?: string;
+    /**
+     * Pending changes mode (plastic-pending.ts): the task has no branch of its own (`branch` is unset,
+     * its folder is on `base`), nothing is checked in, and its work is copied into the main folder as
+     * pending changes when a turn ends. `laid`: what Beluga put there, per path, by hash. `checkedIn`:
+     * that work was checked in from the main folder and nothing new was done since.
+     */
+    readonly pendingMode?: { readonly laid: Readonly<Record<string, string>>; readonly checkedIn?: true; /** The main folder's pending files its folder started with, each as it came (plastic-pending.ts bringPending): the owner's, not its work. */ readonly came?: Readonly<Record<string, string>> };
+  };
   /**
    * After its PR merged: archive or delete it once the deploy on merge commit `sha` passes (core/ci/after-deploy.ts).
    * A failed deploy keeps it, and says so in its chat.
@@ -204,6 +303,8 @@ export interface DeletePlan {
   readonly unpushed: number;
   /** The newest of them (subjects, at most 5). */
   readonly subjects: readonly string[];
+  /** A Plastic task (B2-85): `unpushed` counts changesets not merged into `into`. They stay on its branch in Plastic; the task goes. */
+  readonly plastic?: true;
   /** The remote could not be reached to check (BLG-1315): they may be pushed or merged, Beluga can't tell. */
   readonly unchecked?: true;
 }
@@ -250,14 +351,22 @@ export interface Project {
   readonly base: string;
   readonly workspaces: readonly Workspace[];
   readonly error?: string;
+  /** A scratch project an agent made for work that fit no project (in Beluga's scratch folder): kept, it's a project like any other. */
+  readonly scratch?: ScratchInfo;
   /** Setup and run commands that apply to this project. */
   readonly scripts?: ResolvedScripts;
   /** The default branch (main or master) against its remote, and fetching it (see sync.ts). */
   readonly sync?: ProjectSync;
   /** Origin is a GitHub fork: the original repository, and how far behind it the fork is (learned with gh after a fetch). */
   readonly fork?: ForkOf;
+  /** The main folder is a Plastic SCM workspace too: Plastic is where main is shared (see plastic.ts). */
+  readonly plastic?: PlasticLine;
+  /** Its git is kept outside its folder, in Beluga's (side-git.ts): nothing of git's is in the project folder. */
+  readonly gitOutside?: true;
   /** Origin is on GitHub (read from the git config): pull requests can be opened. */
   readonly github?: boolean;
+  /** Its git origin, without any sign-in in it (BLG-1434): how the same repository is found on your other computers. */
+  readonly origin?: string;
   /** Origin is on cnb.cool: its pull requests go through cnb.cool's OpenAPI (workspaces/cnb.ts), not gh. */
   readonly cnb?: boolean;
   /** Origin is on Azure DevOps: its pull requests go through Azure's REST API (workspaces/azure-api.ts), not gh. */
@@ -276,6 +385,19 @@ export interface ProjectGroup {
   readonly name: string;
   /** Project roots in this group. */
   readonly projects: readonly string[];
+}
+
+/** A scratch project (workspaces/scratch-projects.ts): what it's for, when it was made, when it was archived (unused). */
+export interface ScratchInfo {
+  readonly purpose?: string;
+  readonly at: number;
+  readonly archivedAt?: number;
+  /** When Beluga last said it has work that isn't elsewhere, and what that work was then (scratchSweep says it again only when it changed). */
+  readonly told?: { readonly at: number; readonly work: string };
+}
+
+export interface ScratchEntry extends ScratchInfo {
+  readonly root: string;
 }
 
 export interface ProjectsConfig {
@@ -301,4 +423,12 @@ export interface ProjectsConfig {
   readonly scripts?: Readonly<Record<string, ProjectScripts>>;
   /** Setup commands from a project's own beluga.json/conductor.json you allowed to run (by root → command hashes). */
   readonly approvedScripts?: Readonly<Record<string, readonly string[]>>;
+  /** Projects whose git folder Beluga keeps outside them (side-git.ts): root → git folder. */
+  readonly gitDirs?: Readonly<Record<string, string>>;
+  /** Projects moved onto a Dev Drive: the path each keeps (a link there) → where its files are now (manager.ts setKeptPaths). */
+  readonly movedTo?: Readonly<Record<string, string>>;
+  /** Scratch projects: made by an agent for work that fit no project, until you keep them. */
+  readonly scratch?: readonly ScratchEntry[];
+  /** A project folder moving to another disk (Keep This Project): finished or undone on the next start (folder-move.ts). */
+  readonly moving?: { readonly from: string; readonly to: string; readonly tmp: string };
 }

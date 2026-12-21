@@ -17,11 +17,13 @@ import { REQUEST_MAX_AGE_MS, type TaskBook } from './book.js';
 import { type SystemPort, captureScreen, describeDevice, deviceInfo, realSystem } from './device.js';
 import { type TaskOutcome, type TaskView, approvalTitle, isFinal, requestGist, secretLabel, secretNoun } from './model.js';
 import { type FileGet, MAX_FILES, MAX_QUESTIONS, MAX_RESULT_PROBLEMS, type Need, type ResultStatus, type TaskAnswer, type TaskCancel, type TaskRequest } from './protocol.js';
-import { SEND_FILE_IN_TASK, filesOutside, oneLine, parseAnswer, readResultFiles, taskPrompt } from './result.js';
+import { filesOutside, oneLine, parseAnswer, readResultFiles, taskPrompt } from './result.js';
 import { FileOffers } from './transfer.js';
 import type { Courier } from './transport.js';
 import { YOUR_COMPUTER } from '../../shared/assistant.js';
 import { failureText } from '../../shared/run-failure.js';
+import { hhmm } from '../../shared/clock.js';
+import { startRunClock } from './run-clock.js';
 
 /**
  * The receiving side of the gateway: a friend's Claude asks yours, runs a command here, or asks
@@ -139,9 +141,8 @@ const STEP_EVERY_MS = 400;
 /** Screenshots one task may take, with the screenshot tool or a command (BLG-427). */
 const MAX_SCREENSHOTS = 4;
 const QUESTION_WAIT_MS = 15 * 60_000;
-/** A friend's task stops after this many turns, or this long, whichever comes first (BLG-427). */
-export const MAX_TURNS = 50;
-export const RUN_LIMIT_MS = 20 * 60_000;
+/** A friend's task stops after this long (BLG-427); it has no turn limit. */
+export const RUN_LIMIT_MS = 30 * 60_000;
 /** Times one task may ask you to approve a step, and declines in a row that stop it (BLG-427). */
 export const MAX_TOOL_ASKS = 8;
 export const MAX_DECLINES = 2;
@@ -162,7 +163,14 @@ const toolNeeds = (tool: string, input: Record<string, unknown>): Need[] => {
   return takesScreenshot(tool, input) ? [need, 'screen'] : [need];
 };
 
+const minutesOf = (ms: number): string => (ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${Math.round(ms / 1000)} seconds`);
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+/** Command output as a Markdown code block, so its lines and its `---` show as they are. */
+export const codeBlock = (text: string): string => {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = '`'.repeat(longest + 1);
+  return `${fence}\n${text.replace(/\n+$/, '')}\n${fence}`;
+};
 
 /**
  * The agent a friend's ask runs on here (BLG-503): the one they asked for when your card lists it
@@ -583,20 +591,40 @@ export class TaskServer {
       }, Math.max(0, wait));
       timer.unref?.();
     };
-    // A friend's task never runs on and on: 20 minutes in all, or until its deadline if that's sooner.
+    // A friend's task never runs on and on: 30 minutes, then more only if you allow it (BLG-1504),
+    // and never past its deadline.
     const limitMs = ctx.runLimitMs ?? RUN_LIMIT_MS;
-    const byDeadline = req.deadline !== undefined && req.deadline - ctx.now() < limitMs;
-    const limit = setTimeout(
-      () => {
-        const took = limitMs >= 60_000 ? `${Math.round(limitMs / 60_000)} minutes` : `${Math.round(limitMs / 1000)} seconds`;
-        if (!this.isOver(task.id)) this.halt(task, byDeadline ? 'Stopped: its deadline passed' : `Stopped after ${took}`, 'failed');
+    const me = ctx.selfName();
+    const stopClock = startRunClock({
+      limitMs,
+      ...(req.deadline !== undefined ? { deadline: req.deadline } : {}),
+      now: ctx.now,
+      owner: me,
+      ask: (workedMs, moreMs) => {
+        this.update(task.id, {}, `Running out of time: asked ${me} for more`);
+        const chat = this.current(task).chat;
+        return ctx.approve(
+          'tool',
+          `Let your agent keep working on ${task.peerName}'s request?`,
+          [
+            `It has worked ${minutesOf(workedMs)} on:`,
+            oneLine(req.ask, 300),
+            '',
+            `Allow gives it ${minutesOf(moreMs)} more. Decline, or no answer, stops it when its time is up, and ${task.peerName} gets its steps so far.`,
+          ].join('\n'),
+          task.peerId,
+          undefined,
+          { once: true, ...(chat ? { conversation: chat } : {}) },
+        );
       },
-      Math.max(0, byDeadline ? req.deadline! - ctx.now() : limitMs),
-    );
-    limit.unref?.();
+      extended: (until) => this.update(task.id, {}, `${me} gave it more time (until ${hhmm(until)})`),
+      stop: (why) => {
+        if (!this.isOver(task.id)) this.halt(task, why, 'failed');
+      },
+    });
     try {
       const final = await agent.run({
-        prompt: taskPrompt(req, ctx.selfName(), where, { tools: toolNames, folders }),
+        prompt: taskPrompt(req, me, where, { tools: toolNames, folders, minutes: Math.round(limitMs / 60_000), worktree: Boolean(orchestrate && board?.tools) }),
         requesterName: task.peerName,
         viaAgent: req.by === 'agent',
         context: [],
@@ -618,7 +646,6 @@ export class TaskServer {
         ...(orchestrate ? { orchestrateBrief: orchestrate } : {}),
         ...(board?.tools ? { board: board.tools, ...(board.brief ? { taskBrief: board.brief } : {}), ...(full ? {} : { boardAsks: 'writes' as const }) } : {}),
         ...runModel,
-        maxTurns: MAX_TURNS,
       });
       clearTimeout(timer);
       if (controller.signal.aborted || this.isOver(task.id)) return;
@@ -641,10 +668,10 @@ export class TaskServer {
     } catch (err) {
       clearTimeout(timer);
       if (this.isOver(task.id)) return;
-      const why = controller.signal.aborted ? 'Stopped' : /max.turns/i.test(errorText(err)) ? `Stopped after ${MAX_TURNS} turns` : errorText(err);
+      const why = controller.signal.aborted ? 'Stopped' : errorText(err);
       this.finish(this.current(task), 'failed', why);
     } finally {
-      clearTimeout(limit);
+      stopClock();
       this.controllers.delete(task.id);
       this.artifacts.delete(task.id);
       this.asked.delete(task.id);
@@ -714,8 +741,6 @@ export class TaskServer {
 
   /** Checked before every tool call of a friend's task: a capability that is Off, or a Decline rule, holds even with full trust. */
   private vetTool(task: TaskView, tool: string, input: Record<string, unknown>): string | undefined {
-    // Files go back with the answer: send_file can't reach the person who asked, and each call would ask you (BLG-1225).
-    if (tool === 'send_file' || tool === 'mcp__beluga__send_file') return SEND_FILE_IN_TASK;
     // A command that takes a screenshot is the screen: only for a request let in to see it, and it counts toward the cap.
     if (takesScreenshot(tool, input)) {
       if (!task.needs.includes('screen')) return `This request wasn't let in to see ${this.ctx.selfName()}'s screen. Don't try another way; say so in your answer.`;
@@ -810,7 +835,7 @@ export class TaskServer {
       if (this.isOver(task.id)) return;
       if (!reply.ok) return this.finish(this.current(task), /declin|blocked/i.test(reply.error ?? '') ? 'declined' : 'failed', reply.error ?? 'It did not run');
       const head = reply.timedOut ? 'Stopped: it ran out of time' : `Exit code ${reply.exitCode ?? '?'}`;
-      this.finish(this.current(task), 'done', `${head} on ${ctx.selfName()}'s computer, in ${reply.cwd ?? 'their folder'}.${reply.truncated ? ' The output was long; this is its end.' : ''}\n\n${reply.output || '(no output)'}`, {
+      this.finish(this.current(task), 'done', `${head} on ${ctx.selfName()}'s computer, in ${reply.cwd ?? 'their folder'}.${reply.truncated ? ' The output was long; this is its end.' : ''}\n\n${reply.output ? codeBlock(reply.output) : '(no output)'}`, {
         data: { exitCode: reply.exitCode ?? null, output: reply.output ?? '', cwd: reply.cwd ?? null, timedOut: Boolean(reply.timedOut), truncated: Boolean(reply.truncated), ms: reply.ms ?? null },
       });
     } catch (err) {

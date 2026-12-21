@@ -28,6 +28,8 @@ export interface LaunchRequest {
   readonly effort?: Effort | 'auto';
   /** A runtime this computer has. */
   readonly runtime?: string;
+  /** A new worktree in a Plastic project: pending changes mode (no branch) or not. Left out: the project's setting. */
+  readonly pending?: boolean;
 }
 
 /** The model and effort an agent asks for its chat's runs. Left out: the chat's own, else Settings'. */
@@ -43,6 +45,8 @@ export interface SendRequest extends AgentPick {
   readonly chatId: string;
   readonly message: string;
   readonly mode: ExternalSendMode;
+  /** Sent inside withRoom: its place under the cap is held already. */
+  readonly held?: boolean;
 }
 
 export interface RunReceipt {
@@ -63,6 +67,8 @@ export type RunStatus = 'idle' | 'queued' | 'running' | 'completed' | 'failed' |
 export interface RunSnapshot {
   readonly runId?: string;
   readonly status: RunStatus;
+  /** This run ended, but work goes on for its chat (a thread under it, a later turn): the chat is not done. */
+  readonly chatBusy?: true;
   readonly text?: string;
   readonly hasPendingQuestion: boolean;
   readonly pendingApproval?: PendingApproval;
@@ -90,4 +96,8 @@ export interface ChatControl {
   answerQuestion(agentId: string, questionId: string, answers: Readonly<Record<string, string>>): boolean;
   /** Refuses (invalid_request) a model the runtime doesn't list. Runtime left out: your default agent's. `at`: the chat it's for, or the project a new one is for. */
   checkPick(pick: AgentPick, runtime?: string, at?: { readonly chatId?: string | undefined; readonly project?: string | undefined }): Promise<void>;
+  /** Refuses (invalid_request) an agent that is not installed or not signed in here, before anything is made. */
+  checkReady?(runtime: string): Promise<void>;
+  /** Makes a run's place (a task's worktree) only under the agent's cap of runs at once, and holds it until the run is in. */
+  withRoom?<T>(by: AgentId, make: () => Promise<T>): Promise<T>;
 }

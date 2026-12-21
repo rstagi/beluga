@@ -20,6 +20,8 @@ import { ResizeHandle } from './ResizeHandle.js';
 import { useSplit } from './use-split.js';
 import { NextFileRow, ScratchEmpty, ScratchSkeleton } from './ScratchSkeleton.js';
 import { type ScratchEntry, type ScratchKind, type ScratchSort, type ScratchTotal, type ScratchView, atEnd, fileKind, followed, foldersWithFiles, isFresh, isViewable, scratchBytes, scratchCount, scratchPlace, scratchState, sortScratch, splitSent, timeAgo, viewTotal } from './scratch-model.js';
+import { ThreadChips, useScratchChannel, useScratchThreads } from './ScratchThreads.js';
+import { ALL, mergeScratch, pickedThread } from './scratch-threads.js';
 import s from './panel.module.css';
 import k from './scratch.module.css';
 import { everyWhileShown } from '../../lib/window-active.js';
@@ -261,7 +263,159 @@ function useWorking(of: ScratchOf): boolean {
   });
 }
 
+/**
+ * The tab: one folder, and (when the chat has threads, BLG-1688) a row above it to show a thread's
+ * folder instead, or All of them in one list. All stays picked for the next chat with threads; another
+ * chat opened starts again on its own folder otherwise (the tab is keyed by it).
+ */
 export function ScratchTab({ of }: { of: ScratchOf }) {
+  const threads = useScratchThreads(useScratchChannel(of));
+  const all = usePrefs().scratchAll;
+  const [picked, setPicked] = useState<string | undefined>(all ? ALL : undefined);
+  const thread = pickedThread(threads, picked);
+  if (!threads.length) return <ScratchFolder of={of} />;
+  const dot = (id: string | undefined) => <FreshDot of={id ? { wsId: id } : of} />;
+  const pick = (id: string | undefined): void => {
+    setPicked(id);
+    if ((id === ALL) !== all) setPrefs({ scratchAll: id === ALL });
+  };
+  const folders = [{ of, label: 'This chat' }, ...threads.map((t) => ({ of: { wsId: t.id }, label: t.title }))];
+  return (
+    <div className={k.withThreads}>
+      <ThreadChips threads={threads} current={thread} onPick={pick} dot={dot} />
+      {thread === ALL ? <AllScratch folders={folders} /> : <ScratchFolder key={thread ?? ''} of={thread ? { wsId: thread } : of} />}
+    </div>
+  );
+}
+
+/** A folder All lists, and the name its rows carry. */
+interface Folder {
+  readonly of: ScratchOf;
+  readonly label: string;
+}
+
+/** Each folder's files, looked at together every moment while the window is in front (undefined: not looked yet). */
+function useScratchMany(folders: readonly Folder[]): readonly (Listing | null)[] | undefined {
+  const api = useApi();
+  const [lists, setLists] = useState<readonly (Listing | null)[]>();
+  const key = folders.map((f) => keyOf(f.of)).join('|');
+  useEffect(() => {
+    let alive = true;
+    let sig: string | undefined;
+    setLists(undefined);
+    const look = oneAtATime(() => {
+      if (document.visibilityState !== 'visible') return;
+      return Promise.all(folders.map((f) => lookIn(api, f.of).then((res) => res ?? null, () => null))).then((next) => {
+        if (!alive) return;
+        const nextSig = next.map((l) => (l ? `${l.dir}\n${l.files.map((f) => `${f.path}:${f.mtime}:${f.size}`).join('|')}` : 'none')).join('\n\n');
+        if (nextSig === sig) return;
+        sig = nextSig;
+        setLists(next);
+      });
+    });
+    look();
+    const stop = everyWhileShown(look, POLL_MS);
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, [key]);
+  return lists;
+}
+
+/**
+ * All: what the chat's agent and each thread's saved, in one list, newest first. Each row says whose
+ * folder it is in; the preview follows the newest file until you pick one, as a folder's does.
+ */
+function AllScratch({ folders }: { folders: readonly Folder[] }) {
+  const lists = useScratchMany(folders);
+  const now = useNow();
+  const working = useApp((st) => folders.some((f) => !isMac(f.of) && signalOf(st, `ws:${f.of.wsId}`, f.of.wsId).working));
+  const [picked, setPicked] = useState<string>();
+  const [closed, setClosed] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const rows = useMemo(() => mergeScratch(lists ?? [], (path) => !isSentPath(path)), [lists]);
+  const shownKey = closed ? undefined : picked && rows.some((r) => r.key === picked) ? picked : rows[0]?.key;
+  const shown = rows.find((r) => r.key === shownKey);
+  const stack = useSplit(Boolean(shown));
+  useEffect(() => {
+    if (!picked) listRef.current?.scrollTo({ top: 0 });
+  }, [picked, rows[0]?.key, rows[0]?.file.mtime]);
+  useEffect(() => {
+    const el = listRef.current;
+    const row = picked ? el?.querySelector<HTMLElement>('[aria-selected="true"]') : null;
+    if (el && row) keepInSight(el, row);
+  }, [shownKey]);
+  const pick = (key: string): void => {
+    setClosed(false);
+    setPicked(key);
+  };
+  const onKey = (e: KeyboardEvent): void => {
+    const i = rows.findIndex((r) => r.key === shownKey);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
+      if (next) pick(next.key);
+    } else if (e.key === 'Escape' && shownKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      setClosed(true);
+    }
+  };
+  if (!lists) return <ScratchSkeleton />;
+  const bytes = rows.reduce((n, r) => n + r.file.size, 0);
+  const from = new Set(rows.map((r) => r.from)).size;
+  const shownList = shown ? lists[shown.from] : undefined;
+  return (
+    <div ref={stack.ref} className={cx(s.stack, stack.side && s.stackSide)}>
+      <div className={s.top} style={stack.listStyle}>
+        <div className={s.summary}>
+          <div className={s.summaryRow}>
+            <span className={s.summaryTitle}>{scratchCount(rows.length)}</span>
+            <span className={s.dim}>{formatBytes(bytes)}</span>
+            <span className={s.dim}>{`from ${from} of ${folders.length} folders`}</span>
+          </div>
+        </div>
+        {working ? <NextFileRow /> : null}
+        {!rows.length && !working ? <p className={k.viewEmpty}>Nothing saved yet, here or in its threads. Screenshots, logs and notes the agents save show up here.</p> : null}
+        <div ref={listRef} className={s.list} role="listbox" aria-label="Scratch files from this chat and its threads" tabIndex={0} onKeyDown={onKey}>
+          {rows.map((r) => {
+            const { dir, name } = scratchPlace(r.file.path, SHOWN_SCRATCH_DIRS);
+            const fresh = isFresh(r.file.mtime, Math.max(now, Date.now()));
+            return (
+              <div key={r.key} role="option" aria-selected={r.key === shownKey} className={cx(s.row, r.key === shownKey && s.rowOn, fresh && k.arrived)} title={`${folders[r.from]!.label}: ${r.file.path}`} onClick={() => pick(r.key)}>
+                <Icon name={ICONS[fileKind(r.file.path)]} size={13} className={s.fileIcon} />
+                <span className={s.rowName}>
+                  {name}
+                  {dir ? <span className={s.rowDir}>{dir}</span> : null}
+                </span>
+                <span className={k.folder}>{folders[r.from]!.label}</span>
+                {fresh ? <span className={s.freshDot} aria-label="new" /> : null}
+                <span className={s.size}>{r.file.size < 1024 ? `${r.file.size} B` : formatBytes(r.file.size)}</span>
+                <span className={s.ago}>{timeAgo(r.file.mtime, Math.max(now, Date.now()))}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {shown && shownList ? (
+        <>
+          <ResizeHandle label="Resize the list" {...stack.handle} />
+          <Preview of={folders[shown.from]!.of} file={shown.file} list={shownList} onClose={() => setClosed(true)} />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/** A folder's dot while something just landed in it. */
+function FreshDot({ of }: { of: ScratchOf }) {
+  const newest = useScratchNewest(of);
+  const now = useNow();
+  return newest && isFresh(newest, Math.max(now, Date.now())) ? <span className={k.chipDot} aria-label="new" /> : null;
+}
+
+function ScratchFolder({ of }: { of: ScratchOf }) {
   const { client } = useBeluga();
   const revealFolder = useRevealLabel('Folder');
   const prefs = usePrefs();

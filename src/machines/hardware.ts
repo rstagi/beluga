@@ -22,7 +22,7 @@ export const realHardwareReaders: HardwareReaders = {
   platform: process.platform,
   run: (cmd, args) => {
     try {
-      return execFileSync(cmd, [...args], { encoding: 'utf8', timeout: 3_000, stdio: ['ignore', 'pipe', 'ignore'] });
+      return execFileSync(cmd, [...args], { encoding: 'utf8', timeout: 3_000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     } catch {
       return undefined;
     }

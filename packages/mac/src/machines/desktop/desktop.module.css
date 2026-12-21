@@ -1,0 +1,51 @@
+/* A computer's desktop (BLG-1535): a quiet bar over the picture, which fills the rest. */
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--surface-1);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 0.5px solid var(--hairline);
+  background: var(--surface-1);
+}
+
+.who {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-size: 0.82rem;
+}
+
+.link {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--warn-soft, var(--surface-2));
+  color: var(--text-2);
+  font-size: 0.76rem;
+}
+.linkLost {
+  background: var(--surface-2);
+}
+
+.screen {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface-2);
+  outline: none;
+}
+.screenWaiting {
+  opacity: 0.6;
+}

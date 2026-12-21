@@ -50,6 +50,8 @@ export interface ExternalServiceOptions {
   readonly tools?: readonly ExternalToolDef[];
   /** Ends what this agent has going (adapters/stop.ts). True when there was any. */
   readonly stopWork?: (grantId: string) => boolean;
+  /** Beluga is still loading its projects: what a tool would find is not there yet. */
+  readonly starting?: () => boolean;
 }
 
 export interface ExternalStatus {
@@ -137,6 +139,7 @@ export class ExternalService {
     if (spec.remote) throw new Error('A local token is for this computer, and a remote agent signs in with a pairing code.');
     const agent = cleanAgentName(name);
     const answer = await (this.opts.ask ?? (async () => 'no' as const))(`A program on ${THIS_COMPUTER} wants a Beluga token for ${agent}`, `As an external agent, level ${spec.level}. Say no if you didn't just ask for this.`, true);
+    if (answer === 'full') throw new Error('Too many cards wait for an answer in Beluga already: answer those, then try again.');
     if (answer === 'no') throw new Error(`Declined on ${THE_COMPUTER}`);
     const now = (this.opts.now ?? Date.now)();
     return this.grants.create({ name: agent, clientId: 'local-token', redirectHost: 'localhost', route: 'local', level: spec.level, projects: spec.projects, ...(spec.chats ? { chats: spec.chats } : {}), expiresAt: now + SIGN_IN_MS });
@@ -144,7 +147,10 @@ export class ExternalService {
 
   /** Ends a grant at once: its next call gets 401 and its work stops. False when there is no such grant. */
   revoke(id: string): boolean {
-    return this.grants.revoke(id);
+    const grant = this.grants.list().find((g) => g.id === id);
+    const done = this.grants.revoke(id);
+    if (done && grant) this.auditOwner(grant, 'revoked', 'Its owner revoked its grant: its work stopped and its next call is refused.');
+    return done;
   }
 
   /** Lifts a suspension. The count of denials starts over. False when there is no such grant. */
@@ -158,6 +164,8 @@ export class ExternalService {
     const stopped = this.opts.stopWork?.(id) ?? false;
     // After the stop, so that a card it ended counts as something going.
     this.forgetAnswers(id);
+    const grant = stopped ? this.grants.list().find((g) => g.id === id) : undefined;
+    if (grant) this.auditOwner(grant, 'stopped', 'Its owner stopped what it had going. Its grant stays.');
     return stopped;
   }
 
@@ -166,9 +174,12 @@ export class ExternalService {
     return this.grants.list().filter((g) => this.stopAgent(g.id)).length;
   }
 
-  /** While paused the listener refuses every agent. Their grants stay. It survives a restart. */
+  /** While paused the listener refuses every agent, and what they had going stops. Their grants stay. It survives a restart. */
   setPaused(paused: boolean): ExternalStatus {
     writeExternalConfig({ paused }, this.opts.configFile);
+    // A run an agent started works on with its tools while paused: a pause is a brake, so it ends too.
+    if (paused) this.stopAll();
+    this.audit.append({ agent: 'every agent', tool: paused ? 'paused' : 'unpaused', class: 'stop_own', target: '', decision: paused ? 'deny' : 'allow', decidedBy: 'person', result: 'ok', durationMs: 0, args: {}, summary: paused ? 'Its owner paused all external agents.' : 'Its owner let external agents in again.' });
     return this.status();
   }
 
@@ -247,11 +258,8 @@ export class ExternalService {
       port: this.opts.port ?? externalPort(),
       host: this.opts.listenHost ?? externalHost(),
       remoteOrigins: () => this.reach.origins(),
-      authenticate: (token, audience) => {
-        // The lookup is a hash and a map read. The paused flag is a file read, only for a token that holds.
-        const grant = this.grants.lookup(token, audience);
-        return grant && !this.paused() ? grant : undefined;
-      },
+      // A paused agent's token still holds: admit() turns it away with `paused`, so its client does not sign in again.
+      authenticate: (token, audience) => this.grants.lookup(token, audience),
       admit: (grant, inFlight) => this.admit(grant, inFlight),
       admitVisitor: (visitor) => this.admitVisitor(visitor),
       refusal: (token, audience) => (!this.paused() && this.grants.heldElsewhere(token, audience) ? OTHER_ADDRESS : undefined),
@@ -263,6 +271,7 @@ export class ExternalService {
           now: this.opts.now ?? Date.now,
           always: this.always,
           cards: this.cards,
+          ...(this.opts.starting ? { starting: this.opts.starting } : {}),
           ...(this.opts.cardWaitMs !== undefined ? { cardWaitMs: this.opts.cardWaitMs } : {}),
           ...(this.opts.cardKeepMs !== undefined ? { cardKeepMs: this.opts.cardKeepMs } : {}),
           live: (id) => {
@@ -291,6 +300,8 @@ export class ExternalService {
   }
 
   private admit(grant: Grant, inFlight: number): Turned | undefined {
+    // A file read, only for a token that holds.
+    if (this.paused()) return { status: 403, error: 'paused', message: 'Its owner paused all external agents in Beluga. The grant is kept: try again later.' };
     if (grant.suspendedAt !== undefined) return { status: 403, error: 'grant_suspended', message: 'This agent is suspended after repeated refusals. Its owner can resume it in Beluga.' };
     const limits = LIMITS[grant.route];
     if (this.requests.take(grant.id, limits.perMinute) && inFlight < limits.inFlight) return undefined;
@@ -328,6 +339,11 @@ export class ExternalService {
     if (last !== undefined && now - last < windowMs) return;
     this.visitorRefusalAudited.set(kind, now);
     this.audit.append({ agent: 'visitor', tool: kind, class: 'read', target: '', decision: 'deny', decidedBy: 'rule', result: 'rate_limited', durationMs: 0, args: {}, summary });
+  }
+
+  /** What its owner did to an agent: in the same log as what the agent did. */
+  private auditOwner(grant: Grant, tool: 'stopped' | 'revoked', summary: string): void {
+    this.audit.append({ agent: grant.name, agentId: grant.id, tool, class: 'stop_own', target: '', decision: 'deny', decidedBy: 'person', result: 'ok', durationMs: 0, args: {}, summary });
   }
 
   private auditRefusal(grant: Grant, result: 'rate_limited' | 'grant_suspended', summary: string): void {

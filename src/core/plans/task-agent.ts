@@ -1,5 +1,6 @@
 import type { AgentRef } from '../../protocol.js';
 import { agentName } from '../../shared/agent-label.js';
+import { type PlanBody, milestoneAgent, milestoneOfTask } from './model.js';
 
 /**
  * The agent a plan's task card names, with its model (Mac: packages/mac/src/plans/TaskAgentChip.tsx).
@@ -15,11 +16,14 @@ export interface TaskAgentState {
   readonly prefs: { readonly projectAgents?: Readonly<Record<string, AgentRef>> };
 }
 
+/** A plan as it's read here: its builder, and its milestones (each may have its own, BLG-1558). */
+type SeenPlan = { readonly agent?: AgentRef; readonly body?: PlanBody; readonly draft?: PlanBody };
+
 /** A plan's task as it's read here: the repo it runs in, and who it's given to. */
 interface SeenTask {
   readonly worktree?: string;
   readonly forYou?: boolean;
-  readonly task?: { readonly project?: string };
+  readonly task?: { readonly id?: string; readonly project?: string };
   readonly issue?: { readonly agent?: AgentRef; readonly projectId?: string };
 }
 
@@ -36,11 +40,11 @@ export const workspaceAgent = (w: SeenWorkspace | undefined): AgentRef | undefin
 /**
  * Who a task card names. At work: its worktree's agent now (changing it in that conversation shows
  * here). Not yet: the agent it will start on, in the order `PlanPilot` starts it (: the task's own, else
- * the plan's builder), else its project's agent; none of those: nothing (your default). A task that's
+ * its milestone's builder (BLG-1558), else the plan's), else its project's agent; none of those: nothing (your default). A task that's
  * yours to do (`forYou`) names no agent. Without `plan` (the canvas), only one at work shows.
  */
 export function taskAgentSeen(
-  plan: { readonly agent?: AgentRef } | undefined,
+  plan: SeenPlan | undefined,
   t: SeenTask,
   st: TaskAgentState,
 ): TaskAgentSeen {
@@ -55,7 +59,8 @@ export function taskAgentSeen(
   if (!plan) return { ran: false };
   const at = t.issue?.projectId ?? t.task?.project;
   const project = at && st.projects.find((p) => p.id === at)?.name;
-  const own = t.issue?.agent ?? plan.agent ?? (project ? st.prefs.projectAgents?.[project] : undefined);
+  const builder = milestoneAgent(plan, t.task?.id ? milestoneOfTask(plan.body ?? plan.draft, t.task.id) : undefined);
+  const own = t.issue?.agent ?? builder ?? (project ? st.prefs.projectAgents?.[project] : undefined);
   return { ...(own ? { agent: own } : {}), ran: false };
 }
 
@@ -73,7 +78,7 @@ const sameAgent = (a: AgentRef | undefined, b: AgentRef | undefined): boolean =>
  * and they all say theirs. Tasks that are yours don't count.
  */
 export function planAgentsQuiet(
-  plan: { readonly agent?: AgentRef; readonly home?: string },
+  plan: SeenPlan & { readonly home?: string },
   tasks: Iterable<SeenTask>,
   st: TaskAgentState,
 ): boolean {

@@ -9,6 +9,7 @@ import { copyText } from '../lib/copy.js';
 import { openSheet } from '../lib/sheets.js';
 import { type ChatPlace, chatPlaceOf, runsFolderOf } from './sentinel-model.js';
 import { openFolderThere } from '../lib/remote-open.js';
+import type { RunsWith } from '@beluga/shared/factory.js';
 
 /** What Sentinel's screens share: the slice, and acting on sentinels with errors as toasts. */
 
@@ -41,7 +42,8 @@ export function useSentinelActions() {
       api: api.sentinel,
       act,
       /** The model's types are readonly; the API's (from zod) aren't: the same shape. */
-      create: (draft: SentinelDraft): Promise<Sentinel> => api.sentinel.create(draft as Args<'sentinel.create'>[0]),
+      /** `runsWith`: on a factory, what its runs run with there (BLG-1572). */
+      create: (draft: SentinelDraft, runsWith?: RunsWith): Promise<Sentinel> => (runsWith ? api.sentinel.create(draft as Args<'sentinel.create'>[0], runsWith) : api.sentinel.create(draft as Args<'sentinel.create'>[0])),
       update: (id: string, patch: SentinelPatch): Promise<Sentinel> => api.sentinel.update(id, patch as Args<'sentinel.update'>[1]),
       openList: (projectId?: string): void => go({ kind: 'sentinel', ...(projectId ? { projectId } : {}) }),
       open: (id: string): void => go({ kind: 'sentinel_page', id }),

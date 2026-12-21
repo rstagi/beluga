@@ -116,15 +116,70 @@ describe('worktree lifecycle', () => {
     expect(sh(repo, 'log', '-1', '--format=%B').trim()).toBe('Add one\n\nWhy it matters');
   });
 
-  it('refuses to merge into a dirty main folder and aborts conflicts cleanly', async () => {
+  it('merges around the main folder’s own changes and keeps them', async () => {
+    const lines = (first: string, last: string) => `${first}\n2\n3\n4\n5\n6\n7\n${last}\n`;
+    commitIn(repo, 'a.txt', lines('1', '8'), 'a');
+    sh(repo, 'push', 'origin', 'main');
+    await mgr.refresh();
+    const ws = await mgr.createWorktree(repos()[0]!.id, 'around');
+    commitIn(ws.path, 'a.txt', lines('1', 'eight'), 'end of a');
+    commitIn(ws.path, 'b.txt', 'b\n', 'b');
+    // The main folder: another file staged, other lines of the same file, a new file.
+    writeFileSync(path.join(repo, 'README.md'), '# mine\n');
+    sh(repo, 'add', 'README.md');
+    writeFileSync(path.join(repo, 'a.txt'), lines('one', '8'));
+    writeFileSync(path.join(repo, 'new.txt'), 'n\n');
+    await mgr.refresh();
+    expect(await mgr.merge(ws.id)).toEqual({ ok: true });
+    // Squashed (BLG-1234): one commit on main, with only the worktree's work in it.
+    expect(sh(repo, 'log', '-1', '--format=%P').trim().split(' ')).toHaveLength(1);
+    expect(sh(repo, 'show', '--format=', '--name-only', 'HEAD').trim().split('\n').sort()).toEqual(['a.txt', 'b.txt']);
+    expect(readFileSync(path.join(repo, 'a.txt'), 'utf8')).toBe(lines('one', 'eight'));
+    expect(readFileSync(path.join(repo, 'b.txt'), 'utf8')).toBe('b\n');
+    expect(readFileSync(path.join(repo, 'README.md'), 'utf8')).toBe('# mine\n');
+    expect(readFileSync(path.join(repo, 'new.txt'), 'utf8')).toBe('n\n');
+    expect(sh(repo, 'stash', 'list')).toBe('');
+  });
+
+  it('merges nothing when the main folder’s changes clash, leaving them as they were, and aborts conflicts cleanly', async () => {
     const ws = await mgr.createWorktree(repos()[0]!.id, 'conflict');
     commitIn(ws.path, 'README.md', 'theirs\n', 'theirs');
+    commitIn(ws.path, 'other.txt', 'o\n', 'other');
     writeFileSync(path.join(repo, 'README.md'), 'dirty\n');
+    writeFileSync(path.join(repo, 'staged.txt'), 's\n');
+    sh(repo, 'add', 'staged.txt');
+    writeFileSync(path.join(repo, 'loose.txt'), 'l\n');
+    const head = sh(repo, 'rev-parse', 'HEAD');
+    const status = sh(repo, 'status', '--porcelain');
     await mgr.refresh();
     expect(await mgr.merge(ws.id)).toEqual({ ok: false, reason: 'dirty', files: ['README.md'] });
+    expect(sh(repo, 'rev-parse', 'HEAD')).toBe(head);
+    expect(sh(repo, 'status', '--porcelain')).toBe(status);
+    expect(readFileSync(path.join(repo, 'README.md'), 'utf8')).toBe('dirty\n');
+    expect(existsSync(path.join(repo, 'other.txt'))).toBe(false);
+    expect(sh(repo, 'stash', 'list')).toBe('');
+    sh(repo, 'reset', '-q', '--hard');
+    rmSync(path.join(repo, 'loose.txt'), { force: true });
+    rmSync(path.join(repo, 'staged.txt'), { force: true });
     commitIn(repo, 'README.md', 'ours\n', 'ours');
     expect(await mgr.merge(ws.id)).toEqual({ ok: false, reason: 'conflict', files: ['README.md'] });
     expect(sh(repo, 'status', '--porcelain')).toBe(''); // merge was aborted
+  });
+
+  it('a forced merge commits the worktree\'s leftovers and goes past the main folder\'s own changes, keeping them', async () => {
+    const ws = await mgr.createWorktree(repos()[0]!.id, 'forced');
+    writeFileSync(path.join(ws.path, 'new.txt'), 'left uncommitted\n');
+    writeFileSync(path.join(repo, 'README.md'), 'mine, not committed\n');
+    await mgr.refresh();
+    expect(await mgr.merge(ws.id, undefined, true)).toEqual({ ok: true });
+    expect(readFileSync(path.join(repo, 'new.txt'), 'utf8')).toBe('left uncommitted\n');
+    expect(readFileSync(path.join(repo, 'README.md'), 'utf8')).toBe('mine, not committed\n');
+    // A change the merge would overwrite stops it as dirty, with only that file (its agent takes it from there, B2-71), and nothing of yours is lost.
+    const two = await mgr.createWorktree(repos()[0]!.id, 'forced-2');
+    commitIn(two.path, 'README.md', 'theirs\n', 'theirs');
+    await mgr.refresh();
+    expect(await mgr.merge(two.id, undefined, true)).toEqual({ ok: false, reason: 'dirty', files: ['README.md'] });
+    expect(readFileSync(path.join(repo, 'README.md'), 'utf8')).toBe('mine, not committed\n');
   });
 
   it('forks with history, archives, restores and deletes', async () => {
@@ -549,6 +604,8 @@ describe('helpers', () => {
   it.skipIf(process.platform === 'win32')('slugs names and parses worktree lists', () => {
     expect(slug('  Fix: Auth / Login!! ')).toBe('fix-auth-login');
     expect(slug('!!!')).toBe('workspace');
+    // Letters of another language keep their place (B2-102): "çatal" was "atal".
+    expect(slug('Çatal deneme: IĞDIR İşi')).toBe('catal-deneme-igdir-isi');
     expect(parseWorktreeList('worktree /a\nHEAD 1\nbranch refs/heads/main\n\nworktree /b\nHEAD 2\ndetached\n')).toEqual([
       { path: '/a', head: '1', branch: 'main', detached: false, bare: false },
       { path: '/b', head: '2', branch: undefined, detached: true, bare: false },

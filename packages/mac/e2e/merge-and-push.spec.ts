@@ -48,7 +48,7 @@ async function open(page: Page, project: string, name: string): Promise<void> {
 }
 
 async function theme(page: Page, name: 'Dark' | 'Light'): Promise<void> {
-  await page.keyboard.press('Meta+,');
+  await page.keyboard.press('ControlOrMeta+,');
   await page.getByRole('button', { name: 'Appearance' }).click();
   await pick(page, 'Appearance', name);
   await expect(page.locator('html')).toHaveAttribute('data-theme', name.toLowerCase());
@@ -125,7 +125,7 @@ test('Squash, Merge and Push asks first, then main is on origin', async ({ page 
   await expect(mainStep(page)).toHaveAttribute('data-branch-step', 'merge_push');
 
   // The same choice in Settings › Workspaces.
-  await page.keyboard.press('Meta+,');
+  await page.keyboard.press('ControlOrMeta+,');
   await page.getByRole('button', { name: 'Workspaces' }).click();
   const row = page.getByLabel('Main button').first();
   await row.scrollIntoViewIfNeeded();

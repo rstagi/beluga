@@ -21,6 +21,8 @@ export interface MacUi extends UiState {
   readonly palette: boolean;
   /** What ⌘K's field starts with (the sidebar's field opened it with its text). */
   readonly paletteQuery?: string;
+  /** ⌘K picks a chat to open beside the one on screen (BLG-1498): its chats open in a pane of their own. */
+  readonly paletteBeside?: boolean;
   /** The Add Project sheet is open ('new': on Start new, to make a new project). */
   readonly addProject?: boolean | 'new' | 'clone';
   /**
@@ -31,6 +33,8 @@ export interface MacUi extends UiState {
   /** The notification centre (the bell in the toolbar) is open. */
   readonly notices: boolean;
   readonly settings?: SettingsPane;
+  /** A row of that pane to land on as Settings opens (its label), e.g. a notice's own switch. */
+  readonly settingAt?: string;
   /** A sheet asking for one line of text (a name for a new group…). */
   readonly ask?: { readonly title: string; readonly placeholder: string; readonly onSubmit: (text: string) => void };
   /** Who the next message is for (a chip in the composer): a person, their Claude, or yours. */
@@ -145,6 +149,17 @@ export function BelugaProvider({ client, children }: { client: SocketClient; chi
 export function MachineProvider({ machine, client, ui, children }: { machine: string; client: SocketClient; ui: UiStore; children: ReactNode }) {
   const home = useBeluga().home;
   const value = useMemo(() => ({ client, ui, machine, home }), [client, ui, machine, home]);
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/**
+ * One of the chats side by side (BLG-1498): the views inside draw with the pane's client (this
+ * Mac's, its page the pane's chat) and the pane's own UI state (its message box, its menus).
+ */
+export function SplitPaneProvider({ client, ui, through, children }: { client: SocketClient; ui: UiStore; through?: boolean; children: ReactNode }) {
+  const outer = useBeluga();
+  // `through`: the chat alone on screen, drawn as a pane (SplitView.tsx), is the window's own.
+  const value = useMemo(() => (through ? outer : { client, ui, home: outer.home }), [through, outer, client, ui]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

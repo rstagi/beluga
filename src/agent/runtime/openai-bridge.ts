@@ -10,7 +10,9 @@
  * has a route of its own (an unguessable path), so a run's requests go to its endpoint only.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { openaiUrl } from '../../shared/local-endpoints.js';
 import { StreamTranslator, anthropicError, fromOpenAIResponse, roughTokens, sseLines, toOpenAIRequest, upstreamMessage } from './openai-format.js';
@@ -76,6 +78,32 @@ export class OpenAIBridge {
     return this.port;
   }
 
+  /** An OpenAI-format request as it is, to `url`, its answer streamed back as it comes. */
+  private async passThrough(req: http.IncomingMessage, res: http.ServerResponse, url: string, key: string | undefined, fail: (status: number, message: string) => void): Promise<void> {
+    const abort = new AbortController();
+    res.on('close', () => abort.abort());
+    let up: Response;
+    try {
+      const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readBody(req);
+      up = await (this.deps.fetch ?? fetch)(url, {
+        method: req.method ?? 'GET',
+        headers: { ...(req.headers['content-type'] ? { 'content-type': req.headers['content-type'] } : {}), ...(req.headers.accept ? { accept: req.headers.accept } : {}), ...(key ? { authorization: `Bearer ${key}` } : {}) },
+        ...(body !== undefined ? { body } : {}),
+        signal: abort.signal,
+      });
+    } catch (err) {
+      if (abort.signal.aborted) return void res.end();
+      return fail(502, `The endpoint didn't answer: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    res.writeHead(up.status, { 'content-type': up.headers.get('content-type') ?? 'application/json', ...(/event-stream/.test(up.headers.get('content-type') ?? '') ? { 'cache-control': 'no-cache' } : {}) });
+    try {
+      for await (const piece of (up.body ?? []) as unknown as AsyncIterable<Uint8Array>) res.write(piece);
+    } catch {
+      // Stopped mid-answer: what came is what there is.
+    }
+    res.end();
+  }
+
   private authorized(req: http.IncomingMessage): boolean {
     const header = req.headers['x-api-key'] ?? req.headers.authorization?.replace(/^Bearer\s+/i, '');
     const given = Buffer.from(typeof header === 'string' ? header : '');
@@ -89,6 +117,14 @@ export class OpenAIBridge {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(anthropicError(status, message)));
     };
+    // Codex and OpenCode speak OpenAI's format themselves (BLG-1533): passed through as it is, with the endpoint's key put on here.
+    const through = /^\/r\/([0-9a-f]{24})\/o\/([A-Za-z0-9/_.-]+)(\?.*)?$/.exec(req.url ?? '');
+    if (through) {
+      const to = this.routes.get(through[1]!);
+      if (!this.authorized(req)) return fail(401, 'Not this bridge’s token');
+      if (!to || through[2]!.split('/').includes('..')) return fail(404, 'No such route');
+      return this.passThrough(req, res, openaiUrl(to.baseUrl, through[2]!.replace(/^v1\//, '')) + (through[3] ?? ''), to.key, fail);
+    }
     const m = /^\/r\/([0-9a-f]{24})(\/v1\/messages(?:\/count_tokens)?)(?:\?.*)?$/.exec(req.url ?? '');
     const target = m ? this.routes.get(m[1]!) : undefined;
     if (!this.authorized(req)) return fail(401, 'Not this bridge’s token');
@@ -105,12 +141,14 @@ export class OpenAIBridge {
     }
     const abort = new AbortController();
     res.on('close', () => abort.abort());
+    const sent = JSON.stringify(toOpenAIRequest(body));
+    dump(sent);
     let up: Response;
     try {
       up = await (this.deps.fetch ?? fetch)(openaiUrl(target.baseUrl, 'chat/completions'), {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: body.stream ? 'text/event-stream' : 'application/json', ...(target.key ? { authorization: `Bearer ${target.key}` } : {}) },
-        body: JSON.stringify(toOpenAIRequest(body)),
+        body: sent,
         signal: abort.signal,
       });
     } catch (err) {
@@ -150,6 +188,23 @@ export class OpenAIBridge {
       if (abort.signal.aborted) return void res.end();
       res.end(`event: error\ndata: ${JSON.stringify(anthropicError(502, `The OpenAI-format endpoint stopped mid-answer: ${err instanceof Error ? err.message : String(err)}`))}\n\n`);
     }
+  }
+}
+
+let dumped = 0;
+
+/**
+ * BELUGA_BRIDGE_DUMP=<folder>: each translated request is saved there as it went (only you can read it),
+ * to see what an endpoint got: diff two of one conversation to find what broke its prefix cache. Off by default.
+ */
+function dump(sent: string): void {
+  const dir = process.env.BELUGA_BRIDGE_DUMP;
+  if (!dir) return;
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(dir, `${Date.now()}-${String(++dumped).padStart(4, '0')}.json`), sent, { mode: 0o600 });
+  } catch {
+    // A debugging aid: a folder it can't write to never stops a run.
   }
 }
 

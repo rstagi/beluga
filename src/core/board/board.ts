@@ -8,7 +8,7 @@ import { AgentRef } from '../../protocol.js';
 import { agentName } from '../../shared/agent-label.js';
 import type { Store } from '../store.js';
 import { type Criterion, unexplained } from './criteria.js';
-import { LABEL_COLORS, LABEL_ICONS, LABEL_NAME, type LabelColor, type LabelDef, type LabelIcon, MAX_CUSTOM_LABELS, cleanLabelName, inSet, labelsFor } from './labels.js';
+import { LABEL_COLORS, LABEL_ICONS, LABEL_NAME, type LabelColor, type LabelDef, type LabelIcon, MAX_CUSTOM_LABELS, PLAN_LABEL, cleanLabelName, hasPlanLabel, inSet, labelsFor } from './labels.js';
 import { dropKeptFile, dropProofFolder, keepProofFile, keepProofFiles, letGoProofFile } from './proof-files.js';
 import { landProof } from './moved.js';
 import {
@@ -37,6 +37,7 @@ import {
   MAX_PROJECT_CONTEXT,
   PRIORITIES,
   PRIORITY_INFO,
+  type LandState,
   type Priority,
   type Proof,
   SECTION_INFO,
@@ -65,6 +66,7 @@ import {
   renamedActors,
   worktreeOf,
 } from './model.js';
+import { THIS_COMPUTER } from '../../shared/assistant.js';
 
 /**
  * The board: tasks per project, kept in ~/.beluga/board.json (readable only by you) and mirrored
@@ -218,6 +220,7 @@ const SavedIssue = z
   })
   .passthrough();
 
+const STOPPED_STARTING = 'Beluga stopped before its worktree was ready. Start it again.';
 const short = (prefix: string): string => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 14)}`;
 const oneLine = (text: string, max: number): string => text.replace(/\s+/g, ' ').trim().slice(0, max);
 const cleanLabels = (labels: readonly string[]): string[] => [...new Set(labels.map((l) => oneLine(l, 32).toLowerCase()).filter(Boolean))].slice(0, MAX_LABELS);
@@ -447,6 +450,7 @@ export class Board {
       // It moved on (a person's choice, or every criterion settled): no longer held for its checks.
       if (issue.needsChecks) next.needsChecks = undefined;
       if (issue.mergedHeld) next.mergedHeld = undefined;
+      if (issue.unpushed) next.unpushed = undefined;
       // Moved back out of the work: the worktree that carried it no longer ships it (nor does its branch).
       if (issue.carriedBy && (patch.status === 'backlog' || patch.status === 'todo' || patch.status === 'canceled')) {
         next.carriedBy = undefined;
@@ -601,6 +605,11 @@ export class Board {
     return this.change(issue, { plan: link }, text ? [this.entry(by, 'plan', text)] : [], Boolean(text));
   }
 
+  /** An agent working a plan's task opened this one (B2-127): it's that task's proposal for the plan. */
+  setProposedBy(ref: string, from: IssuePlan, by: Actor, text: string): Issue {
+    return this.change(this.need(ref), { proposedBy: from }, [this.entry(by, 'plan', text)], true);
+  }
+
   /**
    * The agent (and model) that works the task from its next start (BLG-498); undefined: your
    * default agent. A worktree already working it keeps the agent it opened with.
@@ -658,6 +667,17 @@ export class Board {
   holdForChecks(ref: string): Issue {
     const issue = this.need(ref);
     return issue.needsChecks ? issue : this.change(issue, { needsChecks: true }, [], false);
+  }
+
+  /**
+   * How its own land went (B2-160; undefined: forget it). A change moves updatedAt, so outside
+   * watchers hear of it. A new reason to hold it is a line in its activity (B2-156).
+   */
+  setLand(ref: string, land: LandState | undefined): Issue {
+    const issue = this.need(ref);
+    if (JSON.stringify(issue.land) === JSON.stringify(land)) return issue;
+    const held = land?.state === 'held' && (issue.land?.state !== 'held' || issue.land.why !== land.why);
+    return this.change(issue, { land }, held ? [this.entry({ kind: 'beluga' }, 'note', `kept its work in its worktree, not landed yet: ${land.why}`)] : []);
   }
 
   /**
@@ -877,6 +897,29 @@ export class Board {
     return next === 'keep' ? settled : this.update(settled.id, { status: next }, by);
   }
 
+  /**
+   * An external start was accepted (B2-155): the task shows preparing until its agent starts. One at
+   * a time: a second start while one prepares is refused.
+   */
+  startPreparing(ref: string): Issue {
+    const issue = this.need(ref);
+    if (issue.starting?.state === 'preparing') throw new Error(`${issue.key} is being started already: its worktree is being made`);
+    return this.change(issue, { starting: { state: 'preparing', at: this.now() } }, [], false);
+  }
+
+  /** That start is over: its agent started, or it was refused (no why: nothing shows), or it failed (why, said on the task). */
+  startSettled(ref: string, why?: string): Issue {
+    const issue = this.need(ref);
+    if (why === undefined) return issue.starting ? this.change(issue, { starting: undefined }, [], false) : issue;
+    const text = oneLine(why, 500);
+    return this.change(issue, { starting: { state: 'failed', at: this.now(), why: text, reason: 'error' } }, [this.entry({ kind: 'beluga' }, 'worktree', `couldn’t start: ${text}`)]);
+  }
+
+  /** The worktree's branch was renamed (a Plastic task's, with the task): its tasks follow, so a plan merges it by its new name. */
+  worktreeBranch(workspaceId: string, branch: string): void {
+    for (const issue of this.issues) if (issue.worktrees.at(-1) === workspaceId && issue.branch && issue.branch !== branch) this.change(issue, { branch }, [], false);
+  }
+
   /** The worktree went away (archived or deleted) — or came back. */
   worktreeGone(workspaceId: string, gone: boolean, how: 'archived' | 'deleted' | 'restored'): void {
     for (const issue of this.issues) {
@@ -891,7 +934,8 @@ export class Board {
         continue;
       }
       // Merged into Plan: its work is in the plan's branch, so its worktree going away is expected.
-      const ask = gone && isOpen(issue.status) && issue.status !== 'in_plan';
+      // Merged here and waiting for the push (BLG-1391): nothing to ask, it goes Done once main is pushed.
+      const ask = gone && isOpen(issue.status) && issue.status !== 'in_plan' && !issue.unpushed;
       this.change(issue, { worktreeGone: ask || undefined, worktrees }, [note]);
     }
   }
@@ -970,6 +1014,17 @@ export class Board {
   }
 
   /**
+   * Its branch's work is on `upstream` with no pull request that merged it, and its worktree is gone:
+   * merged outside Beluga (a `git merge` and a push, BLG-1428). Done, as a merged pull request is.
+   */
+  branchOnOrigin(ref: string, upstream: string): Issue {
+    const issue = this.need(ref);
+    if (!isOpen(issue.status) || isArchived(issue)) return issue;
+    const done = this.mergedAndGone(issue, `its branch is on ${upstream} and its worktree is gone`);
+    return this.shipping(() => this.change(issue, { ...done.patch, unpushed: undefined }, [this.entry({ kind: 'beluga' }, 'worktree', `its branch was merged into ${upstream} outside Beluga`), ...done.notes]));
+  }
+
+  /**
    * Held after its merge (see landed) while its worktree is already gone: nothing can settle its
    * criteria now, so Done (BLG-1022). For tasks held before worktrees going away released them.
    */
@@ -980,13 +1035,49 @@ export class Board {
     return this.shipping(() => this.change(issue, done.patch, done.notes));
   }
 
-  /** The worktree was merged into the project's main folder here. */
-  worktreeMerged(workspaceId: string): void {
+  /** Its worktree's work went to a review (a Plastic code review): its tasks still being worked on move to In Review. */
+  worktreeInReview(workspaceId: string): void {
+    for (const issue of this.issues) {
+      if (!shipsWith(issue, workspaceId) || (issue.status !== 'in_progress' && issue.status !== 'todo')) continue;
+      this.change(issue, { status: 'in_review', rank: this.lastRank('in_review') }, [this.entry({ kind: 'beluga' }, 'status', `its work went to a code review: ${statusText(STATUS_INFO[issue.status].label, STATUS_INFO.in_review.label)}`)]);
+    }
+  }
+
+  /**
+   * The worktree was merged into the project's main folder here. `unpushed`: main isn't on its remote
+   * yet (BLG-1391), so the task waits In Review, with a line saying so, until it is (see reachedOrigin).
+   */
+  worktreeMerged(workspaceId: string, unpushed?: Issue['unpushed']): void {
+    const beluga: Actor = { kind: 'beluga' };
     for (const issue of this.issues) {
       if (!shipsWith(issue, workspaceId) || !isOpen(issue.status) || issue.mergedHeld) continue;
+      if (unpushed) {
+        const move = issue.status !== 'in_review';
+        const why = `merged into main on ${THIS_COMPUTER}, not pushed: it goes Done once ${unpushed.upstream} has it`;
+        const notes = [
+          ...(issue.unpushed ? [] : [this.entry(beluga, 'worktree', 'its worktree was merged into main')]),
+          this.entry(beluga, 'status', move ? `${why}: ${statusText(STATUS_INFO[issue.status].label, STATUS_INFO.in_review.label)}` : why),
+        ];
+        this.change(issue, { unpushed, ...(move ? { status: 'in_review' as const, rank: this.lastRank('in_review') } : {}) }, notes);
+        continue;
+      }
       const landed = this.landed(issue);
-      this.shipping(() => this.change(issue, landed.patch, [this.entry({ kind: 'beluga' }, 'worktree', 'its worktree was merged into main'), ...landed.notes]));
+      this.shipping(() => this.change(issue, landed.patch, [this.entry(beluga, 'worktree', 'its worktree was merged into main'), ...landed.notes]));
     }
+  }
+
+  /**
+   * Its merge kept on this computer is on the remote now (main pushed, by Beluga or by hand): Done, as
+   * a merge is (see landed). `gone`: its worktree is gone, so open criteria don't hold it (BLG-1022).
+   */
+  reachedOrigin(ref: string, gone = false): Issue {
+    const issue = this.need(ref);
+    if (!issue.unpushed) return issue;
+    // Closed or archived meanwhile: nothing moves, only the wait is let go.
+    if (!isOpen(issue.status) || isArchived(issue)) return this.change(issue, { unpushed: undefined }, [], false);
+    const why = `its merge is on ${issue.unpushed.upstream} now`;
+    const done = gone ? this.mergedAndGone(issue, `${why} and its worktree is gone`) : this.landed(issue);
+    return this.shipping(() => this.change(issue, { ...done.patch, unpushed: undefined }, [this.entry({ kind: 'beluga' }, 'worktree', why), ...done.notes]));
   }
 
   /**
@@ -999,12 +1090,12 @@ export class Board {
     const from = STATUS_INFO[issue.status].label;
     const open = unexplained(issue.brief.acceptance);
     if (!open.length) {
-      return { patch: { status: 'done', rank: this.lastRank('done'), needsChecks: undefined, mergedHeld: undefined }, notes: [this.entry(beluga, 'status', statusText(from, STATUS_INFO.done.label))] };
+      return { patch: { status: 'done', rank: this.lastRank('done'), needsChecks: undefined, mergedHeld: undefined, unpushed: undefined }, notes: [this.entry(beluga, 'status', statusText(from, STATUS_INFO.done.label))] };
     }
     const move = issue.status !== 'in_review';
     const why = `kept this out of Done: ${openWords(open)}`;
     return {
-      patch: { needsChecks: true, mergedHeld: true, ...(move ? { status: 'in_review' as const, rank: this.lastRank('in_review') } : {}) },
+      patch: { needsChecks: true, mergedHeld: true, unpushed: undefined, ...(move ? { status: 'in_review' as const, rank: this.lastRank('in_review') } : {}) },
       notes: [this.entry(beluga, 'status', move ? `${why}: ${statusText(from, STATUS_INFO.in_review.label)}` : why)],
     };
   }
@@ -1017,7 +1108,7 @@ export class Board {
     const open = unexplained(issue.brief.acceptance);
     const move = statusText(STATUS_INFO[issue.status].label, STATUS_INFO.done.label);
     return {
-      patch: { status: 'done', rank: this.lastRank('done'), needsChecks: undefined, mergedHeld: undefined, worktreeGone: undefined },
+      patch: { status: 'done', rank: this.lastRank('done'), needsChecks: undefined, mergedHeld: undefined, unpushed: undefined, worktreeGone: undefined },
       notes: [this.entry({ kind: 'beluga' }, 'status', open.length ? `${why}; ${openWords(open)}: ${move}` : move)],
     };
   }
@@ -1208,6 +1299,7 @@ export class Board {
   createLabel(projectId: string, input: { readonly name: string; readonly icon: LabelIcon; readonly color: LabelColor; readonly hint?: string }): LabelDef {
     const name = cleanLabelName(input.name);
     if (!LABEL_NAME.test(name)) throw new Error('A label is one or two short words (letters, digits and dashes)');
+    if (name === PLAN_LABEL.name) throw new Error('In Plan is Beluga’s own label, for tasks a plan made');
     if (labelsFor(this.state(), projectId).some((l) => l.name === name)) throw new Error(`There’s a label called ${name} already`);
     const project = this.projectFor(projectId);
     const own = project.labels ?? [];
@@ -1284,6 +1376,12 @@ export class Board {
       if (stage !== issue.stage) this.change(issue, { stage }, [], false);
     }
     return kept;
+  }
+
+  /** What a Plastic project's finished tasks do: merge into the branch they began from, or go to a Plastic code review. */
+  setFinish(projectId: string, finish: 'merge' | 'review'): void {
+    const { plasticFinish: _old, ...rest } = this.projectFor(projectId);
+    this.meta({ ...this.projects, [projectId]: finish === 'review' ? { ...rest, plasticFinish: 'review' } : rest });
   }
 
   // ------------------------------------------------------------------ boards (many to many with repos)
@@ -1421,13 +1519,15 @@ export class Board {
   /**
    * The labels a change may set: Claude (and a plan Claude wrote) only picks from the project's
    * set, keeping any the task had already; people pick from the set on screen, and sync brings
-   * the tracker's own.
+   * the tracker's own. In Plan is nobody's to set: a task a plan made has it from the start and
+   * keeps it, whatever the change says, and no other task gets it.
    */
   private allowedLabels(projectId: string, wanted: readonly string[], had: readonly string[], by: Actor, origin?: Issue['origin']): string[] {
-    const labels = cleanLabels(wanted);
-    if (by.kind !== 'claude' && origin !== 'plan' && origin !== 'claude') return labels;
+    const labels = cleanLabels(wanted.filter((l) => !hasPlanLabel([l]))).slice(0, MAX_LABELS - 1);
+    const plan = origin === 'plan' || hasPlanLabel(had) ? [PLAN_LABEL.name] : [];
+    if (by.kind !== 'claude' && origin !== 'plan' && origin !== 'claude') return [...labels, ...plan];
     const set = new Set([...labelsFor(this.state(), projectId).map((l) => l.name), ...had]);
-    return labels.filter((l) => set.has(l));
+    return [...labels.filter((l) => set.has(l)), ...plan];
   }
 
   private entry(by: Actor, kind: ActivityKind, text: string, body?: string, at = this.now(), assignee?: Assignee | null, change?: { readonly was: string; readonly now: string }): Activity {
@@ -1472,7 +1572,7 @@ export class Board {
     if (!step) return;
     // Its own work shipped (a merge made it Done): sub-tasks still open are later work, they don't reopen it.
     if (parent.status === 'done' && step.to !== 'done' && (this.merging || parent.pr?.state === 'MERGED')) return;
-    const patch = { status: step.to, rank: this.lastRank(step.to), needsChecks: undefined, mergedHeld: undefined, ...(step.to === 'done' ? { worktreeGone: undefined } : {}) };
+    const patch = { status: step.to, rank: this.lastRank(step.to), needsChecks: undefined, mergedHeld: undefined, unpushed: undefined, ...(step.to === 'done' ? { worktreeGone: undefined } : {}) };
     const now = STATUS_INFO[step.to].label;
     // Following its sub-tasks back and forth (In Progress, In Review, In Progress…) is one line, not
     // one per move (BLG-1306: an epic had 137): a move soon after the last one replaces it, and one
@@ -1504,7 +1604,7 @@ export class Board {
         // Shipped by its parent's merge with a criterion open: held In Review like its own merge (see landed).
         const held = this.merging > 0 && unexplained(kid.brief.acceptance).length > 0 ? this.landed(kid) : undefined;
         if (held) this.change(kid, { ...held.patch, worktreeGone: undefined }, held.notes);
-        else this.change(kid, { status: 'done', rank: this.lastRank('done'), needsChecks: undefined, mergedHeld: undefined, worktreeGone: undefined }, [this.entry(beluga, 'status', `done with its parent ${parent.key}: ${statusText(STATUS_INFO[kid.status].label, STATUS_INFO.done.label)}`)]);
+        else this.change(kid, { status: 'done', rank: this.lastRank('done'), needsChecks: undefined, mergedHeld: undefined, unpushed: undefined, worktreeGone: undefined }, [this.entry(beluga, 'status', `done with its parent ${parent.key}: ${statusText(STATUS_INFO[kid.status].label, STATUS_INFO.done.label)}`)]);
       }
     } finally {
       this.cascading--;
@@ -1563,7 +1663,11 @@ export class Board {
       if (!r.success) dropped.push(item);
       if (!r.success) return [];
       // A draft cut short by a restart: the first line stays the title.
-      const { drafting: _, ...issue } = r.data as unknown as Issue;
+      const { drafting: _, ...loaded } = r.data as unknown as Issue;
+      // A start cut short by a restart (B2-155): it failed, said on the task, not preparing forever.
+      const started = loaded.starting?.state === 'preparing' ? { ...loaded, starting: { state: 'failed' as const, at: loaded.starting.at, why: STOPPED_STARTING, reason: 'interrupted' as const } } : loaded;
+      // A plan's task from before the In Plan label has it from now on.
+      const issue = started.origin === 'plan' && !hasPlanLabel(started.labels) ? { ...started, labels: [...started.labels, PLAN_LABEL.name] } : started;
       return [(issue.assignee ? { ...issue, assignee: personOf(issue.assignee as AnyAssignee) } : issue) as Issue];
     });
     // Tasks that don't read any more are kept beside it, not lost.

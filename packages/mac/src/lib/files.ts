@@ -79,6 +79,14 @@ export async function openWithDefaultApp(client: SocketClient, path: string): Pr
   await client.api.local.openFolder(path);
 }
 
+/** Run a program of yours, as a double-click in Finder would (only ever after the Surface check asked). */
+export async function runProgram(client: SocketClient, path: string): Promise<void> {
+  if (webServed()) return downloadOrSay(client, path);
+  // On a computer's page nothing runs from here: as Open there (your editor, or shown in its folder).
+  if (await openThere(client, path, 'open')) return;
+  await client.api.local.openFolder(path);
+}
+
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /**

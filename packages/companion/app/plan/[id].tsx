@@ -29,6 +29,8 @@ const AUTONOMY = {
 type Autonomy = keyof typeof AUTONOMY;
 /** The header's words for a plan's state (the rest show as they come). */
 const STATE_LABEL: Record<string, string> = { running: 'Running', closed: 'Closed' };
+/** A task's state in words where the raw one reads badly (BLG-1511: “asking” is its agent waiting on your answer). */
+const TASK_WORDS: Record<string, string> = { running: 'in progress', asking: 'waiting for your answer', review: 'in review', idle: 'stopped', planned: 'in the plan' };
 /** 1.58 (BLG-981): Autopilot all the way, as the Mac's FULL_AUTOPILOT_INFO says it. */
 const FULL = { label: 'Full Autopilot', sub: 'Never waits for you: a stand-in agent answers', Icon: Bot } as const;
 /** 1.58 (BLG-982): the parts a plan's agents play, as the Mac's PLAN_ROLE_INFO says them. */
@@ -451,7 +453,7 @@ function Milestone({ m, last, i, draft, titles, after, picked }: { m: PlanView['
                     </View>
                     {t.mine ? <User color={color.info} size={13} /> : null}
                     <T v="caption" c={toneInk(tt)} style={{ fontWeight: "600" }}>
-                      {t.state}
+                      {TASK_WORDS[t.state] ?? t.state}
                     </T>
                     {t.topic ? <ChevronRight color={color.text3} size={15} /> : null}
                   </View>

@@ -21,6 +21,8 @@ const PATHS = {
   diff: 'M5 3v6 M2 6h6 M8.5 12.5h5.5 M11 2.5l-2 11',
   terminal: 'M2.5 3.5h11v9h-11z M4.5 6.5l2 1.5-2 1.5 M8 10h3',
   plus: 'M8 3.5v9 M3.5 8h9',
+  /** A factory: a sawtooth roof and a chimney (a computer a team works on together). */
+  factory: 'M2.5 13.5V7.5L6 9.5V7.5l3.5 2V3.5h3v10z M2.5 13.5h11 M5 11.5h1 M8 11.5h1',
   more: 'M4 8h.01 M8 8h.01 M12 8h.01',
   chevronRight: 'M6 4l4 4-4 4',
   arrowRight: 'M2.5 8h11 M9.5 4l4 4-4 4',
@@ -47,6 +49,7 @@ const PATHS = {
   x: 'M4 4l8 8 M12 4l-8 8',
   /** The sidebar's chat filter: a funnel. */
   filter: 'M2.5 3.5h11L9.25 8.6v3.9l-2.5 1.25V8.6z',
+  focus: 'M8 8h.01 M8 11.25a3.25 3.25 0 1 0 0-6.5 3.25 3.25 0 0 0 0 6.5z M2 4.5V2h2.5 M11.5 2H14v2.5 M14 11.5V14h-2.5 M4.5 14H2v-2.5',
   alert: 'M8 2.5l6 10.5H2z M8 6.5v3 M8 11.3v.01',
   play: 'M5 3.5l7 4.5-7 4.5z',
   stop: 'M4.5 4.5h7v7h-7z',
@@ -55,6 +58,8 @@ const PATHS = {
   archive: 'M2.5 3.5h11v3h-11z M3.5 6.5v6h9v-6 M6.5 9h3',
   share: 'M8 2.5v8 M5 5.5l3-3 3 3 M3.5 8.5v4.5h9V8.5',
   plug: 'M6 2v3 M10 2v3 M4.5 5h7v2.2a3.5 3.5 0 0 1-7 0z M8 10.7V14',
+  /** A channel's #: work a Slack mention started. */
+  hash: 'M6.5 2.5L5 13.5 M11 2.5L9.5 13.5 M3 6h10.5 M2.5 10h10.5',
   link: 'M6.5 9.5l3-3 M7 4.5l1-1a2.5 2.5 0 0 1 3.5 3.5l-1 1 M9 11.5l-1 1A2.5 2.5 0 0 1 4.5 9l1-1',
   copy: 'M5.5 5.5h7v7h-7z M3.5 10.5v-7h7',
   send: 'M8 13V3.5 M4 7.5l4-4 4 4',
@@ -100,6 +105,10 @@ const PATHS = {
   panelBottom: 'M2.5 3.5h11v9h-11z M2.5 9.5h11',
   /** The window with its right panel. */
   panelRight: 'M2.5 3.5h11v9h-11z M9.5 3.5v9',
+  /** Chats side by side (BLG-1498): a window cut in two. */
+  splitView: 'M2.5 3.5h11v9h-11z M8 3.5v9',
+  /** Back from Full Screen: expand's corners turned in. */
+  collapse: 'M13.5 6.5h-4v-4 M9.5 6.5L13.5 2.5 M2.5 9.5h4v4 M6.5 9.5L2.5 13.5',
   /** Soft wrap: a line that turns back under itself. */
   wrap: 'M2.5 4h11 M2.5 8h9a2 2 0 0 1 0 4H8 M9.5 10.5L8 12l1.5 1.5 M2.5 12h3',
   /** A document's outline (its headings). */
@@ -181,10 +190,22 @@ const PATHS = {
   container: 'M8 2.5l5 2.75v5.5L8 13.5l-5-2.75v-5.5z M3 5.25L8 8l5-2.75 M8 8v5.5',
 } as const;
 
+/** Apps Beluga connects to, as their own logos in their own colours (on a 24×24 grid). */
+const BRANDS = {
+  slack: [
+    { color: '#E01E5A', d: 'M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313z' },
+    { color: '#36C5F0', d: 'M8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312z' },
+    { color: '#2EB67D', d: 'M18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312z' },
+    { color: '#ECB22E', d: 'M15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z' },
+  ],
+} as const;
+type Brand = keyof typeof BRANDS;
+
 /** Agents and model makers (BLG-497) are their makers' own logos, filled (shared/agent-marks.ts; the phone draws the same). */
-export type IconName = keyof typeof PATHS | AgentMark;
+export type IconName = keyof typeof PATHS | AgentMark | Brand;
 
 const isMark = (name: IconName): name is AgentMark => name in AGENT_MARKS;
+const isBrand = (name: IconName): name is Brand => name in BRANDS;
 
 /** An icon's outline, for drawing it outside the page (a native menu's row: lib/native-menu.ts). */
 export interface IconShape {
@@ -198,6 +219,8 @@ export interface IconShape {
 }
 
 export function iconShape(name: IconName): IconShape {
+  // A native menu draws one colour: the logo's shape, in the menu's.
+  if (isBrand(name)) return { d: BRANDS[name].map((p) => p.d).join(''), grid: 24, filled: true };
   if (isMark(name)) {
     const mark = AGENT_MARKS[name];
     const grid = Number(AGENT_MARK_VIEWBOX.split(' ')[2]) || 24;
@@ -207,6 +230,15 @@ export function iconShape(name: IconName): IconShape {
 }
 
 export function Icon({ name, size = 16, ...rest }: { name: IconName; size?: number } & SVGProps<SVGSVGElement>) {
+  if (isBrand(name)) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" {...rest}>
+        {BRANDS[name].map((p) => (
+          <path key={p.color} d={p.d} fill={p.color} />
+        ))}
+      </svg>
+    );
+  }
   if (isMark(name)) {
     const mark = AGENT_MARKS[name];
     return (

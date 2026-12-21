@@ -152,6 +152,9 @@ export function mayLeaveProcesses(command: unknown, background?: unknown): boole
   return AMP.test(command) || simpleCommands(command).some(starts);
 }
 
+/** A package script that runs tests: `npm test`, `npm run test:e2e`, `pnpm e2e`. */
+const TEST_SCRIPT = /(^|[\s;&|(])(npm|pnpm|yarn|bun)\s+(run\s+)?(test|e2e)([:\-_.\s]|$)/;
+
 /** What a command says to keep what it starts running past the turn (they carry it in their environment). */
 export const KEEP_MARK = 'BELUGA_KEEP=1';
 
@@ -171,6 +174,9 @@ export function keptBashInput(tool: string, input: Readonly<Record<string, unkno
   if (tool !== 'Bash' || !keepsRunning(command) || typeof command !== 'string') return undefined;
   const marked = `export ${KEEP_MARK}; `;
   if (input.run_in_background !== true) return command.startsWith(marked) ? undefined : { ...input, command: marked + command };
+  // A test run is never kept (testProcessesIn): detached it would be stopped at the run's end with no word. Left in
+  // Claude Code's background, the run waits for it and its result wakes Claude (B2-161).
+  if (isTestRunner(command, '\0') || TEST_SCRIPT.test(command)) return undefined;
   // A shell of its own, not a ( subshell ): ps -E shows no environment for a fork that never exec'd, so its
   // worktree tag would be lost and nothing could stop it when the worktree goes. And on one line: ps shows a
   // command's newlines as they are, which would split its row in two.

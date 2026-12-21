@@ -170,6 +170,17 @@ describe('worktree variables (BLG-924)', () => {
     expect(readFileSync(path.join(wt, '.env.example'), 'utf8')).toBe('NEW_URL=https://x.example.com/…\n');
   });
 
+  it('a Plastic task with no .env.example gets none made, at its start or when its .env arrives later: its check-in would add it (B2-81, B2-82)', () => {
+    const plastic = store.getState().projects.map((p) => ({ ...p, plastic: { native: true as const } }));
+    store.dispatch({ type: 'projects', projects: plastic as never });
+    writeFileSync(path.join(wt, '.env'), 'LAB_SERVER=https://example.com\n');
+    expect(env.syncWorktreeExample('w1')).toBeUndefined();
+    expect(() => readFileSync(path.join(wt, '.env.example'), 'utf8')).toThrow();
+    writeFileSync(path.join(wt, '.env'), 'LAB_SERVER=https://example.com\nPORT=3000\n');
+    expect(env.syncWorktreeExample('w1')).toBeUndefined();
+    expect(() => readFileSync(path.join(wt, '.env.example'), 'utf8')).toThrow();
+  });
+
   it('a first look with no .env.example and no .env writes nothing', () => {
     expect(env.syncWorktreeExample('w1')).toBeUndefined();
     expect(() => readFileSync(path.join(wt, '.env.example'), 'utf8')).toThrow();

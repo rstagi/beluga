@@ -40,7 +40,7 @@ export function clipboardTools(table: Record<string, readonly ClipboardTool[]>, 
 
 export function run(tool: ClipboardTool, input?: string, timeoutMs = CLIPBOARD_TIMEOUT_MS): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(tool.cmd, [...tool.args], { stdio: ['pipe', 'pipe', 'ignore'] });
+    const child = spawn(tool.cmd, [...tool.args], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
     let out = '';
     const timer = setTimeout(() => {
       child.kill();

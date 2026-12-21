@@ -135,12 +135,12 @@ describe('a computer lets in the devices your identity signed, by role', () => {
     expect(mini.set.admit(second.link, ['app'])?.name).toBe('iMac');
   });
 
-  it('only the holder of your identity signs devices in', () => {
+  it('only a device with your identity (or its standby copy) signs devices in', () => {
     const app = install();
     app.set.appCert('MacBook', 'macos');
     const mini = joinTo(app, 'mini');
     expect(mini.set.holdsIdentity).toBe(false);
-    expect(() => mini.set.issue({ device: '0'.repeat(64), link: '1'.repeat(64), box: '2'.repeat(64), name: 'x', platform: 'linux', role: 'computer' })).toThrow(/holds your identity/);
+    expect(() => mini.set.issue({ device: '0'.repeat(64), link: '1'.repeat(64), box: '2'.repeat(64), name: 'x', platform: 'linux', role: 'computer' })).toThrow(/with your identity signs devices in/);
   });
 });
 

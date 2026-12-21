@@ -12,7 +12,7 @@ export { formatBytes } from '../shared/format.js';
 export function folderSize(dir: string, timeoutMs = 30_000): Promise<number | undefined> {
   const run = (cmd: string, args: readonly string[]): Promise<{ missing: boolean; size: number | undefined }> =>
     new Promise((resolve) => {
-      execFile(cmd, [...args], { timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (err, stdout) => {
+      execFile(cmd, [...args], { windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (err, stdout) => {
         // du exits non-zero on unreadable subfolders but still prints a total.
         const kb = Number(/^(\d+)/.exec(stdout ?? '')?.[1]);
         resolve({ missing: (err as NodeJS.ErrnoException | null)?.code === 'ENOENT', size: Number.isFinite(kb) && kb >= 0 ? kb * 1024 : undefined });

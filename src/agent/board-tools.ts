@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { either, tool, toolSuite } from './tool-kit.js';
+import { type ToolDef, either, tool, toolSuite } from './tool-kit.js';
 import { z } from 'zod';
 import { DEFAULT_LABELS } from '../core/board/labels.js';
 import type { BoardTools } from './types.js';
@@ -9,9 +9,10 @@ import type { BoardTools } from './types.js';
  * on their project's board only: BLG-701): read tasks, keep the
  * one it's doing true (its brief, decisions, notes for the next agent, proof), split work into
  * sub-tasks and mark what waits on what. Every change shows in the task's activity as Claude's.
+ * Your own runs also archive and delete tasks (BoardTools.archive, remove): a friend's run never has them.
  */
 
-export const BOARD_TOOL_NAMES = ['task_define', 'task_get', 'task_list', 'task_create', 'task_start', 'board_create', 'task_update', 'task_brief_edit', 'task_note', 'task_relate', 'task_attach_proof'].map((n) => `mcp__beluga_board__${n}`);
+export const BOARD_TOOL_NAMES = ['task_define', 'task_get', 'task_list', 'task_create', 'task_start', 'board_create', 'task_update', 'task_brief_edit', 'task_note', 'task_relate', 'task_attach_proof', 'task_archive', 'task_delete'].map((n) => `mcp__beluga_board__${n}`);
 
 const key = z.string().min(2).max(40).optional().describe('The task’s key, like BOB-12. Leave out for this conversation’s own task (including one task_define just opened); give it for any other, like one task_create made');
 const STATUS = z.enum(['backlog', 'todo', 'in_progress', 'in_review', 'done', 'canceled']);
@@ -23,6 +24,8 @@ const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
 const proofKindOf = (a: { readonly path?: string; readonly url?: string }): z.infer<typeof PROOF_KIND> => (a.url ? 'url' : a.path ? (IMAGE_FILE.test(a.path) ? 'image' : 'file') : 'text');
 const ESTIMATE = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(5), z.literal(8)]).describe('Points: 1 an hour or so, 2 half a day, 3 a day, 5 a few days, 8 a week (split it)');
 /** Reads only: Claude Code may run it beside other reads, instead of queued behind the calls before it (BLG-1029). */
+/** How a criterion is written, as criteria.ts reads it: the one rule for ticked, deferred and not done. */
+const CRITERIA_RULE = 'A "- [ ]" checklist, one criterion per line; "- [x]" ticks one; one that can’t be true yet keeps "- [ ]" and gets its reason on its line: "— deferred: why" or "— not done: why"';
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 /** Who a task is for: the user, no one, or a teammate on the project, by name. A task is for a person, never a Claude. */
 const ASSIGN = z.string().min(1).max(80).describe('Who it’s for: "me" (the user), "nobody", or a teammate’s name as the board shows it (task_get and the app’s Assignee menu list them). A task is for a person, never a Claude. Assign someone else only when the user asks; a name that isn’t on the project’s team is refused with who is');
@@ -54,7 +57,7 @@ export function createBoardToolDefs(board: BoardTools) {
         title: z.string().min(1).max(120),
         goal: z.string().min(1).max(4000).describe('What it’s for and what done looks like, in a sentence or three'),
         context: z.string().max(8000).optional().describe('Where the code is and how it works today'),
-        acceptance: items(15).optional().describe('Checkable statements: done means all are true'),
+        acceptance: items(15).optional().describe('Checkable statements: done means all are true. On the brief each becomes a "- [ ]" line; one that can’t be true yet later gets "— deferred: why" or "— not done: why"'),
         decisions: items(15).optional().describe('What was decided and why, one per line'),
         questions: items(10).optional().describe('What is still unclear'),
         estimate: ESTIMATE.optional(),
@@ -91,7 +94,7 @@ export function createBoardToolDefs(board: BoardTools) {
         title: z.string().min(1).max(200),
         goal: z.string().max(4000).optional(),
         context: z.string().max(8000).optional(),
-        acceptance: z.string().max(4000).optional(),
+        acceptance: z.string().max(4000).optional().describe(CRITERIA_RULE),
         decisions: z.string().max(4000).optional(),
         questions: z.string().max(4000).optional(),
         estimate: ESTIMATE.optional(),
@@ -172,7 +175,7 @@ export function createBoardToolDefs(board: BoardTools) {
     ),
     tool(
       'task_brief_edit',
-      'Write one section of a task’s brief (Markdown). Sections: goal, context, acceptance ("- [ ]" checklist; "- [x]" ticks one; one that can’t be true yet gets its reason on its line: "- [ ] … — deferred: why" or "— not done: why"), decisions (what was decided and why), questions (still open), handoff (notes for the next agent). mode "append" adds a line (decisions); "replace" (default) rewrites the section. Say why in reason: it shows in the history.',
+      `Write one section of a task’s brief (Markdown). Sections: goal, context, acceptance (${CRITERIA_RULE}), decisions (what was decided and why), questions (still open), handoff (notes for the next agent). mode "append" adds a line (decisions); "replace" (default) rewrites the section. Say why in reason: it shows in the history.`,
       { key, section: z.union([SECTION, z.literal('acceptance_criteria')]), content: z.string().max(20_000).optional(), text: z.string().max(20_000).optional(), reason: z.string().max(200).optional(), mode: z.enum(['replace', 'append']).optional() },
       (a) => guarded(() => board.editBrief(a.key, a.section === 'acceptance_criteria' ? 'acceptance' : a.section, either('content', a.content, a.text), a.reason, a.mode)),
     ),
@@ -193,6 +196,17 @@ export function createBoardToolDefs(board: BoardTools) {
           return board.attachProof(a.key, { kind: a.kind ?? proofKindOf(a), title, ...(a.path ? { path: a.path } : {}), ...(a.url ? { url: a.url } : {}), ...(a.body ? { body: a.body } : {}) });
         }),
     ),
+    ...removingDefs(board),
+  ];
+}
+
+/** task_archive and task_delete: only for a board that has them (your own runs). */
+function removingDefs(board: BoardTools) {
+  const { archive, remove } = board;
+  const needKey = z.string().min(2).max(40).describe('The task’s key, like BOB-12');
+  return [
+    ...(archive ? [tool('task_archive', 'Put a Done or Canceled task in the Archive, as the board’s Archive does, with its finished sub-tasks. An open task is refused: task_update it to done or canceled first. Only when the user asks.', { key: needKey }, (a) => guarded(() => archive(a.key)))] : []),
+    ...(remove ? [tool('task_delete', 'Delete a task for good, as the board’s Delete does: its brief, activity and proof go; its sub-tasks stay, on their own. Its worktree stays. Only when the user asks.', { key: needKey }, (a) => guarded(() => remove(a.key)))] : []),
   ];
 }
 
@@ -202,4 +216,35 @@ export const CHECK_TOOLS: ReadonlySet<string> = new Set(['task_get', 'task_list'
 export function createBoardTools(board: BoardTools, opts: { readonly checkOnly?: boolean } = {}) {
   const defs = createBoardToolDefs(board);
   return toolSuite({ name: 'beluga_board', version: '0.1.0', tools: opts.checkOnly ? defs.filter((t) => CHECK_TOOLS.has(t.name)) : defs });
+}
+
+/**
+ * The board in a lean run on a local endpoint (agent/lean-run.ts, BLG-1628): the tools a member needs to
+ * pick up and work a task (read, claim, note, settle its criteria, prove, open one), each with a short
+ * description and only its everyday fields. A local model reads every token of every tool on each message.
+ */
+const LEAN_BOARD: Readonly<Record<string, { readonly description: string; readonly fields?: readonly string[] }>> = {
+  task_get: { description: 'A task in full: status, who it’s for, its brief and recent activity. No key: this conversation’s task.' },
+  task_list: { description: 'Tasks, one per line (key · status · priority · title). scope: open (default), mine, all.', fields: ['scope', 'query'] },
+  task_update: { description: 'Change a task: status, priority, title, or assign ("me" claims it). in_review only after task_brief_edit settled its acceptance criteria; done only when the user says it shipped.', fields: ['key', 'title', 'status', 'priority', 'assign'] },
+  task_brief_edit: { description: 'Write one section of a task’s brief (goal, context, acceptance, decisions, questions, handoff). acceptance: one "- [ ]" line each; "- [x]" ticks one; else add "— not done: why".', fields: ['key', 'section', 'content', 'mode'] },
+  task_note: { description: 'Leave a short note on a task: what you did, found or tried.', fields: ['key', 'text'] },
+  task_attach_proof: { description: 'Attach proof to a task: a screenshot or file (path), a page (url) or a result (body, kind text).', fields: ['key', 'kind', 'title', 'path', 'url', 'body'] },
+  task_create: { description: 'Create a task (a sub-task with parent) on this task’s board: a title, its goal in your own words, acceptance criteria as a "- [ ]" checklist.', fields: ['title', 'goal', 'acceptance', 'parent', 'priority'] },
+};
+
+/** The lean board's tool names, as the agent calls them. */
+export const LEAN_BOARD_TOOL_NAMES: readonly string[] = Object.keys(LEAN_BOARD).map((n) => `mcp__beluga_board__${n}`);
+
+const pick = (shape: z.ZodRawShape, fields: readonly string[] | undefined): z.ZodRawShape => (fields ? Object.fromEntries(Object.entries(shape).filter(([k]) => fields.includes(k))) : shape);
+
+export function createLeanBoardTools(board: BoardTools, opts: { readonly checkOnly?: boolean } = {}) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a suite mixes tools of every input shape
+  const all: ReadonlyArray<ToolDef<any>> = createBoardToolDefs(board);
+  const defs = all.flatMap((t) => {
+    const lean = LEAN_BOARD[t.name];
+    if (!lean || (opts.checkOnly && !CHECK_TOOLS.has(t.name))) return [];
+    return [{ ...t, description: lean.description, inputSchema: pick(t.inputSchema, lean.fields) }];
+  });
+  return toolSuite({ name: 'beluga_board', version: '0.1.0', tools: defs });
 }

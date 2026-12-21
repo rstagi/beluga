@@ -58,7 +58,7 @@ export function parseDeviceTicket(text: string): DeviceTicket | undefined {
 }
 
 /** Whose pairing a secret is for: a phone's (`beluga://device`) or a computer's (`beluga://computer`, BLG-774). */
-export type PairKind = 'device' | 'computer';
+export type PairKind = 'device' | 'computer' | 'invite';
 
 export const computerLink = (secret: string, relay?: string): string => `beluga://computer#${secret}${relay ? `?r=${encodeURIComponent(relay)}` : ''}`;
 

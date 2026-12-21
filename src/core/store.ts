@@ -1,19 +1,23 @@
+import { shortBranch } from '../shared/branch-label.js';
 import type { AgentEventKind, AgentRef, ChatOrigin, FsEntry, MessageVia, PeerInfo } from '../protocol.js';
 import { agentName } from '../shared/agent-label.js';
-import { type TaskRunMark, cleanTaskRunMark } from '../shared/task-run-notice.js';
+import { TASK_RUN_ID, type TaskRunMark, cleanTaskRunMark } from '../shared/task-run-notice.js';
 import { isExternalRequester } from './trust.js';
 import { type AssistantChats, NO_ASSISTANT_CHATS, activeAssistantChannel, assistantChannel } from '../shared/assistant.js';
+import { STEERED_IN } from '../shared/claude-notices.js';
 import type { ConnectionStatus } from '../net/peer-client.js';
 import type { Effort, NotifySettings, Settings, ThemeName, TrustLevel } from './settings.js';
 import type { BranchPins } from './branch-state.js';
 import { ARCHIVE_SETTLED_DAYS_DEFAULT, BRANCH_PREFIX_DEFAULT, NotifySettings as NotifySchema, SETTLE_IDLE_DAYS_DEFAULT } from '../shared/settings-schema.js';
 import { FETCH_EVERY_DEFAULT } from '../shared/background-fetch.js';
+import { type MergeHowMethod, mergedHowText } from '../shared/merge-how.js';
 import type { NamingRules } from '../shared/naming.js';
 import { AUTOPILOT_WAIT_DEFAULT } from '../shared/autopilot-wait.js';
 import type { Review } from '../workspaces/git.js';
 import type { Project, ProjectGroup } from '../workspaces/types.js';
 import type { EnvChange } from '../workspaces/env.js';
 import type { EnvSendAsk } from '../shared/env-send.js';
+import type { AppUpdateAsk } from '../machines/app-update.js';
 import type { PortForward, PortShare } from '../shared/forwards.js';
 import type { Bitmap } from '../image/bitmap.js';
 import { type CollabAction, type CollabState, initialCollab, reduceCollab } from './collab-store.js';
@@ -21,6 +25,7 @@ import { type SearchState, type WorkAction, type WorkState, initialWork, reduceW
 import { type NetworkAction, type NetworkSlice, initialNetwork, reduceNetwork } from './network-store.js';
 import { type RevenueCatAction, type RevenueCatSlice, initialRevenueCat, reduceRevenueCat } from './revenuecat-store.js';
 import { type EarningsAction, type EarningsSlice, initialEarnings, reduceEarnings } from './earnings-store.js';
+import { type SlackAction, type SlackSlice, initialSlack, reduceSlack } from './slack/model.js';
 import { type SupportAction, type SupportSlice, initialSupport } from './support-store.js';
 import { type TelemetryAction, type TelemetrySlice, initialTelemetry } from './telemetry-store.js';
 import { type ClaudeCodeAction, type ClaudeCodeSlice, initialClaudeCode, reduceClaudeCode } from './claude-code/model.js';
@@ -71,6 +76,16 @@ export type AgentItemStatus = AgentEventKind | 'interrupted';
 /** A card whose run is still going: waiting its turn or for approval, or working. */
 export const isRunning = (status: AgentItemStatus): boolean =>
   status === 'started' || status === 'text' || status === 'tool' || status === 'sub' || status === 'awaiting_approval' || status === 'queued';
+
+/**
+ * Whether a card's end (done or error, already in `log`) means the agent in `channel` stopped work.
+ * Not when a message steered in was only read by the turn that runs (STEERED_IN), nor while another
+ * card there still runs: that run's own end says it then. Reports of "finished" wait for this.
+ */
+export function workEnded(log: readonly LogItem[], channel: string, requestId: string, text: string): boolean {
+  if (text === STEERED_IN) return false;
+  return !log.some((l) => l.type === 'agent' && l.channel === channel && l.requestId !== requestId && isRunning(l.status));
+}
 
 /** A card that says it's running but has no live run behind it any more: interrupted, its sub-agents done. */
 export function settleRun(item: LogItem): LogItem {
@@ -125,6 +140,8 @@ export type LogItem =
       readonly origin?: ChatOrigin;
       /** Queued only because your Claude works in as many other conversations as it may at once. */
       readonly slotWait?: SlotWait;
+      /** BLG-1422: Beluga asked (a task-run notice, drawn as its own row): never in your queue, never your message. */
+      readonly fromBeluga?: true;
       /** When it left the queue (it waited its turn): where the chat draws it and the message it answers (see shared/claude-notices.ts asSent). */
       readonly queuedUntil?: number;
       readonly status: AgentItemStatus;
@@ -185,10 +202,19 @@ export interface MergedMark {
   readonly into: string;
   readonly number?: number;
   readonly url?: string;
+  /** How the PR merged, when GitHub said (BLG-1451): a rebase or squash writes new commits, so the hashes on `into` differ. */
+  readonly method?: MergeHowMethod;
+  /** How many of the PR's commits went in. */
+  readonly commits?: number;
+  /** Push main took an already merged worktree to `into`: the Mac adds it to the merged line above, not a line of its own. */
+  readonly pushed?: true;
 }
 
 /** A merged divider's words, where it's drawn as plain text (the phone, a log). */
-export const mergedText = (m: MergedMark): string => `Above this line was merged into ${m.into}${m.number !== undefined ? ` in PR #${m.number}` : ''}.`;
+export const mergedText = (m: MergedMark): string => {
+  const how = mergedHowText(m);
+  return `Above this line was merged into ${shortBranch(m.into)}${m.number !== undefined ? ` in PR #${m.number}` : ''}${how ? ` (${how})` : ''}.`;
+};
 
 /**
  * How the deploy after a worktree's merge ended, said in its chat (core/ci/after-deploy.ts): drawn as
@@ -308,6 +334,8 @@ export interface Approval {
   readonly channel?: string;
   /** A 'transfer': the file, its size and tier, where it lands and the disk after. */
   readonly transfer?: TransferAsk;
+  /** The buttons' own words, for a yes or no that isn't a permission (Send / No for a Slack summary). No Always is offered. */
+  readonly words?: { readonly yes: string; readonly no: string };
 }
 
 export interface Location {
@@ -375,7 +403,7 @@ export interface Toast {
   readonly level: 'info' | 'success' | 'warn' | 'error';
 }
 
-export type Overlay = 'help' | 'settings' | 'welcome' | 'clear' | 'model' | 'inbox' | 'templates' | 'handoff' | 'add_friend';
+export type Overlay = 'help' | 'settings' | 'welcome' | 'clear' | 'model' | 'inbox' | 'handoff' | 'add_friend';
 
 /** Preferences mirrored from ~/.beluga/settings.json (every key here is a settings key). */
 export interface Prefs {
@@ -384,8 +412,14 @@ export interface Prefs {
   readonly tunnel: Settings['tunnel'];
   /** Keep the Mac awake while a phone is paired (companion/awake.ts). */
   readonly keepAwake: Settings['keepAwake'];
+  /** Keep the computer awake while an agent works (core/awake-while-working.ts). */
+  readonly awakeWhileWorking: boolean;
   /** Let My Other Devices Run Work Here (BLG-1338): this device's own say, never synced. */
   readonly othersRunHere: boolean;
+  /** Your Devices Keep the Same .env Files and Variables (BLG-1418): synced, on by default. */
+  readonly sameEnvOnDevices: boolean;
+  /** Computers without the app you let on your friends network too (Be Me While My Devices Sleep, BLG-1440/1486), by device id: synced. */
+  readonly standbyComputers: readonly string[];
   /** Run New Work On (BLG-780): `here`, `best`, or one of your computers by id (src/machines/placement.ts). */
   readonly runOn: Settings['runOn'];
   /** Low Power mode: when Beluga saves power (core/power-saver.ts). */
@@ -403,6 +437,8 @@ export interface Prefs {
   /** Per-project defaults over `defaultAgent`, by project name. */
   readonly projectAgents?: Readonly<Record<string, AgentRef>>;
   readonly autoSetup: boolean;
+  /** Run the Claude Code on PATH, once it checks out, instead of the managed download (agent/claude-code-path.ts, #891). */
+  readonly claudeFromPath: boolean;
   /** What new worktrees' branches start with (`beluga/`; empty: none). */
   readonly branchPrefix: string;
   /** How pull request titles are written, for projects without a rule of their own (shared/naming.ts). */
@@ -438,8 +474,8 @@ export interface Prefs {
   readonly chatLimit: number;
   /** Your agents may start child threads (core/threads): off means your runs have no thread tools. */
   readonly agentThreads: boolean;
-  /** With threads off: 'ask' offers a thread the next time a main folder's chat needs a change; 'move' moves the chat as before (core/thread-offer.ts). */
-  readonly threadOffer: import('./thread-offer.js').ThreadOffer;
+  /** A chat that needs to change files moves itself into a worktree: 'auto' at once, 'ask' asks you first (core/move-question.ts). */
+  readonly moveToWorktree: 'auto' | 'ask';
   /** How far those threads go (see shared/threads.ts). */
   readonly threadLimits: ThreadLimits;
   /** Sort chats into Inbox, Working, Later and Settled (core/triage). Off: nothing settles, and triage.json only keeps Remind Me Later. */
@@ -466,6 +502,8 @@ export interface Prefs {
   readonly branchPins: BranchPins;
   /** Minutes work on Autopilot waits for your answer before your agent carries on without it; 0: until you answer (BLG-998). */
   readonly autopilotWait: number;
+  /** Your own instructions for Full Autopilot's stand-in (core/autopilot): what it favours when it answers for you. Unset: none. */
+  readonly standInNote?: string;
   /** How you plan (BLG-1366): what every new plan starts from (shared/plan-defaults.ts planDefaultsOf). Unset: the built-in defaults. */
   readonly planDefaults?: import('../shared/plan-defaults.js').PlanDefaults;
   /** Claude keeps screenshots and scratch output in the workspace's git-ignored `.beluga/scratch/` folder (watched live in the Mac app). */
@@ -476,6 +514,8 @@ export interface Prefs {
   readonly chatPlans: boolean;
   /** How your agents write their prose (shared/writing-style.ts): what each run is told. */
   readonly writingStyle: Settings['writingStyle'];
+  /** Starter prompts (shared/starters.ts): what goes with the first message of each new chat or worktree. */
+  readonly starters: Settings['starters'];
   /** Experimental features that are on (shared/experiments.ts), off until you turn each on. */
   readonly experiments: readonly string[];
   readonly subagents: Settings['subagents'];
@@ -597,6 +637,9 @@ export type View =
   | { readonly kind: 'dashboard'; readonly id?: string }
   /** The Sentinel chat (docs/sentinel.md §12), one of its conversations (none: the first), docked beside Sentinel's page, or beside a sentinel's own page (`about`, its id) when you asked from there. */
   | { readonly kind: 'sentinel_chat'; readonly chat?: string; readonly about?: string }
+  /** A factory's page (BLG-1528, Mac app): its Chats, Plans, Sentinels, Queue, Files and People (`tab`; none: Chats). */
+  /** Work › Queue (BLG-1588): what runs and waits on a factory you're in (none: the first). */
+  | { readonly kind: 'queue'; readonly factory?: string }
   /**
    * A page on one of your computers (BLG-784, Mac app): the app draws `view` itself, with that
    * computer's state and calls (its screen over /machine/<id>). Only this window's screen has it;
@@ -694,11 +737,20 @@ export interface MyShare {
   readonly sync?: boolean;
 }
 
+/** Why a Plastic main folder didn't take a merged task's work by itself (B2-146). */
+export interface MainStuck {
+  readonly project: string;
+  /** The task whose merge it was. */
+  readonly task: string;
+  readonly why: string;
+  readonly at: number;
+}
+
 /**
  * Everything Beluga knows that isn't about a screen: the room, people, projects, conversations,
  * approvals… The core (the daemon) owns it and every client sees the same.
  */
-export interface DomainState extends CollabState, WorkState, NetworkSlice, EarningsSlice, RevenueCatSlice, SupportSlice, TelemetrySlice, ClaudeCodeSlice, GatewaySlice, BoardSlice, SentinelSlice, PlansSlice, DialoguesSlice, CompanionSlice, FriendShareSlice, TeamSlice, SyncSlice {
+export interface DomainState extends CollabState, WorkState, NetworkSlice, EarningsSlice, RevenueCatSlice, SupportSlice, TelemetrySlice, ClaudeCodeSlice, GatewaySlice, BoardSlice, SentinelSlice, PlansSlice, DialoguesSlice, CompanionSlice, FriendShareSlice, TeamSlice, SyncSlice, SlackSlice {
   readonly room: string;
   readonly projects: readonly Project[];
   /** The first scan of the projects is done: a workspace that isn't in `projects` now is really gone. */
@@ -710,6 +762,8 @@ export interface DomainState extends CollabState, WorkState, NetworkSlice, Earni
   readonly hiddenProjects: readonly string[];
   /** Needs-you items you dismissed without answering, by id (core/dismissed-needs.ts). */
   readonly dismissedNeeds: readonly string[];
+  /** A Plastic main folder that couldn't take a merged task's work by itself (B2-146), by project id: a NeedsYou item until it updates. */
+  readonly mainStuck: Readonly<Record<string, MainStuck>>;
   /** Files with merge conflicts from the last merge attempt, per workspace. */
   readonly conflicts: Readonly<Record<string, readonly string[]>>;
   readonly review?: ReviewDomain;
@@ -728,6 +782,8 @@ export interface DomainState extends CollabState, WorkState, NetworkSlice, Earni
   readonly envAsks: Readonly<Record<string, readonly EnvChange[]>>;
   /** Worktrees made on your computers whose project lacks .env files this Mac has: send them? Names only, never on the phone (BLG-800). */
   readonly envSends: readonly EnvSendAsk[];
+  /** Your other device asked this one's app to update (BLG-1433, machines/app-update.ts): the window runs its updater. */
+  readonly appUpdateAsk?: AppUpdateAsk;
   /** Your computers' dev servers open on this Mac at localhost (BLG-802). */
   readonly forwards: readonly PortForward[];
   /** Ports of this Mac shared with worktrees on your computers, and which worktrees are on which computer (BLG-804). */
@@ -845,6 +901,7 @@ export type Action =
   | { type: 'env_changes'; id: string; changes: readonly EnvChange[] }
   | { type: 'env_asks'; asks: Readonly<Record<string, readonly EnvChange[]>> }
   | { type: 'env_sends'; asks: readonly EnvSendAsk[] }
+  | { type: 'app_update_ask'; ask: AppUpdateAsk | undefined }
   | { type: 'forwards'; forwards: readonly PortForward[] }
   | { type: 'port_shares'; shares: readonly PortShare[]; onComputers: Readonly<Record<string, string>> }
   | { type: 'approval_add'; approval: Approval }
@@ -886,12 +943,15 @@ export type Action =
   | { type: 'assistant_chats'; assistant: AssistantChats }
   /** The needs-you items you dismissed (all of them: on start, and after a Dismiss). */
   | { type: 'needs_dismissed'; ids: readonly string[] }
+  | { type: 'task_run_dismiss'; channel: string; id: string }
+  | { type: 'main_stuck'; projectId: string; stuck?: MainStuck }
   /** One chat's category record changed (none: removed). `read`: the conversations whose unread count clears too (you settled it). */
   | { type: 'triage_set'; channel: string; record?: ChatTriage; read?: readonly string[] }
   | CollabAction
   | WorkAction
   | NetworkAction
   | EarningsAction
+  | SlackAction
   | RevenueCatAction
   | ClaudeCodeAction
   | GatewayAction
@@ -926,13 +986,17 @@ export const DEFAULT_PREFS: Prefs = {
   mouse: true,
   tunnel: 'auto',
   keepAwake: 'off',
+  awakeWhileWorking: true,
   othersRunHere: true,
+  sameEnvOnDevices: true,
+  standbyComputers: [],
   runOn: 'here',
   lowPower: 'off',
   selfApproval: 'never',
   notify: NotifySchema.parse({}),
   startMode: 'act',
   autoSetup: true,
+  claudeFromPath: false,
   branchPrefix: BRANCH_PREFIX_DEFAULT,
   generateChatTitles: false,
   contextMeter: true,
@@ -949,7 +1013,7 @@ export const DEFAULT_PREFS: Prefs = {
   heavyWork: HEAVY_WORK_DEFAULT,
   chatLimit: CHAT_LIMIT_DEFAULT,
   agentThreads: false,
-  threadOffer: 'ask',
+  moveToWorktree: 'auto',
   threadLimits: THREAD_LIMITS_DEFAULT,
   chatCategories: false,
   yourMacInChats: false,
@@ -967,6 +1031,7 @@ export const DEFAULT_PREFS: Prefs = {
   panelWrap: true,
   chatPlans: false,
   writingStyle: WRITING_STYLE_DEFAULT,
+  starters: [],
   experiments: [],
   subagents: 'full',
   hiddenButtons: [],
@@ -996,6 +1061,7 @@ export function initialState(room: string, policy: Policy = 'ask', prefs: Partia
     projectOrder: [],
     hiddenProjects: [],
     dismissedNeeds: [],
+    mainStuck: {},
     conflicts: {},
     unread: {},
     seenShares: [],
@@ -1032,6 +1098,7 @@ export function initialState(room: string, policy: Policy = 'ask', prefs: Partia
     ...initialWork,
     ...initialNetwork,
     ...initialEarnings,
+    ...initialSlack,
     ...initialRevenueCat,
     ...initialSupport,
     ...initialTelemetry,
@@ -1170,6 +1237,8 @@ function reduceAgent(state: DomainState, raw: Extract<Action, { type: 'agent_eve
     subagents: [],
     channel: a.channel ?? 'room',
     ts: a.ts,
+    // A task-run notice's turn (Session.noticeToOwnClaude posts its row first, under the request's id).
+    ...(state.log.some((l) => l.type === 'system' && l.id === `${TASK_RUN_ID}${a.requestId}`) ? { fromBeluga: true as const } : {}),
   };
   // A new step starts with no count; a count says how far the step it's on has got.
   // Waiting for a free Claude lasts until anything else is said about it (it starts, goes back in line, is dropped).
@@ -1372,6 +1441,10 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
       return { ...state, envAsks: action.asks };
     case 'env_sends':
       return { ...state, envSends: action.asks };
+    case 'app_update_ask': {
+      const { appUpdateAsk: _gone, ...rest } = state;
+      return action.ask ? { ...rest, appUpdateAsk: action.ask } : rest;
+    }
     case 'forwards':
       return { ...state, forwards: action.forwards };
     case 'port_shares':
@@ -1515,6 +1588,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     }
     case 'notice_add':
     case 'askers':
+    case 'factories':
     case 'notice_read':
     case 'notice_unread':
     case 'notice_clear':
@@ -1527,7 +1601,6 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'pr':
     case 'setup':
     case 'search':
-    case 'templates':
     case 'terminal':
     case 'terminal_exit':
     case 'terminal_name':
@@ -1555,7 +1628,6 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'net_call_notes':
     case 'net_missed_calls':
     case 'net_off':
-    case 'net_mirror':
       return { ...state, ...reduceNetwork(state, action) };
     case 'support':
       return { ...state, support: action.support };
@@ -1565,6 +1637,16 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
       return { ...state, assistant: action.assistant };
     case 'needs_dismissed':
       return { ...state, dismissedNeeds: action.ids };
+    case 'task_run_dismiss': {
+      // BLG-1422: only a task-run notice's row goes; its turn and the task stay as they are.
+      const log = state.log.filter((l) => !(l.id === action.id && l.channel === action.channel && l.type === 'system' && l.taskRun));
+      return log.length === state.log.length ? state : { ...state, log };
+    }
+    case 'main_stuck': {
+      if (!action.stuck && !state.mainStuck[action.projectId]) return state;
+      const { [action.projectId]: _gone, ...rest } = state.mainStuck;
+      return { ...state, mainStuck: action.stuck ? { ...rest, [action.projectId]: action.stuck } : rest };
+    }
     case 'triage_set':
       return reduceTriage(state, action);
     case 'btw': {
@@ -1574,6 +1656,9 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'earnings':
     case 'fx_rates':
       return { ...state, ...reduceEarnings(state, action) };
+    case 'slack':
+    case 'slack_mention':
+      return { ...state, ...reduceSlack(state, action) };
     case 'revenuecat':
       return { ...state, ...reduceRevenueCat(state, action) };
     case 'claude_code':

@@ -67,6 +67,8 @@ export async function seedDemoPlan(store: Store, work: PlansWork, board: BoardWo
           title: 'Safe payments',
           goal: 'Only signed-in users pay, and a retried webhook is handled exactly once.',
           criteria: ['Unauthenticated calls to /api/payments/* get 401', 'Replaying one webhook three times marks the order paid once and sends one receipt', 'CI is green on both pull requests'],
+          // Two milestones on two builders of their own (BLG-1558): each names it on its header.
+          agent: { runtime: 'claude', label: 'Claude', model: 'opus' },
           tasks: [
             { id: 'auth', title: 'Add auth to the payment routes', issueId: auth, estimate: 3, priority: 'urgent', touches: ['src/server.ts', 'src/auth'] },
             { id: 'retries', title: 'Idempotent webhook retries', issueId: retries, estimate: 5, priority: 'high', touches: ['src/webhooks', 'migrations'] },
@@ -87,6 +89,7 @@ export async function seedDemoPlan(store: Store, work: PlansWork, board: BoardWo
           title: 'Refunds and launch',
           goal: 'Admins can refund, and the launch checklist is done.',
           criteria: ['A full and a partial refund work end to end in test mode', 'The launch checklist is ticked'],
+          agent: { runtime: 'codex', label: 'Codex', model: 'gpt-5' },
           tasks: [
             { id: 'refund-api', title: 'Refund endpoint', issueId: refunds, blockedBy: ['auth', 'retries'], estimate: 3, touches: ['src/refunds'] },
             { id: 'refund-button', title: 'Refund button in the admin', goal: 'A refund button on an order’s admin page, for all or part of it.', acceptance: ['Partial amounts are validated', 'The order shows its refunds'], blockedBy: ['refund-api'], estimate: 2, touches: ['admin/orders'] },

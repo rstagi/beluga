@@ -29,7 +29,7 @@ export interface ComputerWorkOptions {
   readonly load?: () => Record<string, { data: unknown; rev: number; at: number }> | undefined;
   readonly save?: (kept: Record<string, { data: unknown; rev: number; at: number }>) => void;
   readonly now?: () => number;
-  /** Topics a computer is asked for besides its own screens' (your Always On: the friends screens', BLG-850). */
+  /** Topics a computer is asked for besides its own screens' (the computer your friends come from: the friends screens', BLG-850). */
   readonly extra?: (id: string) => readonly Topic[];
   /** How long a call waits for its answer. */
   readonly timeoutMs?: number;

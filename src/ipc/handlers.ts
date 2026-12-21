@@ -1,5 +1,5 @@
 import { setProjectNaming } from '../core/naming-rules.js';
-import { heavyStatus } from '../workspaces/heavy-work.js';
+import { heavyStatus, runHeavyNow } from '../workspaces/heavy-work.js';
 import { saveProjectPlanDone } from '../workspaces/scripts.js';
 import { git, tryGit } from '../workspaces/git.js';
 import { byYourHand } from '../core/by-hand.js';
@@ -18,21 +18,27 @@ import os from 'node:os';
 import path from 'node:path';
 import { assistantOf } from '../core/assistant/registry.js';
 import { devDriveBrief, devDriveLine } from '../core/assistant/dev-drive-brief.js';
-import { runningIn } from '../workspaces/dev-drive.js';
+import { FolderInUse, endPrograms, runningIn, usingFolder } from '../workspaces/dev-drive.js';
 import { busyChannels } from '../core/store.js';
 import { refuseKeeping } from '../core/threads/family.js';
 import { closePreviews } from '../preview/off.js';
 import { assistantChannel } from '../shared/assistant.js';
-import { findProjects, isMainCheckout } from '../workspaces/discovery.js';
+import { findProjects, isMainCheckout, isPlasticProject } from '../workspaces/discovery.js';
 import { cloneProject, createProject, defaultProjectsHome, initProject } from '../workspaces/new-project.js';
 import { sameRepo } from '../shared/repo-key.js';
 import { listMyReposHere } from '../workspaces/github-repos.js';
+import { isPlasticWorkspace, runCm } from '../workspaces/plastic.js';
+import { identityAt } from '../workspaces/plastic-tasks.js';
 import { projectId } from '../workspaces/manager.js';
 import { SUGGEST_ALL, chooseProjectIcon, readProjectIcon, suggestProjects } from '../core/project-icons.js';
 import type { Args, Method } from './api.js';
 import { NETWORK_HANDLERS } from './network-handlers.js';
 import { ACCOUNT_HANDLERS } from './account-handlers.js';
 import { STRIPE_HANDLERS } from './stripe-handlers.js';
+import { SLACK_HANDLERS } from './slack-handlers.js';
+import { FACTORY_HANDLERS } from './factory-handlers.js';
+import { keepRunsWith, memberPolicyOf } from '../factory/host.js';
+import { noteTurnBy } from '../factory/turns.js';
 import { REVENUECAT_HANDLERS } from './revenuecat-handlers.js';
 import { SUPPORT_HANDLERS } from './support-handlers.js';
 import { TELEMETRY_HANDLERS } from './telemetry-handlers.js';
@@ -75,8 +81,12 @@ import { CALLS_HANDLERS } from './calls-handlers.js';
 import { TERMINAL_IMPORT_HANDLERS } from './terminal-import-handlers.js';
 import { AGENT_TERM_HANDLERS } from './agent-term-handlers.js';
 import { worktreePorts } from '../workspaces/ports.js';
+import { finishWorktree } from '../core/worktree-finish.js';
+import { readLocalImage } from '../core/local-image.js';
 import { waitingNeeds } from '../companion/needs-you.js';
 import { saveDismissedNeeds, withDismissed } from '../core/dismissed-needs.js';
+import { TeamEnv } from '../core/team/env-share.js';
+import { teamOf } from '../core/team/launch.js';
 
 /**
  * What each API method does (see api.ts for the list and its arguments). Runs in the core:
@@ -90,6 +100,8 @@ export type Handlers = { readonly [M in Method]: Handler<M> };
 const ctl = (s: Session): WorkspaceController | undefined => s.workspaces;
 /** The model and effort a new chat or worktree was given on its page (unset: Settings'). */
 const ownPick = (opts: { model?: string; effort?: OwnPick['effort'] } | undefined): OwnPick => ({ ...(opts?.model ? { model: opts.model } : {}), ...(opts?.effort ? { effort: opts.effort } : {}) });
+/** On a factory: what new work runs with there, kept as soon as it's made, before its first run reads it. */
+const keptFirst = (s: Session, runsWith: unknown): Pick<OwnPick, 'made'> => (runsWith === undefined ? {} : { made: (id: string) => keepRunsWith(s, id, runsWith) });
 /** Continue On's part here (BLG-808): it needs the workspaces. */
 const moverIn = (s: Session): WorktreeMover => {
   const c = ctl(s);
@@ -110,6 +122,8 @@ export const HANDLERS = {
   // Your prompts count for your stats here, where you typed them (core/stats/counter.ts).
   'session.submit': (s, raw, opts) => {
     maybeStatsOf(s)?.prompt(opts?.channel, raw);
+    // On a factory: whose message starts the next turn here (BLG-1571: only the owner's switches its settings).
+    noteTurnBy(s, opts?.channel);
     // What you sent yourself: its run uses Claude in Chrome as usual (core/by-hand.ts).
     return byYourHand(raw, () => s.submit(raw, opts));
   },
@@ -118,6 +132,9 @@ export const HANDLERS = {
   'session.copyText': (s, text, success) => s.copyText(text, success),
   'session.setPrefs': (s, prefs) => s.setPrefs(prefs),
   'session.heavyWork': (s) => heavyStatus(s.store.getState().prefs.heavyWork),
+  'session.heavyRunNow': (_s, id) => {
+    if (!runHeavyNow(id)) throw new Error('It isn’t waiting any more: it started or stopped.');
+  },
   'session.setPlanMode': (s, channel, on) => s.setPlanMode(channel, on),
   'session.setAutopilot': (s, channel, on) => s.setAutopilot(channel, on),
   'session.setBuildWith': (s, channel, agent) => s.setBuildWith(channel, agent ?? null),
@@ -129,6 +146,7 @@ export const HANDLERS = {
   'session.follow': (s, name) => s.follow(name),
   'session.clearChat': (s, channel, opts) => s.clearChat(channel, opts),
   'session.react': (s, channel, id, emoji, on) => s.reactChat(channel, id, emoji, on),
+  'session.dismissTaskRun': (s, channel, id) => s.store.dispatch({ type: 'task_run_dismiss', channel, id }),
   'session.removePerson': (s, peerId) => s.removePerson(peerId),
   'session.newInviteLink': (s) => s.newInviteLink(),
   'session.setRoomOpen': (s, open) => s.setRoomOpen(open),
@@ -177,6 +195,8 @@ export const HANDLERS = {
     const ids = withDismissed(s.store.getState().dismissedNeeds, needId, live);
     s.store.dispatch({ type: 'needs_dismissed', ids });
     saveDismissedNeeds(ids);
+    // A team env offer dismissed is Not Now: its keys aren't offered again (BLG-1363).
+    if (needId.startsWith('team-env-offer:')) return teamOf(s)?.part(TeamEnv).dismissed(needId).then(() => undefined);
   },
   'people.forget': (s, peerId) => s.people.forget(peerId),
 
@@ -240,6 +260,7 @@ export const HANDLERS = {
     return { mediaType, data: bytes.toString('base64') };
   },
   'files.version': (s, at) => s.files.fileVersion(at),
+  'files.localImage': (_s, file, have) => readLocalImage(file, have),
   'files.read': (s, at) => s.files.readFile(at),
   'files.readRange': (s, at, range) => s.files.readRange(at, range),
 
@@ -248,13 +269,13 @@ export const HANDLERS = {
   'workspaces.refresh': (s) => ctl(s)?.refresh(),
   'workspaces.newWorktree': async (s, projectId, name, opts) => (await ctl(s)?.newWorktree(projectId, name, { ...(opts?.base ? { base: opts.base } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.copy ? { copy: opts.copy } : {}) }))?.id,
   'workspaces.newChat': async (s, projectId, title, dir, opts) => (await ctl(s)?.newChat(projectId, title, dir ?? undefined, opts?.titleFrom ? { titleFrom: opts.titleFrom } : {}))?.id,
-  'workspaces.startChat': (s, projectId, text, dir, opts) => (maybeStatsOf(s)?.prompt(`new-chat:${projectId}`, text), byYourHand(text, () => ctl(s)?.startChat(projectId, text, dir ?? undefined, { ...(opts?.terminal ? { terminal: true } : {}), ...(opts?.plan ? { plan: true } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...ownPick(opts) }))),
+  'workspaces.startChat': (s, projectId, text, dir, opts) => (maybeStatsOf(s)?.prompt(`new-chat:${projectId}`, text), byYourHand(text, () => ctl(s)?.startChat(projectId, text, dir ?? undefined, { ...(opts?.terminal ? { terminal: true } : {}), ...(opts?.plan ? { plan: true } : {}), ...(opts?.tasks ? { tasks: true } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.starters ? { starters: opts.starters } : {}), ...ownPick(opts), ...keptFirst(s, opts?.runsWith) }))),
   // Keys pasted into its first message (BLG-965) are its own variables before it starts, so its first run has them.
   'workspaces.startWorktree': async (s, projectId, text, opts) => {
     const vars = opts?.vars?.filter((v) => v.key) ?? [];
     const preset = vars.length > 0 && Boolean(opts?.id) && s.env.presetWorktree(opts!.id!, vars);
     try {
-      const id = (maybeStatsOf(s)?.prompt(`new-worktree:${projectId}`, text, opts?.agent?.runtime), await byYourHand(text, () => ctl(s)?.startWorktree(projectId, text, (prompt, rule, project) => s.nameTask(prompt, rule, project), { ...(opts?.base ? { base: opts.base } : {}), ...(opts?.name ? { name: opts.name } : {}), ...(opts?.plan ? { plan: true } : {}), ...(opts?.tasks ? { tasks: true } : {}), ...(opts?.quiet ? { quiet: true } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.terminal ? { terminal: true } : {}), ...(opts?.id ? { id: opts.id } : {}), ...(opts?.land ? { land: true } : {}), ...(opts?.copy ? { copy: opts.copy } : {}), ...ownPick(opts), nameLater: true })))?.id;
+      const id = (maybeStatsOf(s)?.prompt(`new-worktree:${projectId}`, text, opts?.agent?.runtime), await byYourHand(text, () => ctl(s)?.startWorktree(projectId, text, (prompt, rule, project) => s.nameTask(prompt, rule, project), { ...(opts?.base ? { base: opts.base } : {}), ...(opts?.name ? { name: opts.name } : {}), ...(opts?.plan ? { plan: true } : {}), ...(opts?.tasks ? { tasks: true } : {}), ...(opts?.quiet ? { quiet: true } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.terminal ? { terminal: true } : {}), ...(opts?.id ? { id: opts.id } : {}), ...(opts?.land ? { land: true } : {}), ...(opts?.pending !== undefined ? { pending: opts.pending } : {}), ...(opts?.copy ? { copy: opts.copy } : {}), ...(opts?.starters ? { starters: opts.starters } : {}), ...ownPick(opts), ...keptFirst(s, opts?.runsWith), nameLater: true })))?.id;
       if (id && preset && opts?.id === id) s.env.listInExample(id, vars);
       else if (id && vars.length) s.env.keepPasted({ workspaceId: id }, vars);
       // Made under another id (or not at all): the preset goes.
@@ -271,12 +292,18 @@ export const HANDLERS = {
   'workspaces.editPrompt': (s, id, line, text, mode) => ctl(s)?.editPrompt(id, line, text, mode),
   'workspaces.continueInWorktree': async (s, id, opts) =>
     // Claude starts there once whatever runs in the conversation now has finished (its session is complete then).
-    (await ctl(s)?.continueInWorktree(id, (prompt, rule, project) => s.nameTask(prompt, rule, project), { ...(opts?.task ? { task: opts.task } : {}), ...(opts?.base ? { base: opts.base } : {}), ...(opts?.name ? { name: opts.name } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), after: s.host.idle(`ws:${id}`) }))?.id,
+    (await ctl(s)?.continueInWorktree(id, (prompt, rule, project) => s.nameTask(prompt, rule, project), { ...(opts?.task ? { task: opts.task } : {}), ...(opts?.base ? { base: opts.base } : {}), ...(opts?.name ? { name: opts.name } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.project ? { project: opts.project } : {}), after: s.host.idle(`ws:${id}`) }))?.id,
   'workspaces.moveCheck': (s, id) => moverIn(s).check(id),
   'workspaces.movePack': (s, id, opts) => moverIn(s).packOut(id, opts),
   'workspaces.moveChunk': (s, token, n) => moverIn(s).chunk(token, n),
   'workspaces.moveReceive': (s, token, n, total, data) => moverIn(s).receive(token, n, total, data),
-  'workspaces.moveLand': (s, token, projectId, from) => moverIn(s).landIn(token, projectId, from),
+  'workspaces.moveLand': async (s, token, projectId, from, opts) => {
+    const id = await moverIn(s).landIn(token, projectId, from);
+    // Arrived on a factory: what it runs with there, and Private when the mover picked it (BLG-1536).
+    keepRunsWith(s, id, opts?.runsWith);
+    if (opts?.access === 'private') memberPolicyOf(s)?.arrived?.(id, 'private');
+    return id;
+  },
   'workspaces.moveDone': (s, id, to) => moverIn(s).done(id, to),
   'workspaces.moveUndo': (s, id) => moverIn(s).undo(id),
   'workspaces.archive': (s, id, force, opts) => (refuseKeeping(opts?.children), ctl(s)?.archive(id, force, { quiet: opts?.quiet })),
@@ -294,6 +321,7 @@ export const HANDLERS = {
   'workspaces.merge': (s, id, opts) => ctl(s)?.merge(id, opts),
   'workspaces.land': (s, id) => ctl(s)?.land(id),
   'workspaces.setLandOnBase': (s, id, on) => ctl(s)?.setLandOnBase(id, on),
+  'workspaces.checkInPending': (s, id, comment) => ctl(s)?.checkInPending(id, comment),
   'workspaces.prepareRemoval': (s, id) => ctl(s)?.prepareRemoval(id),
   'workspaces.applyEnvBack': (s, id, removed) => ctl(s)?.applyEnvBack(id, removed),
   'workspaces.keepEnvHere': (s, id) => ctl(s)?.keepEnvHere(id),
@@ -304,7 +332,10 @@ export const HANDLERS = {
     return ws ? worktreePorts(ws.path) : [];
   },
   'workspaces.askClaudeToReview': (s, id) => ctl(s)?.askClaudeToReview(id),
-  'workspaces.askClaudeToMerge': (s, id) => ctl(s)?.askClaudeToMerge(id),
+  'workspaces.askClaudeToMerge': (s, id, keep) => ctl(s)?.askClaudeToMerge(id, undefined, undefined, keep),
+  'workspaces.binarySides': (s, id) => ctl(s)?.binarySides(id) ?? [],
+  'workspaces.finish': (s, id) => finishWorktree(s, id),
+  'workspaces.fixFailedStep': (s, id, step, error) => ctl(s)?.fixFailedStep(id, step, error),
   'workspaces.compact': (s, id, instructions) => ctl(s)?.compact(id, instructions),
   'workspaces.openInFinder': (s, id) => ctl(s)?.openInFinder(id),
   'workspaces.setGroup': (s, projectId, group) => ctl(s)?.setGroup(projectId, group),
@@ -322,8 +353,11 @@ export const HANDLERS = {
   'workspaces.otherActivity': (s, projectId) => ctl(s)?.others.activity(projectId) ?? {},
   'workspaces.worktreeInfo': (s, id) => ctl(s)?.others.info(id),
   'workspaces.showConversation': (s, id, sessionId) => ctl(s)?.showConversation(id, sessionId) ?? false,
-  'workspaces.outsideConversations': (s, projectId, dir) => ctl(s)?.outsideConversations(projectId, dir) ?? { dir: dir ?? '', conversations: [] },
-  'workspaces.importOutside': (s, projectId, dir, sessionId, name) => ctl(s)?.importOutside(projectId, dir, sessionId, name),
+  'workspaces.outsideConversations': (s, projectId, dir, source) => ctl(s)?.outsideConversations(projectId, dir, source) ?? { dir: dir ?? '', conversations: [] },
+  'workspaces.importOutside': (s, projectId, dir, sessionId, name, source) => ctl(s)?.importOutside(projectId, dir, sessionId, name, source),
+  'workspaces.exportConversations': (s, file) => ctl(s)?.exportConversations(file) ?? Promise.reject(new Error('Workspaces aren’t ready yet')),
+  'workspaces.importAll': (s, projectId, source, where) => ctl(s)?.importAll(projectId, source, where) ?? { brought: 0, already: 0, failed: 0 },
+  'workspaces.importChat': (s, projectId, source, where, conversationId, name) => ctl(s)?.importChat(projectId, source, where, conversationId, name),
   'workspaces.removeOther': (s, id, force) => ctl(s)?.removeOther(id, force ?? false) ?? false,
   'workspaces.staleOthers': (s, projectId, source) => ctl(s)?.others.stale(projectId, source) ?? [],
   'workspaces.cleanUpOthers': (s, projectId, ids) => ctl(s)?.others.cleanUp(projectId, ids),
@@ -337,6 +371,7 @@ export const HANDLERS = {
   'workbench.run': (s, wsId) => started(bench(s)?.run(wsId)),
   'workbench.stopRun': (s, wsId) => bench(s)?.stopRun(wsId),
   'workbench.runSetup': (s, wsId) => bench(s)?.runSetup(wsId),
+  'workbench.setupLog': (s, wsId) => bench(s)?.setupLog(wsId) ?? Promise.resolve(undefined),
   'workbench.setScript': (s, projectId, kind, command, team) => bench(s)?.setScript(projectId, kind, command, team),
   'workbench.shareScripts': (s, projectId) => bench(s)?.shareScripts(projectId),
   'workbench.setAgent': (s, channel, agent, mode) => s.workbench?.setAgent(channel, agent ?? undefined, mode) ?? false,
@@ -368,6 +403,8 @@ export const HANDLERS = {
   },
   'workbench.editPrPrompt': (s) => bench(s)?.editPrPrompt(),
   'workbench.resetPrPrompt': (s) => bench(s)?.resetPrPrompt(),
+  'workbench.editPrompt': (s, id) => bench(s)?.editPrompt(id),
+  'workbench.resetPrompt': (s, id) => bench(s)?.resetPrompt(id),
   'workbench.measureDisk': (s) => bench(s)?.measureDisk(),
   'workbench.checkAgents': async (s) => (await bench(s)?.checkAgents()) ?? s.store.getState().runtimes,
   // The default subscription's, whose status its rows show.
@@ -377,8 +414,6 @@ export const HANDLERS = {
   },
   'workbench.search': (s, query) => bench(s)?.search(query),
   'workbench.openHit': (s, index) => bench(s)?.openHit(index),
-  'workbench.saveTemplate': (s, text, plan) => bench(s)?.saveTemplate(text, plan),
-  'workbench.removeTemplate': (s, id) => bench(s)?.removeTemplate(id),
 
   'terminals.shell': (s, wsId, size) => started(bench(s)?.shell(wsId, size)),
   'terminals.global': (s, key, dir, size) => started(bench(s)?.globalShell(key, dir, size)),
@@ -467,7 +502,24 @@ export const HANDLERS = {
   // → what it did, or why it couldn't (the Add projects sheet shows it on the folder's row).
   'projects.add': async (s, dir): Promise<AddResult> => {
     const abs = expandHome(dir);
-    if (isMainCheckout(abs)) return (await ctl(s)?.addProject(abs)) ?? {};
+    const c = ctl(s);
+    // A Plastic workspace with no git: its tasks use Plastic (plastic-tasks.ts), once cm answers there.
+    if (c && isPlasticProject(abs)) {
+      const cant = await c.manager.plasticCantAdd(abs);
+      if (cant) {
+        s.toast(cant.error, 'warn');
+        return cant;
+      }
+      const added = await c.addProject(abs);
+      const choice = added.project ? await c.manager.copyChoice(added.project.id).catch(() => undefined) : undefined;
+      const branch = c.manager.list.find((p) => p.id === added.project?.id)?.base;
+      return choice ? { ...added, tasks: { use: choice.use, via: 'plastic', ...(branch ? { branch } : {}) } } : added;
+    }
+    if (isMainCheckout(abs)) {
+      const added = (await c?.addProject(abs)) ?? {};
+      // A Plastic workspace whose folder has git of its own: its tasks use that git.
+      return added.project && isPlasticWorkspace(abs) && existsSync(path.join(abs, '.git')) ? { ...added, tasks: { use: 'full', via: 'folder_git' } } : added;
+    }
     if (findProjects([abs]).length) return (await ctl(s)?.addFolder(abs)) ?? {};
     const plain = existsSync(abs);
     const error = plain ? `${path.basename(abs)} isn't a git project yet` : `${abs} isn't there`;
@@ -475,12 +527,47 @@ export const HANDLERS = {
     // A plain folder: the Add projects sheet offers to set up git there (projects.initGit).
     return plain ? { error, canInit: true } : { error };
   },
+  'projects.plasticToAdd': (_s, dir) => {
+    const abs = expandHome(dir);
+    return isPlasticProject(abs);
+  },
+  'projects.plasticBranches': async (s, dir) => {
+    const c = ctl(s);
+    if (!c) throw new Error('No projects here');
+    return c.manager.plasticBranchesAt(expandHome(dir));
+  },
+  'projects.keep': (s, projectId) => ctl(s)?.keepProject(projectId),
+  'projects.publishPrivate': (s, projectId) => ctl(s)?.publishPrivate(projectId),
+  'projects.setWorkedOn': async (s, projectId, branch) => {
+    const c = ctl(s);
+    if (!c) throw new Error('No such project');
+    await c.manager.setWorkedOn(projectId, branch ?? null);
+    await c.refresh();
+  },
+  'projects.setPendingChanges': async (s, projectId, on) => {
+    const c = ctl(s);
+    if (!c) throw new Error('No such project');
+    c.manager.setPendingChanges(projectId, on);
+    // The manager holds it already: shown now, not after a refresh that waits on every task's cm status.
+    c.show();
+  },
   // Make a plain folder a git project (git, a .gitignore, a first commit), then add it.
-  'projects.initGit': async (s, dir): Promise<AddResult> => (await ctl(s)?.addProject(await initProject(expandHome(dir)))) ?? {},
+  // A Plastic workspace (no cm here, or by choice): git kept in Beluga's folder for its tasks (side-git.ts), nothing written into it.
+  'projects.initGit': async (s, dir): Promise<AddResult> => {
+    const abs = expandHome(dir);
+    const c = ctl(s);
+    if (!c) return {};
+    if (!isPlasticProject(abs)) return c.addProject(await initProject(abs));
+    const added = await c.addProject(await c.manager.setUpSideGit(abs));
+    const choice = added.project ? await c.manager.copyChoice(added.project.id).catch(() => undefined) : undefined;
+    return choice ? { ...added, tasks: { use: choice.use, via: 'side_git' } } : added;
+  },
   'projects.addFolder': (s, dir) => ctl(s)?.addFolder(expandHome(dir)),
   'projects.origin': async (s, projectId) => {
     const root = rootOf(s, projectId);
     if (!root) return null;
+    const plastic = await identityAt(ctl(s)?.manager.cm ?? runCm, root);
+    if (plastic) return plastic;
     return (await git(root, ['remote', 'get-url', 'origin'], 5_000).catch(() => '')).trim() || null;
   },
   'projects.copyChoice': async (s, projectId) => {
@@ -494,6 +581,13 @@ export const HANDLERS = {
     c.manager.setCopy(projectId, mode, { inRepo: Boolean(team) });
     await c.refresh();
     return c.manager.copyChoice(projectId);
+  },
+  // A Plastic project's tasks: Plastic workspaces (no git), or git worktrees with git kept in Beluga's folder.
+  'projects.setTasksUse': async (s, projectId, use) => {
+    const c = ctl(s);
+    if (!c) throw new Error('No such project');
+    await c.manager.setTasksUse(projectId, use);
+    await c.refresh();
   },
   'projects.devDriveChat': async (s, projectId) => {
     const c = ctl(s);
@@ -534,19 +628,33 @@ export const HANDLERS = {
     if (!c) throw new Error('No such project');
     return c.manager.makeDevDrive(projectId);
   },
-  'projects.moveToDevDrive': async (s, projectId) => {
+  'projects.moveToDevDrive': async (s, projectId, stop) => {
     const c = ctl(s);
     const project = c?.manager.list.find((p) => p.id === projectId && p.root);
     if (!c || !project) throw new Error('No such project');
-    // A run in the main folder is waited for; Beluga's own terminals and file watchers there let go, so the folder can be renamed.
+    // Agents that write in the folder (the main folder's, a git project's worktrees') hold the move until you say to stop them.
     const running = runningIn(project, busyChannels(s.store.getState().log));
-    if (running) throw new Error(`An agent is working in ${running}. Try again when it’s done. Nothing was changed.`);
+    if (running.length && !stop) return { inUse: running.map((w) => ({ kind: 'agent' as const, name: w.name })) };
+    for (const w of running) {
+      s.host.stopRun(`ws:${w.id}`, { quiet: true });
+      await s.host.idle(`ws:${w.id}`);
+    }
+    // Beluga's own terminals and file watchers in the main folder let go, so the folder can be renamed.
     for (const w of project.workspaces) if (w.path === project.root) bench(s)?.closeTerminals(w.id);
     s.shareService.unwatchUnder(project.root);
     await closePreviews();
-    const moved = await c.manager.moveToDevDrive(projectId);
-    await c.refresh();
-    return moved;
+    // Only programs that still name the folder are closed, whatever was asked.
+    if (stop?.length) await endPrograms((await usingFolder(project.root).catch(() => [])).flatMap((u) => (u.pid !== undefined && stop.includes(u.pid) ? [u.pid] : [])));
+    try {
+      const moved = await c.manager.moveToDevDrive(projectId);
+      await c.refresh();
+      return moved;
+    } catch (err) {
+      // Held by programs Beluga can name: the sheet lists them and offers to close them.
+      const programs = err instanceof FolderInUse ? await usingFolder(project.root).catch(() => []) : [];
+      if (!programs.length) throw err;
+      return { inUse: programs };
+    }
   },
   'projects.openDevDrive': (s, projectId) => {
     const c = ctl(s);
@@ -604,6 +712,8 @@ export const HANDLERS = {
   ...NETWORK_HANDLERS,
   ...ACCOUNT_HANDLERS,
   ...STRIPE_HANDLERS,
+  ...SLACK_HANDLERS,
+  ...FACTORY_HANDLERS,
   ...REVENUECAT_HANDLERS,
   ...SUPPORT_HANDLERS,
   ...TELEMETRY_HANDLERS,

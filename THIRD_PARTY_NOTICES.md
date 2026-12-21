@@ -26,3 +26,20 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY
 CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
 ```
+
+## noVNC
+
+A computer's desktop in the Mac app (`packages/mac/src/machines/desktop/`) is drawn by
+[noVNC](https://github.com/novnc/noVNC) (`@novnc/novnc`), used unmodified under the Mozilla Public License 2.0.
+Its source is at https://github.com/novnc/noVNC, and the license text is at https://mozilla.org/MPL/2.0/.
+noVNC bundles parts under their own licenses (pako: MIT; base64 and DES code: MPL-2.0 and BSD-style), listed in
+its `LICENSE.txt`.
+
+```
+noVNC is Copyright (C) 2022 The noVNC authors
+(./AUTHORS)
+
+This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+If a copy of the MPL was not distributed with this file, You can obtain one at
+https://mozilla.org/MPL/2.0/.
+```

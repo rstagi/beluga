@@ -21,7 +21,8 @@ run('npx', ['tsc', '-p', 'worklet/tsconfig.build.json']);
 // The compiled files are ES modules.
 writeFileSync(join(pkg, 'worklet/build/package.json'), '{ "type": "module" }\n');
 mkdirSync(join(pkg, 'worklet/dist'), { recursive: true });
-const hosts = ios ? ['ios-arm64', 'ios-arm64-simulator', 'ios-x64-simulator'] : ['android-arm64', 'android-arm', 'android-x64', 'android-ia32'];
+// One bundle for both phones: built for iOS, an Android build from the same checkout still finds its hosts (and the other way round).
+const hosts = ['android-arm64', 'android-arm', 'android-x64', 'android-ia32', 'ios-arm64', 'ios-arm64-simulator', 'ios-x64-simulator'];
 run('npx', ['bare-pack', '--linked', ...hosts.flatMap((h) => ['--host', h]), '--out', 'worklet/dist/link.bundle.mjs', 'worklet/build/packages/companion/worklet/link.js']);
 // 3. Link the native addons the bundle loads (udx-native, sodium-native, ...) into the directory
 //    react-native-bare-kit builds into the app (it lives in node_modules: re-run after npm install).

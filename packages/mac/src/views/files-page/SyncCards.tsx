@@ -9,7 +9,7 @@ import { ActionsDropdown, type ActionItem } from '../../components/SpecMenu.js';
 import { toast, useApi, useApp, useBeluga } from '../../lib/beluga.js';
 import { revealInFinder } from '../../lib/files.js';
 import { pickFolders } from '../../lib/projects.js';
-import { revealLabel } from '../../lib/os-words.js';
+import { computerTitle, revealLabel, thisComputer } from '../../lib/os-words.js';
 import { type Tone, ago, eventWords, linkTarget, peerWords, syncWords, tilde, whoSees, peerState } from './files-page-model.js';
 import s from './files-page.module.css';
 
@@ -63,12 +63,12 @@ export function LinkCard({ link, onOpenHere }: { link: SyncLinkView; onOpenHere?
   const words = syncWords(link, now);
   const icon: IconName = link.phase === 'synced' ? 'check' : link.phase === 'syncing' ? 'sync' : link.phase === 'paused' ? 'pause' : link.phase === 'offline' ? 'clock' : 'alert';
   const items: ActionItem[] = [
-    ...(onOpenHere ? [{ label: 'Open the Copy on This Mac', icon: 'folder' as const, onSelect: onOpenHere }] : []),
+    ...(onOpenHere ? [{ label: `Open the Copy on This ${computerTitle()}`, icon: 'folder' as const, onSelect: onOpenHere }] : []),
     { label: revealLabel(), icon: 'external', onSelect: () => void revealInFinder(client, link.localRoot) },
     link.phase === 'paused'
       ? { label: 'Resume Syncing', icon: 'play', separate: true, onSelect: () => void api.sync.pause(link.owner, link.share, false) }
       : { label: 'Pause Syncing', icon: 'pause', separate: true, onSelect: () => void api.sync.pause(link.owner, link.share, true) },
-    { label: 'Stop Syncing', icon: 'x', danger: true, hint: 'The files on this Mac stay', onSelect: () => void api.sync.unlink(link.owner, link.share).then(() => toast(client, `Stopped syncing ${link.label}. Its files stay in ${tilde(home, link.localRoot)}`)) },
+    { label: 'Stop Syncing', icon: 'x', danger: true, hint: `The files on ${thisComputer()} stay`, onSelect: () => void api.sync.unlink(link.owner, link.share).then(() => toast(client, `Stopped syncing ${link.label}. Its files stay in ${tilde(home, link.localRoot)}`)) },
   ];
   return (
     <section className={s.card} aria-label={`Sync: ${words.title}`}>
@@ -88,14 +88,14 @@ export function LinkCard({ link, onOpenHere }: { link: SyncLinkView; onOpenHere?
       <div className={s.cardRows}>
         <div className={s.fact}>
           <Icon name="laptop" size={13} />
-          <span>On this Mac:</span>
+          <span>On {thisComputer()}:</span>
           <button type="button" className={s.factLink} title={link.localRoot} onClick={onOpenHere ?? (() => void revealInFinder(client, link.localRoot))}>
             {tilde(home, link.localRoot)}
           </button>
         </div>
         <div className={s.fact}>
           <Icon name="sync" size={13} />
-          <span>Adds, changes and deletes go both ways while both Macs are online. Deleted files go to the Trash.</span>
+          <span>Adds, changes and deletes go both ways while you’re both online. Deleted files go to the Trash.</span>
         </div>
       </div>
       <Activity events={events} now={now} />
@@ -110,7 +110,7 @@ export function LinkOffer({ owner, share, label, ownerName }: { owner: string; s
   const home = useApp((st) => st.home);
   const [busy, setBusy] = useState(false);
   const choose = async (): Promise<void> => {
-    const picked = await pickFolders(`Choose where ${label} goes on this Mac`);
+    const picked = await pickFolders(`Choose where ${label} goes on ${thisComputer()}`);
     if (!picked?.[0]) return;
     const target = linkTarget(picked[0], label);
     setBusy(true);
@@ -124,18 +124,18 @@ export function LinkOffer({ owner, share, label, ownerName }: { owner: string; s
     }
   };
   return (
-    <section className={s.card} aria-label="Sync to this Mac">
+    <section className={s.card} aria-label={`Sync to ${thisComputer()}`}>
       <div className={s.cardTop}>
         <Badge icon="sync" tone="info" />
         <div className={s.cardText}>
-          <span className={s.cardTitle}>Keep a copy of {label} on this Mac</span>
+          <span className={s.cardTitle}>Keep a copy of {label} on {thisComputer()}</span>
           <span className={s.cardDetail}>
-            Pick a folder and it becomes a shared folder: what you add, change or delete there goes to {ownerName}, and theirs comes to you, while both Macs are online. Files already there are kept.
+            Pick a folder and it becomes a shared folder: what you add, change or delete there goes to {ownerName}, and theirs comes to you, while you’re both online. Files already there are kept.
           </span>
         </div>
         <div className={s.cardActions}>
           <Button variant="primary" icon="sync" disabled={busy} onClick={() => void choose()}>
-            {busy ? 'Linking…' : 'Sync to This Mac…'}
+            {busy ? 'Linking…' : `Sync to This ${computerTitle()}…`}
           </Button>
         </div>
       </div>

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { belugaEnv } from '../core/beluga-env.js';
@@ -78,7 +78,7 @@ async function adminDir(dir: string): Promise<string | undefined> {
  */
 export async function touchedAt(dir: string): Promise<number | undefined> {
   const admin = await adminDir(dir);
-  const files = admin ? [path.join(admin, 'logs', 'HEAD'), path.join(admin, 'index'), path.join(admin, 'HEAD')] : [path.join(dir, '.git')];
+  const files = admin ? [path.join(admin, 'logs', 'HEAD'), path.join(admin, 'index'), path.join(admin, 'HEAD')] : [g.gitEnv(dir).GIT_DIR ?? path.join(dir, '.git')];
   const times = await Promise.all(files.map((f) => stat(f).then((st) => st.mtimeMs, () => 0)));
   const latest = Math.max(0, ...times);
   return latest > 0 ? Math.round(latest) : undefined;
@@ -117,7 +117,7 @@ const deleting = new Set<Promise<void>>();
 export const deletesSettled = (): Promise<void> => Promise.all([...deleting]).then(() => undefined);
 
 const run = (cmd: string, args: readonly string[]): Promise<void> =>
-  new Promise((resolve, reject) => execFile(cmd, [...args], (err) => (err ? reject(err) : resolve())));
+  new Promise((resolve, reject) => execFile(cmd, [...args], { windowsHide: true }, (err) => (err ? reject(err) : resolve())));
 
 /**
  * Delete a folder nobody uses any more, at the lowest disk priority (macOS's background QoS,
@@ -141,10 +141,110 @@ function deleteInBackground(dir: string): void {
           : run('nice', ['-n', '19', 'rm', '-rf', dir])
     ).catch(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }));
   const job: Promise<void> = rmrf()
-    .catch(() => (process.platform === 'win32' ? run('attrib', ['-R', `${dir}\\*`, '/S', '/D']) : run('chmod', ['-R', 'u+w', dir])).then(rmrf))
-    .catch(() => undefined)
+    .catch(() => writable(dir).then(rmrf))
+    .catch((err: unknown) => keepTrying(dir, err))
     .finally(() => deleting.delete(job));
   deleting.add(job);
+}
+
+/** Read-only files (some package caches) made writable: attrib on Windows, chmod elsewhere. */
+const writable = (dir: string): Promise<void> => (process.platform === 'win32' ? run('attrib', ['-R', `${dir}\\*`, '/S', '/D']) : run('chmod', ['-R', 'u+w', dir])).catch(() => undefined);
+
+/** Delete a folder now, waiting through a held file a few times (Windows): node's rm retries EBUSY, EPERM and ENOTEMPTY. */
+async function deleteNow(dir: string): Promise<void> {
+  const opts = { recursive: true, force: true, maxRetries: 3, retryDelay: 100 } as const;
+  await rm(dir, opts).catch(() => writable(dir).then(() => rm(dir, opts)));
+}
+
+/**
+ * Folders that couldn't be deleted yet (B2-113): on Windows a process with its folder or an open
+ * file inside holds them. Kept in a list in Beluga's home (trackLeftovers) and tried again until
+ * they go: at once, then less and less often while the daemon runs, and at its next start.
+ */
+const leftovers = new Set<string>();
+let leftoversFile: string | undefined;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let retryStep = 0;
+const RETRY_MS = [500, 2_000, 10_000, 60_000, 600_000];
+
+function saveLeftovers(): void {
+  if (!leftoversFile) return;
+  try {
+    mkdirSync(path.dirname(leftoversFile), { recursive: true });
+    writeFileSync(leftoversFile, `${JSON.stringify([...leftovers], null, 2)}\n`);
+  } catch (err) {
+    console.warn(`[worktrees] couldn't write the list of folders still to delete (${leftoversFile}):`, err);
+  }
+}
+
+function scheduleRetry(): void {
+  if (retryTimer || !leftovers.size) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = undefined;
+    retryStep = Math.min(retryStep + 1, RETRY_MS.length - 1);
+    void retryLeftovers();
+  }, RETRY_MS[retryStep]);
+  retryTimer.unref?.();
+}
+
+/** A folder that couldn't be deleted: recorded (never dropped silently), and tried again later. */
+function keepTrying(dir: string, err: unknown): void {
+  if (!existsSync(dir)) return;
+  console.warn(`[worktrees] couldn't delete ${dir} yet, will try again:`, (err as Error)?.message ?? err);
+  if (!leftovers.has(dir)) {
+    leftovers.add(dir);
+    retryStep = 0;
+    saveLeftovers();
+  }
+  scheduleRetry();
+}
+
+/** Delete a folder at once, or record it to try again later. → whether it's gone. */
+export async function deleteOrKeepTrying(dir: string): Promise<boolean> {
+  try {
+    await deleteNow(dir);
+  } catch (err) {
+    keepTrying(dir, err);
+  }
+  return !existsSync(dir);
+}
+
+/** A recorded folder was moved (a restore set it aside to put the worktree back there): it's tried where it is now. */
+export function movedLeftover(from: string, to: string): void {
+  if (!leftovers.delete(from)) return;
+  leftovers.add(to);
+  saveLeftovers();
+}
+
+/** A git worktree or a Plastic task's workspace is there (again): never a leftover to delete. */
+export const isCheckout = (dir: string): boolean => existsSync(path.join(dir, '.git')) || existsSync(path.join(dir, '.plastic'));
+
+/** Try every recorded folder again. → those still there. */
+export async function retryLeftovers(): Promise<string[]> {
+  for (const dir of [...leftovers]) {
+    // A worktree there again (restored): never Beluga's to delete.
+    if (!SET_ASIDE.test(path.basename(dir)) && isCheckout(dir)) leftovers.delete(dir);
+    else if (existsSync(dir)) await deleteNow(dir).catch((err: unknown) => console.warn(`[worktrees] ${dir} still can't be deleted:`, (err as Error)?.message ?? err));
+    if (!existsSync(dir)) leftovers.delete(dir);
+  }
+  saveLeftovers();
+  scheduleRetry();
+  return [...leftovers];
+}
+
+/** The folders still waiting to be deleted. */
+export const leftoverFolders = (): string[] => [...leftovers];
+
+/** Keep the list in this file (Beluga's home), and try what an earlier run left now (daemon start). */
+export function trackLeftovers(file: string): Promise<string[]> {
+  leftoversFile = file;
+  try {
+    for (const dir of JSON.parse(readFileSync(file, 'utf8')) as unknown[]) if (typeof dir === 'string') leftovers.add(dir);
+  } catch {
+    // No list yet (or unreadable): nothing to try.
+  }
+  retryStep = 0;
+  return retryLeftovers();
 }
 
 const SET_ASIDE = /^\..+\.removing-\d+$/;
@@ -171,7 +271,13 @@ export async function renameFolder(from: string, to: string, { platform = proces
 export async function deleteFolderInBackground(dir: string): Promise<void> {
   if (!existsSync(dir)) return;
   const aside = asideOf(dir);
-  await renameFolder(dir, aside);
+  try {
+    await renameFolder(dir, aside);
+  } catch {
+    // Held (Windows): deleted where it is, or recorded and tried again.
+    await deleteOrKeepTrying(dir);
+    return;
+  }
   deleteInBackground(aside);
 }
 
@@ -218,12 +324,22 @@ export async function removeWorktreeKeepingBranch(repo: string, dir: string, for
   try {
     await renameFolder(dir, aside);
   } catch {
-    return g.removeWorktree(repo, dir, force); // something holds it: the slow way
+    // Something holds it (on Windows a process with its folder inside): the slow way. Git forgets
+    // it and deletes what it can, but stops at the first held file; the rest is deleted here, or
+    // recorded and tried again until it goes (B2-113: these were left for good).
+    try {
+      return await g.removeWorktree(repo, dir, force);
+    } catch (err) {
+      if (!existsSync(dir) || existsSync(path.join(dir, '.git'))) throw err; // git refused: it's still a worktree
+      await g.git(repo, ['worktree', 'prune']).catch((e: unknown) => console.warn(`[worktrees] git worktree prune in ${repo} failed:`, e));
+      await deleteOrKeepTrying(dir);
+      return;
+    }
   }
   try {
     await g.removeWorktree(repo, dir, true);
   } catch (err) {
-    await rename(aside, dir).catch(() => undefined); // git still lists it: put it back
+    await rename(aside, dir).catch((e: unknown) => console.warn(`[worktrees] couldn't put ${dir} back from ${aside}:`, e)); // git still lists it: put it back
     throw err;
   }
   deleteInBackground(aside);

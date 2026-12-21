@@ -1,6 +1,7 @@
 import type { MethodRow, Scope } from './method-tool.js';
 
-/** What the UI does in a chat or a worktree, on git, pull requests, CI and issues. Reads, changes, and what leaves this Mac asks once. */
+/** What the UI does in a chat or a worktree, on git, pull requests, CI and issues. Reads, changes, and what leaves this Mac asks once.
+ * A Plastic project has its own tools for the git ones (plastic.ts), and these refuse there with their names. */
 
 const chat: Scope = { on: 'chat', arg: 'chat' };
 const channel: Scope = { on: 'channel', arg: 'channel' };
@@ -12,13 +13,14 @@ const none: Scope = { on: 'none' };
 export const WORK_ROWS: readonly MethodRow[] = [
   // ---- a chat
   { name: 'chat_set_plan_mode', method: 'session.setPlanMode', params: ['channel', 'on'], scope: channel, writes: true, description: 'Turn plan mode on or off in a chat (channel: ws:<chat id>).' },
+  { name: 'chat_set_build_with', method: 'session.setBuildWith', params: ['channel', 'agent'], scope: channel, writes: true, description: 'Who builds what is planned in a chat once it is approved: an agent (runtime and label, from beluga_capabilities), or null for the same agent.' },
   { name: 'chat_clear', method: 'session.clearChat', params: ['channel', 'options'], scope: channel, writes: true, description: 'Clear a chat\'s messages. A person is asked each time.' },
   { name: 'chat_compact', method: 'session.compact', params: ['channel', 'instructions'], scope: channel, writes: true, description: 'Compact a chat\'s conversation now.' },
   { name: 'chat_btw', method: 'session.btw', params: ['channel', 'question'], scope: channel, writes: true, description: 'Ask a side question beside a chat. It does not become part of the conversation.' },
   { name: 'chat_btw_dismiss', method: 'session.btwDismiss', params: ['channel'], scope: channel, writes: true, description: 'Dismiss a chat\'s side question.' },
-  { name: 'chat_fork', method: 'workspaces.fork', params: ['chat', 'name', 'options'], scope: chat, writes: true, description: 'Copy a chat or worktree into a new worktree, with its conversation. options.copy: "instant" or "full" (unset: as its project says).' },
+  { name: 'chat_fork', method: 'workspaces.fork', params: ['chat', 'name', 'options'], scope: chat, writes: true, description: 'Copy a chat or worktree into a new worktree, with its conversation (a Plastic task: a new task on a branch at its changeset, with its pending files). options.copy: "instant" or "full" (unset: as its project says).' },
   { name: 'chat_edit_message', method: 'workspaces.editPrompt', params: ['chat', 'message', 'text', 'how'], scope: chat, writes: true, description: 'Edit a sent message. here rewinds the conversation to it, files too; fork goes on in a new worktree or chat.' },
-  { name: 'chat_continue_in_worktree', method: 'workspaces.continueInWorktree', params: ['chat', 'options'], scope: chat, writes: true, description: 'Carry a chat into a new worktree and go on there.' },
+  { name: 'chat_continue_in_worktree', method: 'workspaces.continueInWorktree', params: ['chat', 'options'], scope: chat, writes: true, description: 'Carry a chat into a new worktree and go on there. A chat with no project needs options.project (a project name or id).' },
   { name: 'chat_remove', method: 'workspaces.remove', params: ['chat', 'options'], scope: chat, writes: true, takes: (a, calls) => calls.family([String(a.chat)], 'delete'), refused: 'Beluga deleted nothing: the chat or a thread of it has work that would be lost, or it could not be deleted. Archive it, or ask the user to delete it in Beluga.', description: 'Delete a chat or worktree for good, with its threads. Beluga refuses when a thread has uncommitted or unpushed work. A person is asked each time.' },
   { name: 'chat_steps', method: 'agent.steps', params: ['channel', 'item', 'after'], scope: channel, description: 'The steps of one agent answer in a chat.' },
   { name: 'chat_step', method: 'agent.step', params: ['channel', 'item', 'step'], scope: channel, description: 'One step of an agent answer, with its details.' },
@@ -53,9 +55,9 @@ export const WORK_ROWS: readonly MethodRow[] = [
   { name: 'sidebar_arrange', method: 'workspaces.arrange', params: ['item', 'where'], scope: none, description: 'Move a project or group in the sidebar.' },
   { name: 'work_refresh', method: 'workspaces.refresh', params: [], scope: none, description: 'Look at the projects and their worktrees again.' },
   // ---- a worktree
-  { name: 'worktree_commit', method: 'workspaces.commit', params: ['chat', 'message'], scope: chat, writes: true, description: 'Commit what changed in a worktree.' },
-  { name: 'worktree_changes', method: 'workspaces.review', params: ['chat'], scope: chat, description: 'Load what changed in a worktree.' },
-  { name: 'worktree_diff', method: 'diff.load', params: ['chat'], scope: chat, description: 'The diff of a workspace.' },
+  { name: 'worktree_commit', method: 'workspaces.commit', params: ['chat', 'message'], scope: chat, writes: true, description: 'Commit what changed in a git worktree. A Plastic task: plastic_checkin.' },
+  { name: 'worktree_changes', method: 'workspaces.review', params: ['chat'], scope: chat, description: 'Load what changed in a worktree. A Plastic task: plastic_changes, in changesets.' },
+  { name: 'worktree_diff', method: 'diff.load', params: ['chat'], scope: chat, description: 'The diff of a workspace. A Plastic task: plastic_changes with a file.' },
   { name: 'worktree_info', method: 'workspaces.worktreeInfo', params: ['chat'], scope: chat, description: 'Facts about a worktree.' },
   { name: 'worktree_scratch', method: 'workspaces.scratch', params: ['chat'], scope: chat, description: 'A worktree\'s scratch folder and its files.' },
   { name: 'worktree_archive_plan', method: 'workspaces.archivePlan', params: ['chat'], scope: chat, description: 'What archiving a worktree would throw away and keep.' },
@@ -67,6 +69,7 @@ export const WORK_ROWS: readonly MethodRow[] = [
   { name: 'worktree_run', method: 'workbench.run', params: ['chat'], scope: chat, writes: true, description: 'Start a worktree\'s run script.' },
   { name: 'worktree_stop_run', method: 'workbench.stopRun', params: ['chat'], scope: chat, writes: true, description: 'Stop a worktree\'s run script.' },
   { name: 'worktree_run_setup', method: 'workbench.runSetup', params: ['chat'], scope: chat, writes: true, description: 'Run a worktree\'s setup script.' },
+  { name: 'worktree_setup_log', method: 'workbench.setupLog', params: ['chat'], scope: chat, description: 'The output of a worktree\'s last setup run, from its log.' },
   { name: 'project_set_script', method: 'workbench.setScript', params: ['project', 'kind', 'command', 'shared'], scope: project, description: 'Set a project\'s setup or run script. It runs code later, so below full each change asks once.' },
   { name: 'chat_set_model', method: 'workbench.setModel', params: ['channel', 'model'], scope: channel, writes: true, description: 'Choose the model of a chat.' },
   { name: 'chat_set_effort', method: 'workbench.setEffort', params: ['channel', 'effort'], scope: channel, writes: true, description: 'Choose how hard the agent of a chat thinks (low, medium, high, xhigh, max, or auto).' },
@@ -108,7 +111,7 @@ export const WORK_ROWS: readonly MethodRow[] = [
   { name: 'git_commit_show', method: 'git.commit', params: ['where', 'hash'], scope: either, description: 'One commit: message, files and diffs.' },
   { name: 'git_filters', method: 'git.filters', params: ['where'], scope: either, description: 'History\'s branches, tags and recent authors.' },
   { name: 'git_worktree_at', method: 'git.worktreeAt', params: ['project', 'hash', 'name'], scope: project, description: 'Start a worktree from a commit.' },
-  { name: 'project_branches', method: 'workspaces.branches', params: ['project'], scope: project, description: 'What a new worktree can start from.' },
+  { name: 'project_branches', method: 'workspaces.branches', params: ['project'], scope: project, description: 'What a new worktree can start from. A Plastic project: the server’s branches, the one tasks start from first.' },
   // ---- CI
   { name: 'ci_runs', method: 'ci.runs', params: ['project', 'options'], scope: project, description: 'A project\'s latest workflow runs.' },
   { name: 'ci_run', method: 'ci.run', params: ['project', 'run', 'options'], scope: project, description: 'One workflow run, with its jobs and steps.' },
@@ -116,6 +119,8 @@ export const WORK_ROWS: readonly MethodRow[] = [
   { name: 'ci_log', method: 'ci.log', params: ['project', 'job'], scope: project, description: 'The end of a job\'s log.' },
   { name: 'ci_rerun', method: 'ci.rerun', params: ['project', 'run', 'options'], scope: project, description: 'Run a workflow again: all of it, or only the failed jobs.' },
   { name: 'ci_cancel', method: 'ci.cancel', params: ['project', 'run'], scope: project, description: 'Stop a workflow run.' },
+  { name: 'ci_deploy', method: 'ci.deploy', params: ['project', 'sha', 'options'], scope: project, description: 'The deploy checks after a merge, for one commit sha (force: look again now).' },
+  { name: 'ci_investigate_deploy', method: 'ci.investigateDeploy', params: ['chat'], scope: chat, writes: true, description: 'Ask the agent in a worktree to find why the deploy after its merge failed.' },
   // ---- issues
   { name: 'issue_pulls', method: 'issues.pulls', params: ['project', 'options'], scope: project, description: 'A project\'s open pull requests.' },
   { name: 'issue_list', method: 'issues.list', params: ['project', 'options'], scope: project, description: 'A project\'s GitHub issues.' },

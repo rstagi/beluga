@@ -50,6 +50,22 @@ describe('the outbox', () => {
     expect(() => box.add(MINI, 'session.submit', submit('one more'))).toThrow(/already wait/);
   });
 
+  it('keeps what your phone asks of a computer it can’t reach: a question, a message, a new worktree (BLG-1432)', async () => {
+    const box = new MachineOutbox(file());
+    box.add(MINI, 'companion.ask', [{ target: { project: 'p1' }, text: 'How does login work?' }]);
+    box.add(MINI, 'companion.ask', [{ target: { topic: 'conv:ws:a1' }, text: 'And the tests?' }]);
+    box.add(MINI, 'workspaces.startWorktree', ['p1', 'Fix the redirect', { quiet: true }]);
+    expect(box.list(MINI).map((i) => [i.channel, i.text])).toEqual([
+      ['new', 'How does login work?'],
+      ['ws:a1', 'And the tests?'],
+      ['new', 'Fix the redirect'],
+    ]);
+    expect(box.list(MINI, 'ws:a1').map((i) => i.text)).toEqual(['And the tests?']);
+    const sent: string[] = [];
+    expect(await box.flush(MINI, async (method) => (sent.push(method), 'sent'))).toBe(3);
+    expect(sent).toEqual(['companion.ask', 'companion.ask', 'workspaces.startWorktree']);
+  });
+
   it('sends in order; a link that’s gone stops it and the rest wait; a refused one is dropped', async () => {
     const box = new MachineOutbox(file());
     for (const t of ['a', 'b', 'c', 'd']) box.add(MINI, 'session.submit', submit(t));

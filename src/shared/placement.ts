@@ -23,6 +23,12 @@ export interface Candidate {
   readonly freeDiskGB?: number;
   readonly agentsRunning: number;
   readonly rttMs?: number;
+  /**
+   * A factory (BLG-1530): the work waiting in its queue, and whether its runs are full now. A full
+   * factory with a queue isn't picked (new work would wait there); what waits counts as busy.
+   */
+  readonly queued?: number;
+  readonly full?: boolean;
 }
 
 export type Factor = 'memory' | 'load' | 'disk' | 'agents' | 'link';
@@ -55,6 +61,7 @@ export function cantTake(c: Candidate): string | undefined {
   if (c.runtime === 'limited') return 'at its plan’s limit';
   if (!c.hasProject && !c.canClone) return 'can’t get the project';
   if (c.freeDiskGB !== undefined && c.freeDiskGB < MIN_DISK_GB) return 'nearly out of disk';
+  if (c.full && (c.queued ?? 0) > 0) return `full, with ${c.queued} waiting in its queue`;
   return undefined;
 }
 
@@ -66,7 +73,7 @@ function factorsOf(c: Candidate, all: readonly Candidate[]): Record<Factor, numb
   return {
     memory: mem > 0 ? c.freeMemGB / mem : 1,
     load: 1 - Math.min(1, Math.max(0, c.loadPerCore)),
-    agents: 1 / (1 + Math.max(0, c.agentsRunning)),
+    agents: 1 / (1 + Math.max(0, c.agentsRunning) + Math.max(0, c.queued ?? 0)),
     disk: c.freeDiskGB === undefined ? 0.5 : disk > 0 ? c.freeDiskGB / disk : 1,
     link: c.rttMs === undefined ? 0.5 : 1 - Math.min(1, c.rttMs / SLOW_RTT_MS),
   };
@@ -84,7 +91,7 @@ function factorWords(f: Factor, c: Candidate): string {
     case 'load':
       return `the least busy CPU (${Math.round(c.loadPerCore * 100)}%)`;
     case 'agents':
-      return c.agentsRunning ? `the fewest tasks running (${c.agentsRunning})` : 'no tasks running';
+      return c.queued ? `the fewest tasks running or waiting (${c.agentsRunning + c.queued})` : c.agentsRunning ? `the fewest tasks running (${c.agentsRunning})` : 'no tasks running';
     case 'disk':
       return `the most free disk (${Math.round(c.freeDiskGB ?? 0)} GB)`;
     case 'link':

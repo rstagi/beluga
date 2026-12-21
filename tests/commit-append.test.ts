@@ -19,6 +19,10 @@ describe('buildCommitAppend', () => {
     expect(text).not.toContain('git push');
   });
 
+  it('every worktree run hears that hashes alone never prove work is not on a branch (BLG-1517)', () => {
+    for (const text of [buildCommitAppend(), buildCommitAppend(open()), buildCommitAppend(undefined, 'main')]) expect(text).toContain('a squash or rebase merge writes new commits');
+  });
+
   it('an open PR: push the branch to it at the end of a turn that committed, never forced', () => {
     const text = buildCommitAppend(open());
     expect(text).toContain("This branch's pull request is open: PR #398 (https://github.com/o/r/pull/398)");
@@ -53,6 +57,15 @@ describe('runInstructions: a worktree run carries its open PR', () => {
     expect(runInstructions(input({ openPr: open() }), 'kay')).toContain('git push origin beluga/inline-component-preview');
     expect(runInstructions(input(), 'kay')).toContain('not on a pull request yet');
     expect(runInstructions(input(), 'kay')).not.toContain('git push');
+  });
+
+  it('merged into main with no PR (BLG-1517): says where it is, and that hashes are no proof', () => {
+    const pushed = runInstructions(input({ mergedHere: { into: 'main', remote: 'origin/main' } }), 'kay');
+    expect(pushed).toContain("This branch's work is already merged: it is in main in the owner's main folder and on origin/main");
+    expect(pushed).toContain('never say the work is not merged from hashes alone');
+    expect(pushed).not.toContain('This branch has no pull request yet');
+    const kept = runInstructions(input({ mergedHere: { into: 'main', upstream: 'origin/main' } }), 'kay');
+    expect(kept).toContain('not pushed to origin/main yet');
   });
 
   it('a plan’s task follows its brief instead', () => {

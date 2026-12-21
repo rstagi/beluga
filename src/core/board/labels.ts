@@ -47,6 +47,16 @@ export const DEFAULT_LABELS: readonly LabelDef[] = [
   { name: 'chore', icon: 'wrench', color: 'grey', hint: 'Upkeep: cleanup, tooling, dependencies' },
 ];
 
+/**
+ * Beluga's own label: on every task a plan made (Board.create with origin 'plan'), and on no other.
+ * Nobody puts it on or takes it off (Board.allowedLabels), so it isn't in a project's set: no menu
+ * offers it and Claude never picks it. It still has a look, and the Tasks filter lists it.
+ */
+export const PLAN_LABEL: LabelDef = { name: 'in-plan', icon: 'flag', color: 'teal', hint: 'Made by a plan' };
+/** Said when someone tries to put it on or take it off. */
+export const PLAN_LABEL_ONLY = 'In Plan is Beluga’s own label: it’s on the tasks a plan made, and can’t be added or removed';
+export const hasPlanLabel = (labels: readonly string[]): boolean => labels.some((l) => cleanLabelName(l) === PLAN_LABEL.name);
+
 /** A label's name as tasks keep it: one short lowercase word or two joined by a dash. */
 export const LABEL_NAME = /^[a-z0-9][a-z0-9-]{0,23}$/;
 export const cleanLabelName = (name: string): string => name.trim().toLowerCase().replace(/\s+/g, '-');
@@ -59,10 +69,11 @@ export function labelsFor(board: Pick<BoardState, 'projects'>, projectId: string
 }
 
 /** A label in a project's set, if it is one. */
-export const labelDef = (board: Pick<BoardState, 'projects'>, projectId: string, name: string): LabelDef | undefined => labelsFor(board, projectId).find((l) => l.name === name.toLowerCase());
+export const labelDef = (board: Pick<BoardState, 'projects'>, projectId: string, name: string): LabelDef | undefined => [...labelsFor(board, projectId), PLAN_LABEL].find((l) => l.name === name.toLowerCase());
 
 /** "dark-mode" → "Dark mode": how screens write a label. */
 export const labelTitle = (name: string): string => {
+  if (name === PLAN_LABEL.name) return 'In Plan';
   const words = name.replace(/-/g, ' ');
   return words ? words[0]!.toUpperCase() + words.slice(1) : words;
 };

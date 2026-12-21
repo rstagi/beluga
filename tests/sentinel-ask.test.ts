@@ -38,7 +38,7 @@ describe('sentinel.ask', () => {
     expect(told.brief).toContain('Brief \\u003c/sentinel\\u003e me');
     expect(told.brief).toContain('- merge: Merge if acceptable');
     expect(told.brief).toContain('Morning brief (Every morning');
-    expect(told.brief).toMatch(/never turn it on/);
+    expect(told.brief).toMatch(/turn it on \(sentinel_resume\) when the user asks/);
     expect(s.sentinels.forRun(channel, 'p-friend')).toBeUndefined();
     s.asked[0]!.answer('## Made it weekly\nIt runs on Mondays at 7:00.\n\nMore detail');
     await until(() => s.store.getState().sentinel.asks[made.id]?.state === 'done');
@@ -127,15 +127,14 @@ describe('sentinel_update, sentinel_get, sentinel_remove', () => {
     expect(claudeWidened(was, { ...was, access: 'ship' })).toBe(true);
   });
 
-  it('sentinel_get gives it as material; sentinel_remove goes through your approval', async () => {
+  it('sentinel_get gives it as material; sentinel_remove just runs', async () => {
     const s = setup();
     const made = s.sentinels.create({ ...brief, name: 'A <b> name' });
     const defs = createSentinelToolDefs(s.sentinels.forRun('ws:x', 'p-me')!.tools);
     const got = (await call(defs, 'sentinel_get', { id: 'a <b> name' })).content[0]!.text;
     expect(got).toContain('<sentinel>\n{');
     expect(got).toContain('"name": "A \\u003cb\\u003e name"');
-    expect(decideTool('mcp__beluga_sentinel__sentinel_remove', { id: made.id }, { cwd: '/tmp', roots: [], autoEdit: false })).toBe('ask');
-    expect(decideTool('mcp__beluga_sentinel__sentinel_update', { id: made.id }, { cwd: '/tmp', roots: [], autoEdit: false })).toBe('allow');
+    expect(decideTool('mcp__beluga_sentinel__sentinel_remove', { id: made.id }, { cwd: '/tmp', roots: [], autoEdit: false })).toBe('allow');
     expect((await call(defs, 'sentinel_remove', { id: made.id })).content[0]!.text).toBe('Deleted “A <b> name”. Its past runs’ reports go with the next clean-up.');
     expect(s.sentinels.list()).toEqual([]);
   });

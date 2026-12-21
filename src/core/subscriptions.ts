@@ -12,6 +12,7 @@ import type { RunFailure } from '../shared/run-failure.js';
 import {
   type ChosenSubscription,
   MAIN_SUBSCRIPTION,
+  SUBSCRIPTIONS_KEPT_MAX,
   SUBSCRIPTIONS_MAX,
   SUBSCRIPTION_RUNTIMES,
   type SubscriptionRuntime,
@@ -31,6 +32,7 @@ import {
   subscriptionsFor,
 } from '../shared/subscriptions.js';
 import { chosenAgent } from './settings.js';
+import type { FactoryRunsGate } from '../factory/runs-with.js';
 import type { Store } from './store.js';
 import { projectOfFolder } from './telemetry-store.js';
 
@@ -94,17 +96,25 @@ export class Subscriptions implements SubscriptionDesk {
   /** The chats whose last run wasn't on the model picked there (undefined: none was), as its account hasn't that one, and the model it was on. */
   private readonly elsewhere = new Map<string, { readonly picked: string | undefined; readonly lacks: string; readonly model: string }>();
 
+  /** On a factory: its items run on what their Runs With resolves to (factory/runs-with.ts), never on a pick here. */
+  private factory?: FactoryRunsGate;
+
   constructor(private readonly deps: SubscriptionsDeps) {}
+
+  /** This computer is a factory: from now on its items' runs are resolved there. */
+  attachFactory(gate: FactoryRunsGate | undefined): void {
+    this.factory = gate;
+  }
 
   // ---- what you do
 
   /** A new one, and its sign-in opened. Its id. */
-  async add(runtime: SubscriptionRuntime, name: string): Promise<string> {
-    if (subscriptionsFor(this.all, runtime).length > SUBSCRIPTIONS_MAX) throw new Error(`That’s as many ${AGENTS[runtime].label} subscriptions as Beluga keeps.`);
+  async add(runtime: SubscriptionRuntime, name: string, max: number = SUBSCRIPTIONS_MAX, open = true): Promise<string> {
+    if (subscriptionsFor(this.all, runtime).length > Math.min(max, SUBSCRIPTIONS_KEPT_MAX)) throw new Error(`That’s as many ${AGENTS[runtime].label} subscriptions as Beluga keeps.`);
     const id = `sub-${randomBytes(4).toString('hex')}`;
     this.save(addSubscription(this.all, runtime, id, name));
     this.note(runtime, id, { signedIn: false });
-    await this.signIn(runtime, id);
+    if (open) await this.signIn(runtime, id);
     return id;
   }
 
@@ -184,7 +194,7 @@ export class Subscriptions implements SubscriptionDesk {
   // ---- what the runs ask and tell (SubscriptionDesk)
 
   chosen(runtime: SubscriptionRuntime, at: CallFor = {}): string {
-    return this.choice(runtime, at).id;
+    return this.factory?.chosen(runtime, at) ?? this.choice(runtime, at).id;
   }
 
   each(runtime: SubscriptionRuntime): readonly string[] {

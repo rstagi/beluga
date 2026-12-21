@@ -58,6 +58,11 @@ export function launchThreads(session: Session, opts: { readonly wakeMs?: number
     },
     leaving: (id) => controller.isLeaving(id),
     goWith: (child, parent) => controller.goWith(child, parent),
+    // The app's own Archive, Delete and Restore: the threads under it go and come back with it (family.ts).
+    archive: (id) => controller.archive(id),
+    remove: (id, told) => controller.remove(id, { told }),
+    deleteLoss: (id) => controller.deleteLoss(id),
+    restore: (id) => controller.restoreForMessage(id),
     terminalDriving: (channel) => session.agentTerms?.driving(channel) ?? false,
     hasMacChat: (channel) => Boolean(assistantOf(session)?.chats().chats.some((c) => c.channel === channel)),
     ...(opts.wakeMs !== undefined ? { wakeMs: opts.wakeMs } : {}),

@@ -115,7 +115,6 @@ test('palette commands open sheets and never prefill the message box', async ({ 
 
   for (const [search, option, dialog] of [
     ['pull request', /pull request/i, /Pull Request|Connect GitHub/],
-    ['new template', /New Template/, 'New Template'],
     ['name', /Change Your Name/, 'Settings'],
     ['environment', /Environment Variables/, 'Settings'],
   ] as const) {
@@ -127,31 +126,12 @@ test('palette commands open sheets and never prefill the message box', async ({ 
   }
 });
 
-test('templates: saved from a sheet (name, prompt, plan first), then picked from the list', async ({ page }) => {
-  await palette(page, 'new template', /New Template/);
-  const sheet = page.getByRole('dialog', { name: 'New Template' });
-  await sheet.getByLabel('Name').fill('E2E docs');
-  await sheet.getByLabel('Prompt').fill('Document the public API in README.md');
-  await sheet.getByText('Plan first', { exact: true }).click();
-  await sheet.getByRole('button', { name: 'Save Template' }).click();
-  await expect(sheet).toBeHidden();
-  await palette(page, 'manage templates', /Manage Templates/);
-  const list = page.getByRole('dialog', { name: 'Templates' });
-  await expect(list.getByText('E2E docs')).toBeVisible();
-  await list.getByRole('button', { name: 'Remove E2E docs' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
-  await expect(page.getByRole('dialog', { name: 'Templates' }).getByText('E2E docs')).toHaveCount(0);
-  await expectEmptyComposer(page);
-});
-
-test('hiding a project says so with Undo, and Undo brings it back', async ({ page }) => {
+test('hiding a project, then ⌘Z, brings it back', async ({ page }) => {
   await sidebar(page).getByRole('button', { name: 'landing' }).first().click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: /Hide this project/ })).toHaveCount(0);
   await page.getByRole('menuitem', { name: 'Hide Project' }).click();
   await expect(sidebar(page).getByRole('button', { name: 'landing' })).toHaveCount(0);
-  const toast = page.getByRole('status').filter({ hasText: 'Hidden landing' });
-  await expect(toast).toBeVisible();
-  await toast.getByRole('button', { name: 'Undo' }).click();
+  await page.keyboard.press('Meta+z');
   await expect(sidebar(page).getByRole('button', { name: 'landing' }).first()).toBeVisible();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
 });

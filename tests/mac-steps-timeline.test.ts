@@ -109,6 +109,13 @@ describe('foldOf', () => {
     expect(ids(older)).toEqual(['a', 'b', 'sub:done', 'c']);
     expect(ids(shown)).toEqual(['sub:bg', 'd', 'e']);
   });
+
+  it('folds finished background work at once, even among the last rows', () => {
+    const t = timelineOf([step('a', 1), step('b', 3)], [sub('bg', 5)], () => undefined);
+    const { older, shown } = foldOf(t, 2, true);
+    expect(ids(older)).toEqual(['sub:bg']);
+    expect(ids(shown)).toEqual(['a', 'b']);
+  });
 });
 
 describe('a sub-agent row on clock ticks (KLD-72)', () => {

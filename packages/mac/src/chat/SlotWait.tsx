@@ -2,6 +2,7 @@ import { SLOT_WAIT_TITLE, type SlotWait, slotWaitDetail } from '@beluga/shared/r
 import { Icon } from '../components/Icon.js';
 import { Button, Tip } from '../components/ui.js';
 import { toast, useBeluga } from '../lib/beluga.js';
+import { FactoryQueuePlace } from '../factory/item/QueuePlace.js';
 import s from './slot-wait.module.css';
 
 /**
@@ -21,7 +22,9 @@ export function SlotWaitNotice({ wait, requestId }: { wait: SlotWait; requestId?
       </span>
       <div className={s.body}>
         <div className={s.title}>{SLOT_WAIT_TITLE}</div>
-        <div className={s.detail}>{slotWaitDetail(wait)}</div>
+        <div className={s.detail}>
+          {slotWaitDetail(wait)} <FactoryQueuePlace />
+        </div>
         <Tip label={`${busy} of ${wait.limit} at once`}>
           <span className={s.pills} aria-label={`${busy} of ${wait.limit} conversations working`}>
             {Array.from({ length: Math.min(busy, 30) }, (_, i) => (

@@ -79,6 +79,8 @@ test('a long text chip shows only its start on hover, and says how much more the
   }, text);
   const chip = page.getByRole('list', { name: 'Files to send' }).getByRole('listitem').first();
   await expect(chip).toContainText('2,000 lines');
+  // Kept as a file first: the kept chip is drawn anew, so a hover from before would see its peek go.
+  await expect(chip).toHaveAttribute('aria-busy', 'false');
   await chip.hover();
   const peek = page.getByRole('tooltip');
   await expect(peek).toContainText('log line 1:');

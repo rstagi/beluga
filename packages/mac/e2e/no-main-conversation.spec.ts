@@ -67,7 +67,8 @@ test('a project lists its chats and worktrees, with no main row, and ⌘K offers
 });
 
 test('New Chat twice makes two separate chats on main', async ({ page }) => {
-  const rows = () => sidebar(page).locator('[data-kind="chat"]');
+  // The project's own rows: a chat whose reply came in shows in Unread at the top as well (B2-120).
+  const rows = () => sidebar(page).locator('[data-kind="chat"]:not([aria-label="Unread"] *)');
   const before = await rows().count();
   await newChat(page, 'Where are the routes defined?');
   await newChat(page, 'What does the billing module do?');

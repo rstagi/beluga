@@ -46,11 +46,23 @@ function trim(size: ImageSize): void {
     if (kept(e)) continue;
     cache.delete(key);
     void e.url.then((url) => {
+      forgetShown(url);
       originals.delete(url);
       URL.revokeObjectURL(url);
     }, () => undefined);
     over--;
   }
+}
+
+/**
+ * The URL each picture was last shown with (by size, computer and href), so it shows at once when
+ * its message is drawn again (another chat and back) while it's checked for a newer version.
+ */
+const shown = new Map<string, string>();
+const shownKey = (api: Api, image: Pick<ChatImage, 'href'>, size: ImageSize): string => `${size}\0${sourceTag(api)}\0${image.href}`;
+
+function forgetShown(url: string): void {
+  for (const [k, u] of shown) if (u === url) shown.delete(k);
 }
 
 function toBlob(data: string, mime: string): Blob {
@@ -147,6 +159,11 @@ function load(api: Api, image: Loadable, size: ImageSize, key: string, at?: Loca
   const read: Promise<Blob> = image.local
     ? (at ? Promise.resolve(at) : locate(api, image.local)).then((loc) => api.files.readImageFile(loc)).then((r) => toBlob(r.data, r.mediaType))
     : api.attachments.read(image.owner, image.file).then((r) => toBlob(r.data, r.mime));
+  return keep(size, key, read);
+}
+
+/** Kept under `key`: the picture `read` gives, as an object URL (a thumbnail shrunk first). */
+function keep(size: ImageSize, key: string, read: Promise<Blob>): Entry {
   const url = (size === 'thumb' ? read.then((b) => shrink(b)) : read).then((b) => {
     const made = URL.createObjectURL(b);
     if (size === 'full') originals.set(made, b);
@@ -160,17 +177,84 @@ function load(api: Api, image: Loadable, size: ImageSize, key: string, at?: Loca
   return e;
 }
 
+/** The version each file on a computer was last read at, and what it's kept under (by pathKey). */
+const versions = new Map<string, { readonly size: number; readonly mtime: number; readonly key: string }>();
+
+/** A computer from before files.localImage (BLG-1515) is read the old way. */
+const olderComputer = (err: unknown): boolean => /Unknown method files\.localImage/.test(err instanceof Error ? err.message : String(err));
+
+/**
+ * A file on this computer, in one trip (BLG-1515): its bytes, or only "same" when the version kept
+ * here is still the file's, so a picture that did not change is not read again.
+ */
+async function loadLocal(api: Api, image: Loadable & { local: string }, size: ImageSize, offer = true): Promise<Entry> {
+  const pk = pathKey(api, image.local);
+  const had = versions.get(pk);
+  const hit = offer && had ? entry(size, had.key) : undefined;
+  let r: Awaited<ReturnType<Api['files']['localImage']>>;
+  try {
+    r = await api.files.localImage(image.local, hit && had ? { size: had.size, mtime: had.mtime } : undefined);
+  } catch (err) {
+    if (!olderComputer(err)) throw err;
+    const { key, at } = await keyOf(api, image);
+    return load(api, image, size, key, at);
+  }
+  const key = `${pk}\0${r.mtime}:${r.size}`;
+  versions.set(pk, { size: r.size, mtime: r.mtime, key });
+  if (r.same) return entry(size, key) ?? loadLocal(api, image, size, false);
+  return entry(size, key) ?? keep(size, key, Promise.resolve(toBlob(r.data, r.mediaType)));
+}
+
+/** The picture's entry in the cache, read (or found) the fastest way it can be. */
+function entryOf(api: Api, image: Loadable, size: ImageSize): Promise<Entry> {
+  return here(api, image, size).then(({ api: from, image: what }) =>
+    what.local ? loadLocal(from, { ...what, local: what.local }, size) : keyOf(from, what).then(({ key, at }) => load(from, what, size, key, at)),
+  );
+}
+
+/**
+ * A picture a chat on another computer names by its path there is read from this Mac
+ * (machines/copies.ts): in a message, from a small preview that computer makes (BLG-1424), so the
+ * whole file does not move; in the lightbox, from a copy of the whole file (BLG-1417). Both are kept
+ * here, so they show at once the next time and when the computer is offline. One that can't be
+ * made here (an older computer, a format it can't shrink) is read there as before.
+ */
+async function here<T extends Loadable>(api: Api, image: T, size: ImageSize): Promise<{ api: Api; image: T }> {
+  if (!image.local) return { api, image };
+  const { machineOfApi } = await import('../machines/pane-clients.js');
+  const on = machineOfApi(api);
+  if (!on) return { api, image };
+  try {
+    const kept = size === 'thumb' ? await on.home.call('machines.download.preview', on.id, image.local) : await on.home.call('machines.download.copy', on.id, image.local);
+    return { api: on.home.api, image: { ...image, local: kept.path } };
+  } catch {
+    return { api, image };
+  }
+}
+
+/**
+ * The image's file on this Mac, for Open: a picture a chat on another computer names by its path
+ * there is first copied here (the same copy the lightbox shows). Undefined for one that's not a file.
+ */
+export async function fileHere(api: Api, image: Loadable): Promise<{ client?: SocketClient; path: string } | undefined> {
+  if (!image.local) return undefined;
+  const { machineOfApi } = await import('../machines/pane-clients.js');
+  const on = machineOfApi(api);
+  if (!on) return { path: image.local };
+  const kept = await on.home.call('machines.download.copy', on.id, image.local);
+  return { client: on.home, path: kept.path };
+}
+
 /** The image as a URL this window can show (fetched on first use, then kept a while): `thumb` for a message, `full` for the lightbox. */
 export function loadImage(api: Api, image: Loadable, size: ImageSize = 'full'): Promise<string> {
-  return keyOf(api, image).then(({ key, at }) => load(api, image, size, key, at).url);
+  return entryOf(api, image, size).then((e) => e.url);
 }
 
 /** The image, kept until `release` (while it's on screen). */
 export function holdImage(api: Api, image: Loadable, size: ImageSize): { url: Promise<string>; release: () => void } {
   let held: Entry | undefined;
   let released = false;
-  const url = keyOf(api, image).then(({ key, at }) => {
-    const e = load(api, image, size, key, at);
+  const url = entryOf(api, image, size).then((e) => {
     if (!released) {
       e.users++;
       held = e;
@@ -205,13 +289,21 @@ export type ImageState ={ readonly status: 'loading' } | { readonly status: 'rea
 
 /** The image while it's on screen (kept that long): `thumb` in a message, `full` in the lightbox. */
 export function useImage(api: Api, image: ChatImage, size: ImageSize = 'thumb'): ImageState {
-  const [state, setState] = useState<ImageState>({ status: 'loading' });
+  const was = (): ImageState => {
+    const url = shown.get(shownKey(api, image, size));
+    return url ? { status: 'ready', url } : { status: 'loading' };
+  };
+  const [state, setState] = useState<ImageState>(was);
   useEffect(() => {
     let alive = true;
-    setState({ status: 'loading' });
+    setState(was());
     const held = holdImage(api, image, size);
     held.url.then(
-      (url) => alive && setState({ status: 'ready', url }),
+      (url) => {
+        if (!alive) return;
+        shown.set(shownKey(api, image, size), url);
+        setState((now) => (now.status === 'ready' && now.url === url ? now : { status: 'ready', url }));
+      },
       (err: unknown) => alive && setState({ status: 'error', error: err instanceof Error ? err.message : String(err) }),
     );
     return () => {
@@ -250,14 +342,20 @@ export function pendingImage(n: number, owner: string, file: string, label: stri
 interface Lightbox {
   readonly images: readonly ChatImage[];
   readonly index: number;
+  /**
+   * The computer the images are of: the client of the page that opened them. The lightbox draws at
+   * the window's root, where useApi() is this Mac's, so a picture a chat on another computer names
+   * by its path there is read from that computer, not looked for on this Mac.
+   */
+  readonly from?: SocketClient;
 }
 
 let open: Lightbox | undefined;
 const listeners = new Set<() => void>();
 const emit = (): void => listeners.forEach((l) => l());
 
-export function openLightbox(images: readonly ChatImage[], index = 0): void {
-  open = { images, index: Math.max(0, Math.min(index, images.length - 1)) };
+export function openLightbox(images: readonly ChatImage[], index = 0, from?: SocketClient): void {
+  open = { images, index: Math.max(0, Math.min(index, images.length - 1)), ...(from ? { from } : {}) };
   emit();
 }
 

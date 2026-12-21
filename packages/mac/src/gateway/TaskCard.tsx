@@ -62,12 +62,21 @@ export function DataTable({ data }: { data: unknown }) {
     return (
       <table className={s.table} aria-label="Data">
         <tbody>
-          {Object.entries(data).map(([k, v]) => (
-            <tr key={k}>
-              <td className={s.key}>{k}</td>
-              <td className={`${typeof v === 'object' && v !== null ? s.mono : ''} selectable`}>{cell(v)}</td>
-            </tr>
-          ))}
+          {Object.entries(data).map(([k, v]) => {
+            const block = typeof v === 'string' && (v.includes('\n') || v.length > 80);
+            return (
+              <tr key={k}>
+                <td className={s.key}>{k}</td>
+                {block ? (
+                  <td className={`${s.block} selectable`}>
+                    <div>{v.replace(/\n+$/, '')}</div>
+                  </td>
+                ) : (
+                  <td className={`${typeof v === 'object' && v !== null ? s.mono : ''} selectable`}>{cell(v)}</td>
+                )}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     );

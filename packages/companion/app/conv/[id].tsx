@@ -1,41 +1,41 @@
 import { useLocalSearchParams } from 'expo-router';
 import { resetWords } from '../../../../src/shared/run-failure';
 import { KeyboardLift } from '../../components/KeyboardLift';
-import { Activity, Bot, CalendarClock, Rocket, Camera, ChevronRight, Map as MapIcon, CircleCheck, CircleX, Clock, Cpu, FolderTree, GitMerge, History, Images, Laptop, MessagesSquare, Monitor, Network, OctagonX, Plus, Send, Square, SquareTerminal, Trash2, Undo2 } from 'lucide-react-native';
-import { AgentList, Breathe, LivePanel, StepList, StepsFold, ToolBadge, TypingDots } from '../../components/Live';
+import { Activity, Bot, CalendarClock, Rocket, Camera, ChevronRight, Map as MapIcon, CircleCheck, CircleX, Clock, Cpu, FolderTree, GitMerge, History, Images, Laptop, MessagesSquare, Monitor, Network, OctagonX, Plus, Send, Square, SquareTerminal, Trash2, Undo2, X } from 'lucide-react-native';
+import { AgentList, Breathe, LivePanel, StepsFold } from '../../components/Live';
 import { ThreadsSheet, threadsSummary } from '../../components/ThreadsSheet';
 import { SchedulesSheet } from '../../components/ChatSchedules';
 import { schedulesSummary } from '../../lib/schedules';
 import { BranchBand, MergeBand, MergeSheet } from '../../components/Merge';
-import { ProjectMark } from '../../components/ProjectMark';
 import { InlineThing } from '../../components/render/Inline';
 import { chatMentionsAsTitles, parseChatRef } from '../../lib/render';
 import { openOnMac } from '../../lib/mac';
 import { useRef, useState } from 'react';
-import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
-import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Composer, QueueTray } from '../../components/Composer';
-import { AgentChips, Prose, StepTicker } from '../../components/Conv';
-import { answer, NeedButtons, NeedFace } from '../../components/Needs';
+import { AgentChips, Prose, convHref } from '../../components/Conv';
 import { Options } from '../../components/Options';
 import { QuickReactions, ReactionChips } from '../../components/Reactions';
-import { OutputGrid, OutputsTopic, TurnOutputs } from '../../components/Outputs';
+import { FilesSheet, OutputsTopic, TurnOutputs } from '../../components/Outputs';
 import { DeleteMacChat, MacChatsSheet, newMacChat } from '../../components/MacChats';
 import { Header, Screen, useScrolled } from '../../components/Screen';
-import { Sheet } from '../../components/Sheet';
 import { EditPromptSheet } from '../../components/EditPrompt';
 import { AgentPickerSheet } from '../../components/AgentPicker';
 import { agentMark, markIcon, markOfName, runtimeMark } from '../../components/AgentMark';
-import { Avatar, Card, IconBadge, More, Pill, Press, T, type Tone, toneOf } from '../../components/ui';
-import { ago, elapsed, useComputer, useComputerWords, useSince, useSupports, useView, useVisibleNeeds } from '../../lib/hooks';
+import { Avatar, Card, IconBadge, More, Press, T, type Tone } from '../../components/ui';
+import { ago, useComputer, useComputerWords, useSupports, useView, useVisibleNeeds } from '../../lib/hooks';
 import { OnComputer, useOn } from '../../lib/scope';
 import { calls } from '../../lib/link/calls';
 import { convAbilities, scoped } from '../../lib/link/scoped';
-import { type ConvView, type HomeView, type OutputView, type SubAgentView, type Topic, type TurnView, isMacTopic } from '../../lib/link/protocol';
+import { type ConvSummary, type ConvView, type HomeView, type WorkView, type OutputView, type SubAgentView, type Topic, type TurnView, isMacTopic } from '../../lib/link/protocol';
 import { type Send as Pending, sends, useSends, whereOf } from '../../lib/sends';
 import { SendStatus } from '../../components/SendStatus';
-import { AgentStrip, SubAgentSheet } from '../../components/SubAgents';
+import { SubAgentSheet } from '../../components/SubAgents';
+import { ContextBar, JumpToLatest, NeedsDock } from '../../components/ConvChrome';
+import { RemindSheet, TRIAGE_LOOK, triage, useMoves } from '../../components/Triage';
+import { movedCategory, settledWords, triageOptions, whenWords } from '../../lib/triage';
 import { store } from '../../lib/store';
 import { upload } from '../../lib/pick';
 import { color } from '../../lib/theme';
@@ -132,8 +132,24 @@ function Conversation() {
   };
 
   // Keep the newest in view while you're at the end; leave you be when you've scrolled up.
+  // The first time it opens on the newest, at once (no scroll down through the history); then it follows.
+  const opened = useRef(false);
+  const [showJump, setShowJump] = useState(false);
+  const [fresh, setFresh] = useState(false);
   const follow = () => {
+    if (!opened.current) {
+      if (c) opened.current = true;
+      scroll.current?.scrollToEnd({ animated: false });
+      return;
+    }
     if (atEnd.current) scroll.current?.scrollToEnd({ animated: true });
+    else setFresh(true);
+  };
+  const jump = () => {
+    atEnd.current = true;
+    setFresh(false);
+    setShowJump(false);
+    scroll.current?.scrollToEnd({ animated: true });
   };
   const liveAgent = agent && c ? c.turns.flatMap((t) => t.subagents ?? []).find((a) => a.id === agent.id) ?? agent : agent;
   // The viewer swipes through this worktree's outputs (all of them, since 1.3; else the turns').
@@ -153,6 +169,14 @@ function Conversation() {
   const canChats = useSupports('macChats');
   const macChats = canChats && can.macChats;
   const home = useView<HomeView>(macChats ? 'home' : undefined);
+  // Where this chat sits in Chats (Inbox, Working, Later, Settled): its ••• settles or snoozes it (BLG-1446).
+  const sorts = useSupports('triage');
+  const work = useView<WorkView>(sorts && !on ? 'work' : undefined);
+  const moves = useMoves();
+  const summary = work?.data.categories ? work.data.projects.flatMap((p) => p.conversations).find((x) => x.topic === topic) : undefined;
+  const filed = summary ? { ...summary, category: movedCategory(summary, moves) } : undefined;
+  const [reminding, setReminding] = useState(false);
+  const leave = () => (router.canGoBack() ? router.back() : router.replace('/' as never));
   const chatCount = home?.data.macChats?.length ?? 0;
   const [chatsOpen, setChatsOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -162,17 +186,14 @@ function Conversation() {
   return (
     <OutputsTopic.Provider value={topic}>
       <Screen>
-        <Header scrolled={scrolled} back eyebrow={c?.project} title={c?.title ?? 'Conversation'} at={conv?.at} lead={isMacTopic(topic) ? <IconBadge Icon={Laptop} tone="sky" size={30} /> : c?.project ? <ProjectMark name={c.project} icon={c.icon} size={30} /> : undefined} right={
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              {c?.working && !all.length ? <Pill label="Working" tone="peach" /> : null}
-              {all.length ? (
-                <Press onPress={() => setOutputsOpen(true)} accessibilityLabel={`Outputs, ${all.length}`} hitSlop={6} style={{ flexDirection: 'row', alignItems: 'center', gap: 5, height: 34, paddingHorizontal: 10, borderRadius: 17, backgroundColor: color.sunken }}>
-                  <Images color={color.text2} size={16} />
-                  <T v="caption" c={color.text2} style={{ fontWeight: '700' }}>
-                    {all.length}
-                  </T>
-                </Press>
-              ) : null}
+        <Header
+          scrolled={scrolled}
+          back
+          title={c?.title ?? 'Conversation'}
+          at={conv?.at}
+          meta={<ConvMeta where={isMacTopic(topic) ? (c?.title === w.Your ? undefined : w.Your) : c?.project} working={Boolean(c?.working)} />}
+          right={
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               {macChats ? (
                 <Press onPress={() => setChatsOpen(true)} accessibilityLabel={`${w.Your}’s chats, ${chatCount}`} hitSlop={6} style={{ flexDirection: 'row', alignItems: 'center', gap: 5, height: 34, paddingHorizontal: 10, borderRadius: 17, backgroundColor: color.sunken }}>
                   <MessagesSquare color={color.text2} size={16} />
@@ -186,61 +207,41 @@ function Conversation() {
               <More onPress={() => setMenu(true)} label="Conversation options" />
             </View>
           }
+          below={
+            // Where the work stands, in one line of chips: branch, plan, sub-agents, files.
+            <ContextBar
+              branch={!c?.merge && c?.branch ? <BranchBand compact topic={topic} branch={c.branch} canMerge={can.branchMerge} onMerge={() => setMergeOpen(true)} /> : undefined}
+              plan={c?.plan}
+              turns={turns}
+              outputs={all}
+              onAgent={setAgent}
+              onOutputs={() => setOutputsOpen(true)}
+            />
+          }
         />
         <KeyboardLift>
-          {/* Where a merge stands stays in view while the conversation scrolls under it. */}
+          {/* A merge under way stays in view: it has its own next step (resolve, check again). */}
           {c?.merge ? (
-            <View style={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10 }}>
+            <View style={{ paddingHorizontal: 14, paddingTop: 6, paddingBottom: 8 }}>
               <MergeBand topic={topic} merge={c.merge} onCheck={() => setMergeOpen(true)} />
             </View>
-          ) : c?.branch ? (
-            // Where its branch stands (the Mac toolbar's state), unless a merge from here is under way.
-            <View style={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10 }}>
-              <BranchBand topic={topic} branch={c.branch} canMerge={can.branchMerge} onMerge={() => setMergeOpen(true)} />
-            </View>
           ) : null}
-          {/* The plan this chat writes and runs (1.15): its milestones and map are a tap away. */}
-          {c?.plan ? (
-            <View style={{ paddingHorizontal: 14, paddingBottom: 10, paddingTop: c.merge || c.branch ? 0 : 10 }}>
-              <Press scaleTo={0.985} onPress={() => router.push(`/plan/${c.plan!.topic.slice('plan:'.length)}`)} accessibilityLabel={`Open the plan ${c.plan.title}`}>
-                <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, paddingHorizontal: 12 }}>
-                  <IconBadge Icon={MapIcon} tone="lavender" size={28} />
-                  <View style={{ flex: 1 }}>
-                    <T v="callout" c={color.text} numberOfLines={1} style={{ fontWeight: '700' }}>
-                      {c.plan.title}
-                    </T>
-                    <T v="caption" numberOfLines={1}>
-                      {c.plan.milestones ? `${c.plan.milestones} ${c.plan.milestones === 1 ? 'milestone' : 'milestones'} · ${c.plan.done} of ${c.plan.total} tasks` : 'Your agent is writing the plan'}
-                    </T>
-                  </View>
-                  <Pill label={c.plan.state} tone={toneOf(c.plan.state)} />
-                  <ChevronRight color={color.text3} size={16} />
-                </Card>
-              </Press>
-              {/* 1.65: the chat's earlier plans (closed or done), read-only, a tap away. */}
-              {c.plan.earlier ? (
-                <Press onPress={() => router.push({ pathname: '/plans', params: { home: topic } })} accessibilityLabel="Open this chat’s earlier plans" style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, paddingTop: 8, paddingHorizontal: 4 }}>
-                  <T v="caption" c={color.text2} style={{ fontWeight: '600' }}>
-                    {c.plan.earlier} earlier {c.plan.earlier === 1 ? 'plan' : 'plans'}
-                  </T>
-                  <ChevronRight color={color.text3} size={14} />
-                </Press>
-              ) : null}
-            </View>
-          ) : null}
-          {/* Its sub-agents at work stay in view, wherever their turn is (BLG-110). */}
-          <AgentStrip turns={turns} onOpen={setAgent} />
+          <View style={{ flex: 1 }}>
           <ScrollView
             ref={scroll}
             onContentSizeChange={follow}
             onScroll={(e) => {
               onScroll(e);
               const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
-              atEnd.current = contentOffset.y + layoutMeasurement.height > contentSize.height - 80;
+              const end = contentOffset.y + layoutMeasurement.height > contentSize.height - 80;
+              atEnd.current = end;
+              if (end !== showJump) setShowJump(!end);
+              if (end && fresh) setFresh(false);
             }}
             scrollEventThrottle={64}
-            contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 8, paddingBottom: 18, gap: 14 }}
+            contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 8, paddingBottom: 18, gap: 16 }}
             keyboardDismissMode="interactive"
+            keyboardShouldPersistTaps="handled"
           >
             {c?.more ? (
               <Press
@@ -258,8 +259,10 @@ function Conversation() {
               <Animated.View key={t.id} entering={i > turns.length - 3 ? FadeIn.duration(180) : undefined}>
                 {t.dialogue ? (
                   <DialogueTurn d={t.dialogue} />
+                ) : t.taskRun ? (
+                  <TaskRunTurn id={t.id} r={t.taskRun} topic={topic} />
                 ) : t.who === 'you' ? (
-                  <YourTurn t={t} chatLinks={c?.chatLinks === true} chips={chipsOf(t)} onLongPress={t.steer?.waiting === 'next_step' ? () => setUnread(t) : t.edit && canEdit ? () => setEditing(t) : reactPress(t)} />
+                  <YourTurn t={t} time={showTime(turns, i)} chatLinks={c?.chatLinks === true} chips={chipsOf(t)} onLongPress={t.steer?.waiting === 'next_step' ? () => setUnread(t) : t.edit && canEdit ? () => setEditing(t) : reactPress(t)} />
                 ) : t.who === 'friend' && reactPress(t) ? (
                   <Press onLongPress={reactPress(t)} haptics={false} scaleTo={0.99}>
                     <ClaudeTurn t={t} all={all} onAgent={setAgent} topic={topic} runtime={c?.agent?.runtime} chatLinks={c?.chatLinks === true} chips={chipsOf(t)} />
@@ -274,24 +277,29 @@ function Conversation() {
                 <PendingTurn s={p} />
               </Animated.View>
             ))}
-            {needs.map((n) => (
-              <Animated.View key={n.id} entering={FadeIn.duration(180)}>
-                <Card style={{ padding: 16, gap: 14 }}>
-                  <NeedFace item={n} more  />
-                  <NeedButtons item={n} onAnswer={(t) => answer(n, t)} />
-                </Card>
-              </Animated.View>
-            ))}
+            {/* Where this chat stands in Chats, at the end of its messages: done with it, or not now. */}
+            {filed && c && !c.working && !needs.length && !pending.length ? <FiledLine chat={filed} onLater={() => setReminding(true)} onSettled={leave} /> : null}
           </ScrollView>
-          {c?.askedBy ? <AskedBand name={c.askedBy} onTakeOver={() => void call(calls.takeOverHere(topic)).catch((e: Error) => store.toast({ text: e.message, tone: 'error' }))} /> : null}
-          {c?.terminal ? <TerminalBand label={c.terminal.label} onTakeOver={() => void call(calls.takeOver(topic)).catch((e: Error) => store.toast({ text: e.message, tone: 'error' }))} /> : null}
+          <JumpToLatest visible={showJump} fresh={fresh} onPress={jump} />
+          </View>
+          {/* What waits on you: docked above the composer, one at a time, folds away. */}
+          <NeedsDock needs={needs} topic={topic} />
           <Composer
             {...(refill ? { refill } : {})}
             placeholder={c?.waiting ?? (c?.working ? 'What’s next for your agent…' : 'Reply to your agent…')}
             working={c?.working}
             // The room: "@codex", "@bob:codex" as you type @ (BLG-520).
             {...(c?.tags?.length ? { tags: c.tags } : {})}
-            disabled={away ?? (c?.askedBy ? `${c.askedBy} asked for this: its questions go there. Take Over Here to write.` : c?.terminal ? `${c.terminal.label}’s terminal on ${w.your} has this conversation: Take Over to write here.` : c && !c.canSend ? 'You can read this conversation, not write in it.' : undefined)}
+            disabled={away ?? (c?.askedBy ? `${c.askedBy} asked for this. Its questions and approvals go to ${c.askedBy}.` : c?.terminal ? `${c.terminal.label}’s terminal on ${w.your} is driving this conversation.` : c && !c.canSend ? 'You can read this conversation, not write in it.' : undefined)}
+            disabledAction={
+              away
+                ? undefined
+                : c?.askedBy
+                  ? { label: 'Take Over Here', onPress: () => void call(calls.takeOverHere(topic)).catch((e: Error) => store.toast({ text: e.message, tone: 'error' })) }
+                  : c?.terminal
+                    ? { label: 'Take Over', onPress: () => void call(calls.takeOver(topic)).catch((e: Error) => store.toast({ text: e.message, tone: 'error' })) }
+                    : undefined
+            }
             photos={!on}
             onSend={(text, photos) => {
               atEnd.current = true;
@@ -324,25 +332,7 @@ function Conversation() {
           />
         </KeyboardLift>
         <SubAgentSheet topic={topic} turn={agent ? c?.turns.find((t) => t.subagents?.some((a) => a.id === agent.id))?.id : undefined} agent={liveAgent} onClose={() => setAgent(undefined)} />
-        <Sheet
-          visible={outputsOpen}
-          onDismiss={() => setOutputsOpen(false)}
-          header={
-            <View style={{ paddingHorizontal: 20, paddingBottom: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <IconBadge Icon={Images} tone="sky" size={32} />
-              <View style={{ flex: 1 }}>
-                <T v="title" style={{ fontSize: 20 }}>
-                  Outputs
-                </T>
-                <T v="caption">Screenshots, logs, reports and scratch files from this worktree</T>
-              </View>
-            </View>
-          }
-        >
-          <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 20 }}>
-            <OutputGrid items={all} cols={3} />
-          </ScrollView>
-        </Sheet>
+        <FilesSheet items={all} visible={outputsOpen} onClose={() => setOutputsOpen(false)} title="Files" sub={`${all.length} from this ${hasFolder ? 'worktree' : 'chat'}: screenshots, logs, reports and scratch files`} />
         {c?.mergeable ? <MergeSheet topic={topic} visible={mergeOpen} onClose={() => setMergeOpen(false)} /> : null}
         <EditPromptSheet turn={editing} onClose={() => setEditing(undefined)} />
         <ThreadsSheet threadFamily={c?.threadFamily} visible={threadsOpen} onClose={() => setThreadsOpen(false)} />
@@ -365,6 +355,7 @@ function Conversation() {
           }
           options={[]}
         />
+        <RemindSheet chat={reminding ? filed : undefined} onClose={() => setReminding(false)} after={leave} />
         <AgentPickerSheet topic={topic} picker={c?.agent} visible={picking} onClose={() => setPicking(false)} />
         <Options
           visible={Boolean(unread)}
@@ -405,6 +396,8 @@ function Conversation() {
           onClose={() => setMenu(false)}
           title={c?.title}
           options={[
+            // Done with it, or not now: first, as in Chats; Settle and Later go back to the list.
+            ...(filed ? triageOptions(filed).map((o) => ({ ...TRIAGE_LOOK[o], label: o === 'snooze' ? 'Remind Me Later' : TRIAGE_LOOK[o].label, onPress: () => (o === 'snooze' ? setReminding(true) : (triage(filed, o), o === 'settle' ? leave() : undefined)) })) : []),
             { Icon: c?.agent ? markIcon(runtimeMark(c.agent.runtime)) : Bot, label: `Agent · ${c?.agent?.label ?? ''}`, sub: 'Pick the agent and model for this conversation', tone: 'lavender', hidden: !can.agentPicker, onPress: () => setPicking(true) },
             { Icon: Plus, label: 'New chat', sub: `A fresh chat with ${w.your}, a new tab there too`, tone: 'sky', hidden: !macChats, onPress: () => newMacChat((h) => router.replace(h as never)) },
             {
@@ -423,6 +416,7 @@ function Conversation() {
             { Icon: FolderTree, label: 'Files', sub: 'Browse and read this worktree, read only', tone: 'sky', hidden: !can.files, onPress: () => router.push({ pathname: '/files', params: { topic, name: c?.title ?? 'Worktree' } }) },
             { Icon: SquareTerminal, label: 'Terminal', sub: `The same terminal as on ${w.your}`, tone: 'lavender', hidden: !can.terminal, onPress: () => router.push({ pathname: '/terminal', params: { topic, title: c?.title ?? '' } }) },
             { Icon: History, label: 'Earlier messages', tone: 'sky', hidden: !c?.more, onPress: () => void older() },
+            { Icon: MapIcon, label: c?.plan?.earlier === 1 ? 'Earlier plan' : 'Earlier plans', sub: c?.plan?.earlier ? `${c.plan.earlier} closed or done, read only` : undefined, tone: 'lavender', hidden: !c?.plan?.earlier, onPress: () => router.push({ pathname: '/plans', params: { home: topic } }) },
             { Icon: Monitor, label: `Open on ${w.your}`, sub: 'Code, changes and the full history', tone: 'plain', hidden: !can.openOnMac, onPress: () => void openOnMac({ topic }) },
             { Icon: Trash2, label: 'Delete this chat', sub: `For good, here and on ${w.your}`, tone: 'rose', hidden: !macChats, onPress: () => setDeleting(true) },
             {
@@ -447,7 +441,67 @@ function Conversation() {
 }
 
 /** Your message. Steered into Claude's turn and not read yet: dimmed, with a clock (long-press: Send now, or Cancel from 1.43); else long-press edits it (1.28). */
-function YourTurn({ t, chatLinks, onLongPress, chips }: { t: TurnView; chatLinks: boolean; onLongPress?: (() => void) | undefined; chips?: React.ReactNode }) {
+/**
+ * The end of a chat that's resting: in the Inbox, "Done with this?" with Settle and Later; in Later,
+ * when it reminds you, with Show now; settled, why, with To inbox. A line in the list, never pinned.
+ */
+function FiledLine({ chat, onLater, onSettled }: { readonly chat: ConvSummary; readonly onLater: () => void; readonly onSettled: () => void }) {
+  const cat = chat.category ?? 'active';
+  if (cat === 'working') return null;
+  const words = cat === 'snoozed' ? (chat.snoozedUntil ? `Later · reminds you ${whenWords(chat.snoozedUntil)}` : 'Later') : cat === 'settled' ? settledWords(chat.settledWhy) : 'Done with this chat?';
+  const actions = cat === 'active' ? (['settle', 'snooze'] as const) : cat === 'snoozed' ? (['wake'] as const) : (['unsettle'] as const);
+  return (
+    <Animated.View entering={FadeIn.duration(200)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 6 }}>
+      <View style={{ flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: color.hairlineStrong }} />
+      <T v="caption">{words}</T>
+      {actions.map((o) => {
+        const look = TRIAGE_LOOK[o];
+        return (
+          <Press key={o} onPress={() => (o === 'snooze' ? onLater() : (triage(chat, o), o === 'settle' ? onSettled() : undefined))} accessibilityLabel={look.label} hitSlop={4} style={{ flexDirection: 'row', alignItems: 'center', gap: 5, height: 30, paddingHorizontal: 11, borderRadius: 15, backgroundColor: color.sunken }}>
+            <look.Icon color={color.text2} size={13} />
+            <T v="caption" c={color.text} style={{ fontWeight: '600' }}>
+              {look.label}
+            </T>
+          </Press>
+        );
+      })}
+      <View style={{ flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: color.hairlineStrong }} />
+    </Animated.View>
+  );
+}
+
+/** A time under your message only where it says something: the last one, or before a long pause. */
+const showTime = (turns: readonly TurnView[], i: number): boolean => {
+  const next = turns[i + 1];
+  return !next || next.ts - turns[i]!.ts > 15 * 60_000;
+};
+
+/** Under the title: where it is (the project, or your Mac) and, while it works, that it does. */
+function ConvMeta({ where, working }: { readonly where?: string | undefined; readonly working: boolean }) {
+  if (!where && !working) return null;
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      {where ? (
+        <T v="caption" numberOfLines={1} style={{ flexShrink: 1 }}>
+          {where}
+        </T>
+      ) : null}
+      {working ? (
+        <Animated.View entering={FadeIn.duration(160)} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+          {where ? <T v="caption">·</T> : null}
+          <Breathe>
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color.ok }} />
+          </Breathe>
+          <T v="caption" c={color.text2}>
+            Working
+          </T>
+        </Animated.View>
+      ) : null}
+    </View>
+  );
+}
+
+function YourTurn({ t, time = true, chatLinks, onLongPress, chips }: { t: TurnView; time?: boolean; chatLinks: boolean; onLongPress?: (() => void) | undefined; chips?: React.ReactNode }) {
   const waiting = t.steer?.waiting;
   // A chat you named is its chip, as on the Mac (BLG-306); an older Mac's words stay words. With the Mac's chat links off: its title, no chip.
   const chats = useSupports('chatLinks') && chatLinks;
@@ -468,11 +522,11 @@ function YourTurn({ t, chatLinks, onLongPress, chips }: { t: TurnView; chatLinks
           <Clock color={color.text2} size={12} />
           <T v="caption">{waiting === 'stopping' ? 'Sent · your agent is stopping its step to read it' : 'Sent · your agent reads it after its current step'}</T>
         </View>
-      ) : (
+      ) : time ? (
         <T v="caption" style={{ marginTop: 4, marginRight: 4 }}>
           {ago(t.ts)}
         </T>
-      )}
+      ) : null}
     </Press>
   );
 }
@@ -492,6 +546,52 @@ function PendingTurn({ s }: { s: Pending }) {
 }
 
 /** 1.34 (BLG-466): where a dialogue between agents begins: what it's about, how far it is, and Stop / Continue. */
+const TASK_RUN_TONE: Readonly<Record<NonNullable<TurnView['taskRun']>['tone'], Tone>> = { ok: 'mint', warn: 'butter', error: 'rose', muted: 'plain' };
+const TASK_RUN_ICON = { ok: CircleCheck, warn: Clock, error: CircleX, muted: Square } as const;
+
+/**
+ * A task this chat started ended its run or asks something (BLG-1422): Beluga's compact row, as on
+ * the Mac, never your message. The task, what happened and the first line of what its agent said
+ * (tap for the rest). Its worktree opens from the row; the × only takes the row out of the chat.
+ */
+function TaskRunTurn({ id, r, topic }: { id: string; r: NonNullable<TurnView['taskRun']>; topic: Topic }) {
+  const [open, setOpen] = useState(false);
+  const said = r.said?.trim() ?? '';
+  const first = said.split('\n').find((l) => l.trim())?.trim() ?? '';
+  const more = said.length > first.length;
+  const dismiss = (): void => void store.call(calls.dismissTaskRun(topic, id)).catch((e: Error) => store.toast({ text: e.message, tone: 'error' }));
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingHorizontal: 4 }} accessibilityLabel={`Beluga: ${r.key} ${r.what}`}>
+      <IconBadge Icon={TASK_RUN_ICON[r.tone]} tone={TASK_RUN_TONE[r.tone]} size={24} />
+      <Press haptics={false} scaleTo={1} onPress={more ? () => setOpen((v) => !v) : r.open ? () => router.push(convHref(r.open!) as never) : undefined} style={{ flex: 1, gap: 2 }}>
+        <T v="callout" c={color.text2}>
+          <T v="callout" c={color.text} style={{ fontWeight: '600' }}>
+            {r.key}
+          </T>
+          {r.title ? ` ${r.title}` : ''} {r.what}
+        </T>
+        {first ? (
+          <T v="caption" c={color.text2} numberOfLines={open ? undefined : 1}>
+            {open ? said : first}
+          </T>
+        ) : null}
+        <T v="caption">{more ? (open ? 'Less · ' : 'More · ') : ''}A task this chat started · sent by Beluga</T>
+        {r.open && more ? (
+          <Press onPress={() => router.push(convHref(r.open!) as never)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingTop: 4 }}>
+            <T v="caption" c={color.text2} style={{ fontWeight: '600' }}>
+              Open Worktree
+            </T>
+            <ChevronRight color={color.text3} size={14} />
+          </Press>
+        ) : null}
+      </Press>
+      <Press onPress={dismiss} accessibilityLabel={`Dismiss this notice about ${r.key}`} hitSlop={10} style={{ padding: 4 }}>
+        <X color={color.text3} size={16} />
+      </Press>
+    </View>
+  );
+}
+
 function DialogueTurn({ d }: { d: NonNullable<TurnView['dialogue']> }) {
   const act = (call: ReturnType<typeof calls.dialogueStop>): void => void store.call(call).catch((e: Error) => store.toast({ text: e.message, tone: 'error' }));
   return (
@@ -596,7 +696,7 @@ function ClaudeTurn({ t, all, onAgent, topic, runtime, chatLinks, chips }: { t: 
       ) : null}
       {outs.length ? (
         <Animated.View entering={FadeIn}>
-          <TurnOutputs items={outs} />
+          <TurnOutputs items={outs} words={t.prose.text} />
         </Animated.View>
       ) : null}
       {t.status === 'failed' || t.status === 'stopped' ? (
@@ -617,35 +717,5 @@ function ClaudeTurn({ t, all, onAgent, topic, runtime, chatLinks, chips }: { t: 
         </View>
       ) : null}
     </View>
-  );
-}
-
-/**
- * The Mac's terminal view drives this conversation (1.36, BLG-534): what you'd send here waits,
- * and Take Over gives it back to the chat (the terminal on the Mac closes, what was said there is here).
- */
-function TerminalBand({ label, onTakeOver }: { readonly label: string; readonly onTakeOver: () => void }) {
-  const w = useComputerWords();
-  return (
-    <Card tone="lavender" style={{ marginHorizontal: 16, marginBottom: 8, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <IconBadge Icon={SquareTerminal} tone="lavender" size={30} />
-      <T v="caption" style={{ flex: 1 }}>{`${label}’s terminal on ${w.your} is driving this conversation.`}</T>
-      <Press onPress={onTakeOver} accessibilityRole="button" accessibilityLabel="Take over" style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 9, backgroundColor: color.card }}>
-        <T v="caption" style={{ fontWeight: '600' }}>Take Over</T>
-      </Press>
-    </Card>
-  );
-}
-
-/** 1.69 (BLG-1352): another device of yours asked for this work: watch it here, or Take Over Here. */
-function AskedBand({ name, onTakeOver }: { readonly name: string; readonly onTakeOver: () => void }) {
-  return (
-    <Card tone="sky" style={{ marginHorizontal: 16, marginBottom: 8, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <IconBadge Icon={Laptop} tone="sky" size={30} />
-      <T v="caption" style={{ flex: 1 }}>{`${name} asked for this. Its questions and approvals go to ${name}.`}</T>
-      <Press onPress={onTakeOver} accessibilityRole="button" accessibilityLabel="Take Over Here" style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 9, backgroundColor: color.card }}>
-        <T v="caption" style={{ fontWeight: '600' }}>Take Over Here</T>
-      </Press>
-    </Card>
   );
 }

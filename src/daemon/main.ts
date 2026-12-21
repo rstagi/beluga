@@ -1,3 +1,4 @@
+import { memberPolicyOf } from '../factory/host.js';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -5,11 +6,14 @@ import type { Config } from '../config.js';
 import { copyNative } from '../core/clipboard.js';
 import { currentClient } from '../core/client-context.js';
 import { belugaHome } from '../core/home.js';
+import { lockedNow } from '../factory/lock.js';
+import { WEB_OFF_TAILNET } from '../factory/lock-door.js';
+import { isFactory } from '../factory/service.js';
 import { belugaEnv } from '../core/beluga-env.js';
 import { keepRunningDeps, watchKeepRunning } from '../machines/keep-running.js';
 import { serviceEnv } from '../cli/service.js';
 import { openWithSystem } from '../core/local.js';
-import { IPC_VERSION } from '../ipc/protocol.js';
+import { IPC_VERSION, STOPPED_REASON } from '../ipc/protocol.js';
 import { type Core, buildCore } from './core.js';
 import type { Recorder } from '../core/blackbox/recorder.js';
 import { blackbox } from '../core/blackbox/recorder.js';
@@ -30,6 +34,8 @@ import { publicWords } from './reach/public.js';
 import { tailscaleWords } from './reach/tailscale.js';
 import { dropAppImageEnv } from '../core/appimage-env.js';
 import { dropGitLocalEnv } from '../core/git-env.js';
+import { isFactoryHome, startFactoryRuns } from '../factory/runs-here.js';
+import { runningIn, stopStaleDaemons, systemDeps } from '../core/stale-daemons.js';
 
 /** How long the daemon waits after the last screen closes before leaving the room. */
 export const LINGER_MS = 3000;
@@ -128,6 +134,11 @@ export async function startDaemon(config: Config, opts: DaemonOptions): Promise<
     },
     desktopNotify: (n) => server.notify([n]),
     deviceNotify: (device, n) => server.notifyDevice(device, [n]),
+    // A factory (BLG-1569): what waits for a member who's away, on its admins' linked apps.
+    adminsNotify: (by, n) => {
+      const admins = memberPolicyOf(core.session)?.admins() ?? [];
+      return admins.filter((a) => a !== by.id).map((a) => server.notifyDevice(a, [n])).some(Boolean);
+    },
     zoom: async (dir) => (await server.callCap('zoom', [dir], currentClient())) as { ok: boolean; message: string },
     // The Mac app's window to the front (Open on your Mac, from the phone): the window that can.
     raise: () => server.callCap('raise', []),
@@ -138,7 +149,8 @@ export async function startDaemon(config: Config, opts: DaemonOptions): Promise<
     },
     // A preview your agent checks before it shows it: drawn off screen in the Mac window (a first build may take a while).
     drawPreview: (frame) => server.callMacCap('drawPreview', [frame], 25_000),
-    shutdown: () => void stop('Quit from a screen'),
+    // Every screen closes: the app quits too, not starting Beluga again (#891).
+    shutdown: () => void stop(STOPPED_REASON),
   }, { network: true });
   server = new DaemonServer({ session: core.session, token, version: opts.version, terminals: core.terminals, log, ...(opts.port ? { port: opts.port } : {}), ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}) });
   const port = await server.listen();
@@ -153,8 +165,16 @@ export async function startDaemon(config: Config, opts: DaemonOptions): Promise<
     if (machines) machines.door.open(id, ws, hello);
     else ws.close(4404, 'No computers here');
   });
-  web = new WebAccess({ door: server, log, ...(opts.web?.root ? { root: opts.web.root } : {}) });
+  web = new WebAccess({
+    door: server,
+    log,
+    ...(opts.web?.root ? { root: opts.web.root } : {}),
+    // A factory locked to its company's Tailscale (BLG-1582): no browser access off the tailnet.
+    offTailnetRefused: () => (isFactory(belugaHome()) && lockedNow(path.join(belugaHome(), 'factory')) ? WEB_OFF_TAILNET : undefined),
+  });
   attachWebAccess(core.session, web);
+  // A factory (BLG-1564): each piece of work runs with its owner's sign-in, the factory's own, or a local model.
+  if (config.mode !== 'demo' && isFactoryHome(belugaHome())) await startFactoryRuns(core.session, belugaHome(), () => core.session.store.getState().self?.name ?? 'the factory').catch((err: unknown) => log(`factory: runs with: ${errorText(err)}`));
   let webAt: string | undefined;
   if (opts.web) {
     webAt = await web.start(opts.web).catch(async (err: unknown) => {
@@ -236,6 +256,8 @@ export async function runDaemon(config: Config, opts: DaemonOptions): Promise<vo
     frozenAt = Date.now();
     box.incident('frozen', lagLine(lag));
   };
+  // An older Beluga still running here after an update (BLG-1503) stops first: one Beluga per computer.
+  if (config.mode !== 'demo') await stopStaleDaemons(runningIn(belugaHome()), systemDeps(opts.version, log));
   const daemon = await startDaemon(config, { ...opts, log, record: blackbox, onFrozen });
   keepLogSmall(opts.logFd ?? 2, log);
   if (opts.web && opts.announce && daemon.webUrl) {

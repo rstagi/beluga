@@ -296,6 +296,15 @@ passphrase or a path). Home also lists the messages that wait for an offline com
 (`HomeView.waiting`, `machines.outbox.cancel`). A copied Beluga asks in Needs You (kind `copy`), with
 Make It One of My Devices and Start Fresh. A held copy keeps its phone link off, so a phone sees this
 item only where that link runs. An older Mac sends none of these, and an older phone drops them.
+1.70 (BLG-1408) brings Set Up for your computers to the phone (`SINCE.setup`). A computer says what Set Up
+would do there (`PhoneComputer.notReady`, "gh and Claude") and how a Set Up going there is now
+(`PhoneComputer.setup`), and its section has Set Up (`machines.setup.start`). A sign-in that waits on you
+is a Needs You item of kind `setup`, with the page to open on the phone and gh's code (`NeedsYou.link`),
+Claude's code sent back with `machines.setup.paste`, and Stop (`machines.setup.stop`). An older phone
+shows the detail, which says the link and the code; an older Mac sends none of these.
+1.73 (B2-169): a task a plan made says In Plan in the phone's task list and on its page
+(`TaskSummary.inPlan`, from the board's In Plan label, which Beluga alone sets). The phone only shows it. An
+older Mac leaves it out, and an older phone drops it.
 1.44 (BLG-172) brings child threads to the phone (`SINCE.threads`). With Agent threads on, each row of
 Work shows its chat's harness mark (`ConvSummary.harness`). A thread has no row in Work or Home, as in the Mac's
 sidebar: its chat's row stands for it, works while it works and needs you when it does. A kept thread is a row of its
@@ -475,6 +484,11 @@ which one worked (`src/companion/dial.ts`):
   Every tunnel's public URL is checked each minute and right after a wake (the clock jumped); two
   misses while Cloudflare itself answers kill it, and a fresh one (a new name, a new record) opens
   30 s later. Offline isn't counted. Rooms' fallback relays come back the same way.
+- **The tunnel only runs while something uses it (#891).** The relay server and the LAN way run
+  with the node, but cloudflared starts (and on first use downloads) only while a phone is paired,
+  a pairing, join or invite is open, or another computer of yours or a factory may dial in. The app
+  alone opens no tunnel. Remote access set to direct only or network only closes it at once, with no
+  restart. A tunnel that fails to start waits longer each time: 30 s, 1 min, 2 min, up to 10 min.
 - **The LAN way (1.68).** hyperdht tries the Mac's LAN address only when both share a public IP.
   On an iPhone's Personal Hotspot they don't: the phone uses cellular itself, the Mac sits behind
   the phone's tether NAT, and the carrier often gives tethered traffic another public IP. The
@@ -507,15 +521,21 @@ which one worked (`src/companion/dial.ts`):
   your computers with the same line as the Mac's menu (`src/machines/words.ts`); picking one lists
   its projects and starts the work there. Pictures, files, terminals and merges in a computer's
   conversation stay on that computer for now.
-- **Friends with your Mac closed (BLG-850).** Your Always On runs your friends network, so while
-  the Mac's link is down the phone's People, Chats and chat screens read from the Always On's link,
-  and `network.*` calls (send, read, approve) go there; with the Mac back they go to the Mac again.
-  A friend's new message is a `mentions` nudge on its chat (`newMessages`, `src/companion/push.ts`),
-  told only by the install that runs the network: a Mac that only shows your Always On's network
-  doesn't also tell a phone that links there, so one message is one notification. With Stay
-  connected on, the Always On's link stays open while the app is away, so those nudges notify with
-  the Mac closed. A push token sent on that link is kept there (`phone-push.json`) for Beluga Push.
-  An older phone, linked only to the Mac, hears them from the Mac as before.
+- **Friends with your Mac closed (BLG-850, BLG-1486).** Every Mac or PC of yours runs your friends
+  network, and so does a computer without the app you let on it, so while the Mac's link is down the
+  phone's People, Chats and chat screens read from another of them whose link is open (the one the
+  Mac names `alwaysOn` first, else the first `peer` or `standsIn` computer linked), and `network.*`
+  calls (send, read, approve) go there; with the Mac back they go to the Mac again. A friend's new
+  message is a `mentions` nudge on its chat (`newMessages`, `src/companion/push.ts`). Every computer
+  hears it, so one of them tells your phones (the `phones` duty, `src/companion/launch.ts`), and one
+  message is one notification. The computer that does is the one named `alwaysOn` in the `computers`
+  frame (an older phone follows that name). With Stay connected on, that link stays open while the
+  app is away, so those nudges notify with the Mac closed. A push token sent on a computer's link is
+  kept there (`phone-push.json`) for Beluga Push. An older phone, linked only to the Mac, hears them
+  from the Mac as before.
+- **Pairing a phone on any computer of yours (BLG-1486).** A phone's certificate is signed with your
+  account's key, so any computer of yours that keeps a copy of it pairs one; a computer without a copy
+  says where to pair instead.
 
 ## When it can't connect
 
@@ -675,8 +695,8 @@ Advanced at the bottom. Learn it once and it works everywhere.
 - **Work**: Conversations · Plans · Tasks. While Settings on the Mac has chat categories on, Conversations
   shows the Inbox by project, then Working, Later and Settled, folded. Each project's Inbox chats are newest first;
   with New chats in the Inbox set to Bottom on the Mac, what needs you, then the chat that has waited longest. Long-press a chat for Settle, Remind Me
-  Later, Show Again Now or Un-settle. The phone never changes the setting, and a question in a chat put off
-  till later stays in Needs you.
+  Later, Show Again Now or Un-settle. The phone never changes the setting. A question in a chat put off
+  till later stays out of Needs you, with no push, till its time; then it is there (BLG-74).
   A conversation reads as cards: your message, the agent's
   answer (code folded into chips; views and graphs drawn), and while it works a live panel: thinking
   or writing with a soft shimmer, the step it's on with its tool, time and progress, the steps
@@ -784,7 +804,7 @@ Queue, outputs, as any conversation), the sidebar's top row on the Mac (the `ass
   applies), `device_info` (the gateway's), `list_work` (projects, worktrees and chats with ids, what
   runs, plans), `start_worktree` (a project, a first message, plan first), `start_task` (a board
   task in its own worktree), `start_plan`, `archive_worktree` (BLG-565: a worktree by id or name, the
-  same lossless archive as the Mac's; one with Claude still working waits until you say yes); and the board's tools (`task_create` in a named project,
+  same lossless archive as the Mac's, which removes a branch with nothing on it and makes it again on restore; one with Claude still working waits until you say yes); and the board's tools (`task_create` in a named project,
   `task_update`…). Starting is quiet: the Mac's window stays where it is.
 - **Links.** What it starts it names as `worktree:<id>`, `task:<KEY>` or `plan:<id>` in inline code;
   both screens draw a pill that opens it (`src/shared/render/inline-model.ts`).

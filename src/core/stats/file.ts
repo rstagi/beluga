@@ -10,7 +10,7 @@ import { belugaHome } from '../home.js';
 
 const Counts = z.object(Object.fromEntries(STAT_KEYS.map((k) => [k, z.number().min(0).optional()])) as Record<(typeof STAT_KEYS)[number], z.ZodOptional<z.ZodNumber>>);
 const Day = z.record(z.string(), z.record(z.string(), Counts));
-const Pr = z.object({ project: z.string(), agent: z.string(), number: z.number().int(), title: z.string().optional(), opened: z.number(), merged: z.number().optional(), added: z.number().min(0), removed: z.number().min(0) });
+const Pr = z.object({ project: z.string(), agent: z.string(), number: z.number().int(), title: z.string().optional(), opened: z.number(), merged: z.number().optional(), added: z.number().min(0), removed: z.number().min(0), review: z.literal(true).optional() });
 const PlanWindowSchema = z.object({ runtime: z.string(), kind: z.enum(['session', 'week']), resetsAt: z.number(), peak: z.number().min(0).max(100), open: z.literal(true).optional() });
 /** A workspace as last counted: its tokens and cost then, and whether it was archived. */
 const Seen = z.object({ t: z.number().min(0), c: z.number().min(0), a: z.literal(1).optional() });

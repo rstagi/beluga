@@ -1,0 +1,3 @@
+# LF everywhere, also on Windows with core.autocrlf=true: tests read sources with \n regexes,
+# and shipped files are checked against their hashes.
+* text=auto eol=lf

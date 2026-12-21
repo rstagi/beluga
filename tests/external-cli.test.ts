@@ -5,7 +5,8 @@ import { WebSocket } from 'ws';
 import { phoneMay } from '../src/companion/coverage.js';
 import { mayCall } from '../src/daemon/server.js';
 import { METHODS } from '../src/ipc/api.js';
-import { runMcp } from '../src/cli/mcp.js';
+import { MCP_USAGE, runMcp } from '../src/cli/mcp.js';
+import { COMMANDS, parseCommand } from '../src/cli/args.js';
 import { externalConfigPath, readExternalConfig } from '../src/external/adapters/config-file.js';
 import { grantFilePath } from '../src/external/adapters/grant-file.js';
 import { clearDaemonInfo } from '../src/daemon/files.js';
@@ -41,6 +42,28 @@ describe('beluga mcp, with Beluga not running', () => {
     expect(readExternalConfig().enabled).toBe(false);
   });
 
+  it('answers --help with its own usage, and every wrong use says what to type (B2-87)', async () => {
+    expect(parseCommand(['mcp', '--help'])).toMatchObject({ name: 'mcp', positionals: ['--help'] });
+    expect(parseCommand(['chat', '--help'])).toMatchObject({ name: 'chat', positionals: ['--help'] });
+    expect(await output('--help')).toEqual({ code: 0, text: MCP_USAGE });
+    expect(await output('pair', '--help')).toEqual({ code: 0, text: MCP_USAGE });
+    // Every sub-command the switch takes is in the usage, and the usage names no other.
+    for (const command of ['on', 'off', 'status', 'url', 'pair', 'token', 'stdio', 'agents', 'revoke', 'resume', 'stop', 'pause', 'unpause', 'activity']) expect(MCP_USAGE).toMatch(new RegExp(`^  ${command}\\b`, 'm'));
+    expect('ownHelp' in COMMANDS.mcp).toBe(true);
+    const wrong = async (args: string[], says: RegExp): Promise<void> => void (await expect(runMcp(args, () => undefined)).rejects.toThrow(says));
+    await wrong(['on', '--bogus'], /`beluga mcp on` has no --bogus\. See beluga mcp --help/);
+    await wrong(['status', 'extra'], /takes no extra\. See beluga mcp --help/);
+    await wrong(['pair', '--level'], /--level needs a value after it/);
+    await wrong(['pair', '--level', 'blocked'], /--level takes ask, trusted or full: for example --level trusted/);
+    await wrong(['token'], /beluga mcp token --name <agent>/);
+    await wrong(['revoke'], /beluga mcp revoke <id>\. beluga mcp agents lists the ids/);
+    await wrong(['stop', 'a', '--all'], /an agent id or --all, not both/);
+    await wrong(['activity', '--kind', 'some'], /--kind takes allowed, asked or refused/);
+    await wrong(['activity', '--limit', '0'], /--limit takes a number from 1 to 500/);
+    await wrong(['agents'], /not running\. Open the app, or start it with `beluga up`/);
+    expect(await output('nope')).toMatchObject({ code: 1, text: expect.stringMatching(/^There's no `beluga mcp nope`\.\nUsage: beluga mcp/) });
+  });
+
   it('prints the URL and says how to use a wrong command', async () => {
     expect((await output('url')).text).toBe('http://127.0.0.1:7778/mcp\n');
     const wrong = await output('nope');
@@ -54,6 +77,8 @@ describe('beluga mcp, with Beluga running', () => {
     try {
       const d = await daemon();
       const url = /(http:\S+)/.exec((await output('on')).text)![1]!;
+      // The port Beluga listens on, not the 0 this terminal holds.
+      expect((await output('url')).text).toBe(`${url}\n`);
       expect((await output('pair', '--level', 'trusted')).text).toMatch(/^Pairing code: [A-Z2-7-]{20,}\n/);
       await expect(runMcp(['pair', '--level', 'blocked'], () => undefined)).rejects.toThrow(/--level/);
       await expect(runMcp(['pair', '--remote', '--level', 'full'], () => undefined)).rejects.toThrow(/--allow-remote-full/);
@@ -72,8 +97,31 @@ describe('beluga mcp, with Beluga running', () => {
       const after = await fetch(url, { method: 'POST', headers, body });
       expect(after.status).toBe(401);
       expect(after.headers.get('www-authenticate')).toContain('resource_metadata=');
-      expect((await output('revoke', grant.id)).code).toBe(1);
+      expect(await output('revoke', grant.id)).toEqual({ code: 1, text: `No agent ${grant.id}. beluga mcp agents lists the ids.\n` });
       expect((await output('agents')).text).toBe('No external agents.\n');
+      await expect(runMcp(['pair', '--project', 'nope'], () => undefined)).rejects.toThrow(/No project called nope\. .*(try again in a minute|beluga project add|Your projects).*`chats` means your chats with no project/);
+    } finally {
+      delete process.env.BELUGA_EXTERNAL_PORT;
+    }
+  });
+
+  it('stops, pauses and shows activity from the command line (B2-87)', async () => {
+    process.env.BELUGA_EXTERNAL_PORT = '0';
+    try {
+      const d = await daemon();
+      await output('on');
+      const { grant } = needExternal(d.core.session).grants.create({ name: 'GrokBot', clientId: 'c', redirectHost: '127.0.0.1', route: 'local', level: 'trusted', projects: [], expiresAt: Date.now() + 60_000 });
+      expect(await output('stop', grant.id)).toEqual({ code: 0, text: `${grant.id} had nothing going.\n` });
+      expect(await output('stop', 'nope')).toEqual({ code: 1, text: 'No agent nope. beluga mcp agents lists the ids.\n' });
+      expect((await output('stop', '--all')).text).toBe('No agent had anything going.\n');
+      expect((await output('pause')).text).toContain('beluga mcp unpause lets them in');
+      expect(readExternalConfig().paused).toBe(true);
+      expect((await output('status')).text).toMatch(/^External agents: on, at .*\nPaused: every agent is refused/);
+      expect((await output('unpause')).text).toBe('Agents may connect again.\n');
+      expect(readExternalConfig().paused).toBe(false);
+      // Your pause and unpause are in it, as a person's decisions.
+      expect((await output('activity')).text).toMatch(/unpaused.*by person[\s\S]*paused.*by person/);
+      expect(await output('activity', '--agent', grant.id)).toEqual({ code: 0, text: 'No activity.\n' });
     } finally {
       delete process.env.BELUGA_EXTERNAL_PORT;
     }

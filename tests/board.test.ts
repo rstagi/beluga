@@ -1,9 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Board } from '../src/core/board/board.js';
-import { labelDef, labelsFor } from '../src/core/board/labels.js';
+import { PLAN_LABEL, labelDef, labelsFor } from '../src/core/board/labels.js';
+import { attachBoard } from '../src/core/board/registry.js';
+import { BOARD_HANDLERS } from '../src/ipc/board-handlers.js';
 import { type Actor, type Issue, asksPrivate, boardOf, filterIssues, isVisiting, showsOn, isEpic, isOwnBoard, issueForWorkspace, reposOf } from '../src/core/board/model.js';
 import { Store, initialState } from '../src/core/store.js';
 import type { Project, Workspace } from '../src/workspaces/types.js';
@@ -778,6 +780,57 @@ describe('the archive', () => {
     expect(board.emptyArchive()).toBe(1);
     expect(board.get(a.key)).toBeUndefined();
     expect(board.create({ projectId: 'api', title: 'Next' }, me).key).toBe('BOB-2');
+  });
+});
+
+describe('In Plan is Beluga’s own label (B2-169)', () => {
+  const IN_PLAN = PLAN_LABEL.name;
+
+  it('a task a plan made has it, and keeps it whatever a change says; no other task gets it', () => {
+    const { board } = setup();
+    const planned = board.create({ projectId: 'api', title: 'From the plan', labels: ['bug'] }, claude, 'plan');
+    expect(planned.labels).toEqual(['bug', IN_PLAN]);
+    // A person, Claude or a tracker setting the labels without it: it stays.
+    expect(board.update(planned.id, { labels: ['feature'] }, me).labels).toEqual(['feature', IN_PLAN]);
+    expect(board.update(planned.id, { labels: [] }, claude).labels).toEqual([IN_PLAN]);
+    // Asked for on any other task (by anyone, at any time): never there.
+    const own = board.create({ projectId: 'api', title: 'By hand', labels: ['In Plan', 'bug'] }, me);
+    expect(own.labels).toEqual(['bug']);
+    expect(board.create({ projectId: 'api', title: 'Claude’s', labels: [IN_PLAN] }, claude, 'claude').labels).toEqual([]);
+    expect(board.update(own.id, { labels: ['bug', IN_PLAN] }, me).labels).toEqual(['bug']);
+    // It isn't in the set (no menu offers it, Claude never picks it), a project can't make its own, and it has a look.
+    expect(labelsFor(board.state(), 'api').map((l) => l.name)).not.toContain(IN_PLAN);
+    expect(() => board.createLabel('api', { name: 'In Plan', icon: 'flag', color: 'teal' })).toThrow(/Beluga’s own/);
+    expect(labelDef(board.state(), 'api', IN_PLAN)).toBe(PLAN_LABEL);
+  });
+
+  it('the API refuses a change that would put it on or take it off, and lets the other labels change', () => {
+    const { board, store } = setup();
+    const session = { store };
+    attachBoard(session, { board, me: () => me } as never);
+    const update = (id: string, labels: string[]) => BOARD_HANDLERS['board.update'](session as never, id, { labels }) as Issue;
+    const planned = board.create({ projectId: 'api', title: 'From the plan' }, claude, 'plan');
+    const own = board.create({ projectId: 'api', title: 'By hand' }, me);
+    expect(() => update(planned.id, ['bug'])).toThrow(/can’t be added or removed/);
+    expect(() => update(own.id, ['bug', IN_PLAN])).toThrow(/can’t be added or removed/);
+    expect(() => BOARD_HANDLERS['board.create'](session as never, { projectId: 'api', title: 'x', labels: [IN_PLAN] })).toThrow(/can’t be added or removed/);
+    expect(update(planned.id, ['bug', IN_PLAN]).labels).toEqual(['bug', IN_PLAN]);
+    expect(update(own.id, ['bug']).labels).toEqual(['bug']);
+    expect(board.list()).toHaveLength(2);
+  });
+
+  it('a plan’s task saved before the label has it once the board is read again', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'klaud-board-'));
+    dirs.push(dir);
+    const first = setup({ dir });
+    const planned = first.board.create({ projectId: 'api', title: 'From the plan' }, claude, 'plan');
+    const own = first.board.create({ projectId: 'api', title: 'By hand' }, me);
+    first.board.flush();
+    const file = path.join(dir, 'board.json');
+    writeFileSync(file, readFileSync(file, 'utf8').replaceAll(`"${IN_PLAN}"`, '"bug"'));
+    const again = setup({ dir });
+    expect(again.board.need(planned.id).labels).toEqual(['bug', IN_PLAN]);
+    expect(again.board.need(own.id).labels).toEqual([]);
   });
 });
 

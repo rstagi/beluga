@@ -115,6 +115,21 @@ export const Row = forwardRef<HTMLDivElement, RowProps>(function Row({ icon, lab
   );
 });
 
+/**
+ * The last line of a chat list: a quiet button that starts a chat, as the section's "+" does (that one
+ * shows only on hover). With nothing in the list it is the way in. A real button, not a chat row.
+ */
+export function NewChatRow({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" className={cx(s.row, s.newChatRow)} style={{ paddingLeft: 8 }} aria-label="Start a new chat" onClick={onClick}>
+      <span className={s.rowIcon}>
+        <Icon name="plus" size={13} />
+      </span>
+      <span className={s.rowLabel}>Start a new chat</span>
+    </button>
+  );
+}
+
 /** A row's name, bold when the list that shows it says so. */
 export function ExtrasName({ name, extras, className }: { name: ReactNode; extras: RowExtras | undefined; className?: string | undefined }) {
   return <span className={cx(className, extras?.bold && m.unreadName)}>{name}</span>;

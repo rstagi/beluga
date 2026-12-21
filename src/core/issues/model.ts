@@ -83,6 +83,9 @@ export interface GhPull {
   readonly updatedAt: number;
 }
 
+/** Pull requests ready for review before drafts, each group keeping its order (newest activity first). */
+export const readyFirst = (pulls: readonly GhPull[]): GhPull[] => [...pulls.filter((p) => !p.draft), ...pulls.filter((p) => p.draft)];
+
 /** What asking for a project's open pull requests gives (the same kinds as IssuesList). */
 export type PullsList =
   | { readonly kind: 'none' }

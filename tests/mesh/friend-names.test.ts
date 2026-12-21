@@ -45,17 +45,17 @@ describe('a friend renames', () => {
 
   it("never takes on another friend's name", async () => {
     const kay = await net.add('fnB1');
-    const bran = await net.add('Bran');
+    const theo = await net.add('Theo');
     const other = await net.add('fnB3');
-    await befriend(kay, bran);
+    await befriend(kay, theo);
     await befriend(kay, other);
-    other.mesh.rename('bran');
-    other.mesh.rename('Not Bran');
-    await settle(() => kay.friend(other.identity.peerId)?.name === 'Not Bran');
-    other.mesh.rename(' B-R-A-N ');
+    other.mesh.rename('theo');
+    other.mesh.rename('Not Theo');
+    await settle(() => kay.friend(other.identity.peerId)?.name === 'Not Theo');
+    other.mesh.rename(' T-H-E-O ');
     // The one before it came through; this one stays out.
     await new Promise((r) => setTimeout(r, 300));
-    expect(kay.friend(other.identity.peerId)?.name).toBe('Not Bran');
-    expect(kay.friend(bran.identity.peerId)?.name).toBe('Bran');
+    expect(kay.friend(other.identity.peerId)?.name).toBe('Not Theo');
+    expect(kay.friend(theo.identity.peerId)?.name).toBe('Theo');
   }, 60_000);
 });

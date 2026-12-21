@@ -11,6 +11,11 @@
 //! must pass the same arguments: WebView2 shares one browser between them and won't make a
 //! window that asks for different ones.
 //!
+//! They also start it with `--force-prefers-no-reduced-motion`. WebView2 reads Windows' own
+//! "Animation effects" switch as `prefers-reduced-motion: reduce`, and Windows often has it off
+//! for speed (best performance, game streaming), not by choice: every spinner in Beluga then
+//! stood still (BLG-1460). Beluga's own Settings › Appearance › Reduce motion still stops them.
+//!
 //! Linux. WebKitGTK has the microphone, the camera and WebRTC off unless the app turns them on,
 //! and turns down every request nobody answers. So `install` turns them on for the main window.
 //!
@@ -20,11 +25,11 @@
 //! Microphone) still decides, as for every desktop app. On Linux the screen picker is the
 //! desktop's own (xdg-desktop-portal).
 
-/// WebView2's arguments for every Beluga window: Tauri's own, with msWebOOUI left on, and voices
-/// that play without a click (above). tauri.windows.conf.json gives the main window the same (a
+/// WebView2's arguments for every Beluga window: Tauri's own, with msWebOOUI left on, voices
+/// that play without a click, and motion whatever Windows' animation switch says (above). tauri.windows.conf.json gives the main window the same (a
 /// test checks).
 pub const WEBVIEW2_ARGS: &str =
-    "--disable-features=msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
+    "--disable-features=msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --force-prefers-no-reduced-motion";
 
 /// Whether a request comes from Beluga's own page: the built app (`tauri.localhost` on Windows,
 /// `tauri://localhost` on Linux) or the dev server (`localhost:1420`, tauri.conf.json `devUrl`).

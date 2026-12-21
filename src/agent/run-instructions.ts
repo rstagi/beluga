@@ -1,7 +1,7 @@
 import os from 'node:os';
 import type { AgentRef } from '../protocol.js';
 import { buildGraphAppend } from './graph-prompt.js';
-import { type ShellSetup, buildAskOnlyAppend, buildChatSendAppend, buildChatVarsAppend, buildCommitAppend, buildKeepAppend, buildScratchAppend, buildShellAppend, buildShippedAppend, buildSystemAppend, buildThreadsAppend, loginShellSetup } from './prompt.js';
+import { type ShellSetup, buildAskOnlyAppend, buildChatSendAppend, buildChatVarsAppend, buildCommitAppend, buildKeepAppend, buildLeanSystemAppend, buildScratchAppend, buildShellAppend, buildShippedAppend, buildSystemAppend, buildThreadsAppend, loginShellSetup } from './prompt.js';
 import { buildForkedAppend } from './fork-prompt.js';
 import { buildLeanAppend, buildTurnAppend } from './lean-prompt.js';
 import { buildSharesAppend } from './share-tools.js';
@@ -10,6 +10,9 @@ import { buildTerminalAppend } from './terminal-prompt.js';
 import type { AgentRunInput } from './types.js';
 import { prTitleRuleText } from '../shared/naming.js';
 import { buildChatLinkAppend, buildViewAppend } from './view-prompt.js';
+import { customPrompt } from '../workspaces/prompts.js';
+
+const ownInstructions = (): string | undefined => customPrompt('own-instructions');
 
 /** Your login shell as the system has it (Codex runs commands in that one, not $SHELL); $SHELL when it can't say. */
 function loginShell(): string | undefined {
@@ -33,17 +36,19 @@ export function runInstructions(input: AgentRunInput, ownerName: string, agent?:
   const askOnly = place?.askOnly;
   const syncMain = askOnly ? place?.syncMain : undefined;
   const worktree = Boolean(input.env?.KLAUD_WORKTREE);
+  // A lean run on a local endpoint (lean-run.ts): no graphs or views, no threads, the short room brief.
+  const lean = Boolean(input.lean);
   return (
-    buildSystemAppend(ownerName, agent) +
-    buildGraphAppend(Boolean(input.terminal)) +
-    buildViewAppend(Boolean(input.terminal)) +
+    (lean ? buildLeanSystemAppend(ownerName, agent, Boolean(input.board)) : buildSystemAppend(ownerName, agent)) +
+    (lean ? '' : buildGraphAppend(Boolean(input.terminal))) +
+    (lean ? '' : buildViewAppend(Boolean(input.terminal))) +
     (input.writingBrief ?? '') +
     (input.chatLink ? buildChatLinkAppend(input.chatLink) : '') +
-    (input.chatTools && !input.askChats && !input.chatTools.readsOnly ? buildChatSendAppend() : '') +
+    (input.chatTools && !lean && !input.askChats && !input.chatTools.readsOnly ? buildChatSendAppend({ selfControl: Boolean(input.chatTools.merge) }) : '') +
     (input.taskBrief ?? '') +
     (input.planBrief ?? '') +
     (input.macBrief ?? '') +
-    (input.threadTools && !input.planBrief ? buildThreadsAppend({ worktree: worktree && !askOnly, readOnly: Boolean(askOnly?.stays) }) : '') +
+    (input.threadTools && !input.planBrief && !lean ? buildThreadsAppend({ worktree: worktree && !askOnly, readOnly: Boolean(askOnly?.stays), moves: Boolean(input.continueInWorktree) }) : '') +
     (input.orchestrateBrief ?? '') +
     (input.sharedBrief ?? '') +
     (input.phoneBrief ?? '') +
@@ -57,16 +62,22 @@ export function runInstructions(input: AgentRunInput, ownerName: string, agent?:
     // On zsh, how to write commands for it: the Claude runner says whether zsh-compat.sh is in (runtime/claude/zsh-compat.ts).
     buildShellAppend(shell) +
     (worktree ? buildKeepAppend(agent) : '') +
-    (worktree && !input.planBrief && !askOnly ? buildCommitAppend(place?.openPr, place?.landsOn) : '') +
+    (worktree && !input.planBrief && !askOnly ? buildCommitAppend(place?.openPr, place?.landsOn, place?.shipped ? undefined : (place?.mergedPr ?? place?.mergedHere), place?.plastic, place?.plasticTask, place?.carried) : '') +
     (worktree && !askOnly && place?.prTitleRule ? `\n${prTitleRuleText(place.prTitleRule)}` : '') +
     (place?.shipped && !askOnly ? buildShippedAppend(place.shipped) : '') +
     (place?.forked && !askOnly ? buildForkedAppend(place.forked) : '') +
-    (place?.lean && !askOnly ? buildLeanAppend(place.lean) : '') +
+    (place?.lean && !place.plasticTask && !askOnly ? buildLeanAppend(place.lean) : '') +
     (place?.turn && !askOnly ? buildTurnAppend(place.turn) : '') +
-    (askOnly ? (syncMain ? buildSyncMainAppend(askOnly.project, syncMain.branch, syncMain.upstream) : buildAskOnlyAppend(askOnly.project, Boolean(input.continueInWorktree), Boolean(input.board), Boolean(input.threadTools))) : '') +
+    (askOnly ? (syncMain ? buildSyncMainAppend(askOnly.project, syncMain.branch, syncMain.upstream, syncMain.native) : buildAskOnlyAppend(askOnly.project, Boolean(input.continueInWorktree), Boolean(input.board), Boolean(input.threadTools))) : '') +
     (input.terminal ? buildTerminalAppend() : '') +
-    (input.env?.BELUGA_REMOTE_CLIENT ? buildRemoteClientAppend() : '')
+    (input.env?.BELUGA_REMOTE_CLIENT ? buildRemoteClientAppend() : '') +
+    buildOwnInstructionsAppend(ownInstructions())
   );
+}
+
+/** Your own instructions (Settings › Agent › Prompts, BLG-1509): last, after Beluga's. Empty: nothing. */
+export function buildOwnInstructionsAppend(text: string | undefined): string {
+  return text?.trim() ? `\n\nYour owner's own instructions for every run (they wrote these in Settings › Agent › Prompts):\n${text.trim()}` : '';
 }
 
 /**

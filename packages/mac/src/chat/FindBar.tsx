@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { usePane } from '../layout/split/pane-context.js';
 import type { LogItem } from '@beluga/core/store.js';
 import { Icon } from '../components/Icon.js';
 import { IconButton } from '../components/ui.js';
@@ -75,6 +76,9 @@ export interface FindState {
 export function FindBar({ items, logRef, onGo }: { items: readonly LogItem[]; logRef: React.RefObject<HTMLElement | null>; onGo: (index: number) => void }) {
   const [find, setFind] = useState<FindState>({ open: false, query: '', at: 0 });
   const input = useRef<HTMLInputElement>(null);
+  const here = usePane();
+  const pane = useRef(here);
+  pane.current = here;
   const matches = useMemo(() => {
     const q = find.query.trim().toLowerCase();
     if (!find.open || !q) return [];
@@ -85,7 +89,8 @@ export function FindBar({ items, logRef, onGo }: { items: readonly LogItem[]; lo
 
   useEffect(() => {
     // In a terminal (the agent's, beside the chat), ⌘F finds in that terminal instead (agent-term/TermPane.tsx).
-    const inTerminal = (): boolean => Boolean(document.activeElement?.closest('.xterm, [data-term-find]'));
+    // Chats side by side: ⌘F finds in the focused one (layout/split/pane-context.ts).
+    const inTerminal = (): boolean => Boolean(document.activeElement?.closest('.xterm, [data-term-find]')) || (pane.current !== undefined && !pane.current.focused);
     const open = (): void => {
       if (inTerminal()) return;
       setFind((f) => ({ ...f, open: true }));

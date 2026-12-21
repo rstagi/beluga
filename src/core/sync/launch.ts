@@ -1,10 +1,12 @@
 import type { BodyInput } from '../../protocol.js';
+import { computerName } from '../computer-name.js';
 import type { RoomFiles } from '../room-files.js';
 import type { ShareService } from '../shares.js';
 import { type Store, peerName } from '../store.js';
 import { knownFolders } from './known.js';
 import { LocalFiles } from '../local-files.js';
 import { FolderSync } from './service.js';
+import { THIS_COMPUTER, upFirst } from '../../shared/assistant.js';
 
 export interface SyncSessionParts {
   readonly store: Store;
@@ -31,9 +33,10 @@ export function createFolderSync(parts: SyncSessionParts): { sync: FolderSync; l
     send: parts.send,
     shares: parts.shares,
     selfId: parts.selfId,
-    selfName: () => store.getState().self?.name ?? 'This Mac',
+    selfName: () => store.getState().self?.name ?? upFirst(THIS_COMPUTER),
     nameOf: (id) => peerName(store.getState(), id),
     folders: () => knownFolders(store.getState(), parts.selfId()),
+    computerName,
     ...(parts.trash ? { trash: parts.trash } : {}),
     watch: parts.watch ?? Boolean(parts.dir),
   });

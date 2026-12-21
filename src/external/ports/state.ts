@@ -26,6 +26,8 @@ export interface StatePort {
   projectDirs(projectId: string): readonly string[];
   /** A task an agent can see. A private task is not one. */
   task(key: string): { readonly key: string; readonly projectId: string } | undefined;
+  /** What task_get gives as fields: the tasks it waits on (no private ones) and its acceptance section. */
+  taskFacts(key: string): { readonly blockedBy: readonly { readonly key: string; readonly status: string; readonly open: boolean }[]; readonly acceptance?: string; /** How its own land went (B2-160): held, solving, stopped or landed. */ readonly land?: { readonly state: string; readonly reason?: string; readonly why?: string; readonly files?: readonly string[]; readonly tries?: number; readonly mainFolder?: { readonly kind: string; readonly message: string } }; /** An external start in flight (B2-155), while it is. */ readonly start?: { readonly state: 'preparing' | 'failed'; readonly reason?: 'interrupted' | 'error'; readonly why?: string }; /** Its worktree's chat id, while that worktree is there and not archived (B2-159). */ readonly chat?: string } | undefined;
   /** The repos of a board, by its name or key prefix. */
   boardRepos(name: string): readonly string[] | undefined;
   sentinel(ref: string): { readonly id: string; readonly projectId?: string } | undefined;

@@ -62,7 +62,7 @@ describe('features', () => {
   });
 
   it('a friend on another network version shows who needs to update, not just offline', () => {
-    const ctx = { me: 'me', link: () => undefined, presenceOf: () => undefined, nameOf: () => 'Ata', readCount: () => 0, updateOf: () => 'them' as const };
+    const ctx = { me: 'me', link: () => undefined, presenceOf: () => undefined, nameOf: () => 'Ata', unread: () => 0, updateOf: () => 'them' as const };
     expect(person(ctx, 'ata', 'Ata')).toMatchObject({ online: false, update: 'them' });
   });
 });

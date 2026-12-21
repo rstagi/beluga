@@ -204,9 +204,9 @@ export function emptyText(filter: OverviewFilter, projectName?: string): { title
   const where = projectName ? ` in ${projectName}` : '';
   switch (filter) {
     case 'all':
-      return { title: `No workspaces${where}`, detail: 'Start a worktree for a task, or a chat to ask anything.' };
+      return { title: `No workspaces${where}`, detail: 'Start a chat: ask anything, and your agent gets a worktree when it changes files.' };
     case 'active':
-      return { title: `Nothing active${where}`, detail: 'Everything here is archived. Start a worktree, or restore one from Archived.' };
+      return { title: `Nothing active${where}`, detail: 'Everything here is archived. Start a chat, or restore one from Archived.' };
     case 'needs':
       return { title: `Nothing needs you${where}`, detail: 'Approvals, merge conflicts and failing checks show up here.' };
     case 'ready':

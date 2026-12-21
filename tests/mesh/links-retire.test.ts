@@ -51,6 +51,8 @@ interface Mac {
   readonly unlinked: string[];
   adopt(socket: MessageSocket, from: string, outgoing: boolean): void;
   send(to: string, text: string): boolean;
+  /** Answer on the link the last message came in on (as a receipt is, mesh.ts `dm_ack`). */
+  answer(text: string): void;
 }
 
 // The lower address wins a simultaneous dial: X's.
@@ -60,17 +62,19 @@ function mac(peerId: 'x' | 'y'): Mac {
   const other = peerId === 'x' ? 'y' : 'x';
   const heard: string[] = [];
   const unlinked: string[] = [];
+  let lastLink: MeshLink | undefined;
   const links = new LinkManager({
     node: {} as never,
     NoiseStream: {} as never,
     keyPair: { publicKey: Buffer.from(ADDRESS[peerId]!, 'hex'), secretKey: Buffer.alloc(64) } as never,
-    contacts: { byAddress: () => other, addressOf: (p) => ADDRESS[p], wanted: () => [], allows: (p) => p === other },
+    contacts: { byAddress: () => other, endpointsOf: (p) => (ADDRESS[p] ? [{ address: ADDRESS[p]!, door: false }] : []), wanted: () => [], allows: (p) => p === other },
     timing: DEFAULT_TIMING,
     maxBytes: 1 << 20,
     relay: false,
     onLink: () => undefined,
     onUnlink: (p) => unlinked.push(p),
-    onMessage: (_link: MeshLink, msg: LinkMessage) => {
+    onMessage: (link: MeshLink, msg: LinkMessage) => {
+      lastLink = link;
       if (msg.t === 'call') heard.push(String(msg.p));
     },
   });
@@ -86,6 +90,7 @@ function mac(peerId: 'x' | 'y'): Mac {
       link?.send({ t: 'call', p: text });
       return Boolean(link);
     },
+    answer: (text) => lastLink?.send({ t: 'call', p: text }),
   };
 }
 
@@ -113,6 +118,9 @@ describe('two links to one friend (BLG-728)', () => {
     // X hasn't seen its own dial land yet, so it still sends on Y's.
     expect(x.send('y', 'ring')).toBe(true);
     expect(y.heard).toEqual(['ring']);
+    // Y's receipt goes back on the link it heard on, the one it gave up: X still hears it (BLG-1503).
+    y.answer('ring-ack');
+    expect(x.heard).toEqual(['ring-ack']);
 
     x.adopt(xDialed, 'y', true);
     expect(x.send('y', 'again')).toBe(true);
@@ -123,7 +131,7 @@ describe('two links to one friend (BLG-728)', () => {
     expect(yDialed.isOpen).toBe(false);
     expect(xDialed.isOpen).toBe(true);
     expect(y.send('x', 'answer')).toBe(true);
-    expect(x.heard).toEqual(['answer']);
+    expect(x.heard).toEqual(['ring-ack', 'answer']);
     expect([...x.unlinked, ...y.unlinked]).toEqual([]);
   });
 

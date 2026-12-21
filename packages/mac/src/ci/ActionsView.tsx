@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { onPlastic } from '@beluga/core/branch-state.js';
 import type { GhRun, GhWorkflow } from '@beluga/core/ci/model.js';
 import { fileName, isLive, runTone, sortRuns, statusWords } from '@beluga/core/ci/model.js';
 import { repoSlug } from '@beluga/core/issues/model.js';
@@ -122,7 +123,7 @@ export function ActionsView() {
           ) : !list ? (
             <Empty icon="pulse" title="Asking GitHub…" detail={`For ${here.name}’s workflow runs`} />
           ) : list.kind === 'none' ? (
-            <Empty icon="pulse" title="This project isn’t on GitHub" detail="Actions come from the GitHub repository a project’s origin remote points to. Push it to GitHub, or pick another project." />
+            <Empty icon="pulse" title="This project isn’t on GitHub" detail={onPlastic(here) ? 'Actions come from a GitHub repository, and this project has none.' : 'Actions come from the GitHub repository a project’s origin remote points to. Push it to GitHub, or pick another project.'} />
           ) : list.kind === 'no_gh' ? (
             <Empty
               icon="pulse"

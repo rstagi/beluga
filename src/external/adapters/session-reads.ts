@@ -1,9 +1,11 @@
 import { waitingNeeds } from '../../companion/needs-you.js';
 import type { DomainState, LogItem } from '../../core/store.js';
+import { chatsWithThreadsWorking } from '../../core/threads/model.js';
+import { handSourceOf, workingIn } from '../../core/triage/facts.js';
 import type { StepPage } from '../../shared/steps.js';
 import { agentLabel } from '../../shared/agent-label.js';
 import type { Workspace } from '../../workspaces/types.js';
-import type { ChatItem, ChatRead, ChatRef, RuntimeRef, StepLine } from '../ports/chat-read.js';
+import type { ChatItem, ChatRead, ChatRef, RuntimeRef, StepLine, WatchState } from '../ports/chat-read.js';
 
 /** The read port over a daemon's state, and its saved conversations. It changes nothing: no loading into the state, no screen. */
 
@@ -35,6 +37,7 @@ export function sessionReads(deps: SessionReadsDeps): ChatRead {
   return {
     projects: () => deps.state().projects.filter((p) => p.root && !p.error).map((p) => ({ id: p.id, name: p.name })),
     chats: () => [...workspaceChats(deps.state()), ...otherChats(deps.state())],
+    watch: () => watchState(deps.state()),
     history: (chatId) => (isNetwork(chatId) ? networkItems(chatId) : logItems(chatId).flatMap(itemOf)),
     steps: (chatId, itemId) => {
       const page = deps.stepsFor(channelOf(chatId), itemId);
@@ -87,11 +90,37 @@ function otherChats(state: DomainState): ChatRef[] {
   return [room, ...network];
 }
 
+/**
+ * A chat's state from the chat itself: workingIn (a turn, a thread or a Claude Code session there)
+ * and the cards waiting in it. A message that joined a running turn may say its own run finished
+ * while that turn runs: the chat is idle only when nothing works there.
+ */
+export function watchState(state: DomainState): WatchState {
+  const chats = state.projects.flatMap((p) =>
+    p.workspaces
+      .filter((w) => w.kind !== 'main' && !w.pending)
+      .map((w) => {
+        const channel = `${WS_PREFIX}${w.id}`;
+        const chatState = w.archived ? 'archived' : handSourceOf(state, channel).openIds.length ? 'waiting' : workingIn(state, channel) ? 'working' : 'idle';
+        return { id: w.id, projectId: p.id, ...(w.startedByAgent ? { startedById: w.startedByAgent.id } : {}), state: chatState, ...lastOf(state, channel) } as const;
+      }),
+  );
+  const tasks = state.board.issues.filter((i) => !i.private).map((i) => ({ key: i.key, projectId: i.projectId, status: i.status, updatedAt: i.updatedAt }));
+  return { tasks, chats };
+}
+
 function statusOf(state: DomainState, w: Workspace): ChatRef['status'] {
   if (w.archived) return 'archived';
-  const running = state.log.some((l) => l.channel === `${WS_PREFIX}${w.id}` && l.type === 'agent' && !FINISHED.has(l.status));
-  return running ? 'running' : 'idle';
+  return chatBusy(state, `${WS_PREFIX}${w.id}`) ? 'running' : 'idle';
 }
+
+/**
+ * An agent works for this chat: a turn of its own is queued, runs, or waits on a card or a question
+ * (those are asked inside a turn), or a thread under it works after its own turn ended. The one
+ * rule behind `running` in every external tool, and behind a merge refused as busy.
+ */
+export const chatBusy = (state: Pick<DomainState, 'log' | 'projects'>, channel: string): boolean =>
+  state.log.some((l) => l.channel === channel && l.type === 'agent' && !FINISHED.has(l.status)) || chatsWithThreadsWorking(state).has(channel);
 
 function lastOf(state: DomainState, channel: string): { lastAt?: number } {
   const last = state.log.filter((l) => l.channel === channel).at(-1);

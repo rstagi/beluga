@@ -73,24 +73,6 @@ test('a task’s Start ▾ starts it with Codex; its card offers Start with ▸'
   await shot(page, '04-task-started-on-codex');
 });
 
-test('the home composer’s Create Worktree ▾ makes the worktree with Codex', async ({ page }) => {
-  test.setTimeout(120_000);
-  await page.goto('/');
-  await expect(sidebar(page)).toBeVisible();
-  await sidebar(page).getByText('bob-api', { exact: true }).first().click();
-  await expect(page.getByRole('heading', { name: 'What do you want to do in bob-api?' })).toBeVisible();
-  await page.getByRole('textbox', { name: 'Task for the new worktree' }).fill('say hello from the home');
-  await page.getByRole('textbox', { name: 'Worktree name' }).fill('e2e-start-with');
-  await page.getByRole('button', { name: 'Create with another agent' }).click();
-  await expect(menu(page).getByRole('menuitem', { name: 'Start with Codex', exact: true })).toBeVisible();
-  await shot(page, '05-home-create-worktree-start-with');
-  await menu(page).getByRole('menuitem', { name: 'Start with Codex', exact: true }).click();
-  await expect(sidebar(page).getByRole('button', { name: 'e2e-start-with', exact: true })).toBeVisible({ timeout: 20_000 });
-  await expect(chip(page)).toContainText('Codex', { timeout: 20_000 });
-  await expect(page.getByText('echo: say hello from the home').last()).toBeVisible({ timeout: 30_000 });
-  await shot(page, '06-home-worktree-on-codex');
-});
-
 test('a draft plan’s Approve ▾: approve it, worked by Codex; then Start ▾', async ({ page }) => {
   test.setTimeout(150_000);
   await page.goto('/');

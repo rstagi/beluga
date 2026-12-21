@@ -126,6 +126,19 @@ export function noticeLook(n: Pick<Notice, 'kind' | 'tag'>): { readonly look: No
   }
 }
 
+/** The switch in Settings › Notifications that turns this kind of notice off. */
+export type NoticeSetting = Notice['kind'] | 'sentinels';
+
+/**
+ * Which switch stops notices like this one (see `enabled` in core/notify.ts), or null when none
+ * does: the test you asked for, and a friend's command that ran here (always kept, so nothing runs unseen).
+ */
+export function noticeSetting(n: Pick<Notice, 'kind' | 'tag'>): NoticeSetting | null {
+  if (n.tag === 'test' || n.tag === 'ran') return null;
+  if (n.tag === 'sentinel' && n.kind !== 'needsYou') return 'sentinels';
+  return n.kind;
+}
+
 /** Where opening a notice goes: the room, Your Mac, the Sentinel chat, one of your workspaces, or one shared with you. */
 export type NoticeTarget = { readonly kind: 'room' } | { readonly kind: 'assistant'; readonly chat?: string } | { readonly kind: 'sentinel_chat'; readonly chat: string } | { readonly kind: 'workspace'; readonly id: string } | { readonly kind: 'shared'; readonly owner: string; readonly id: string };
 
@@ -154,4 +167,14 @@ export function badgeCount(state: Pick<DomainState, 'inbox' | 'approvals' | 'que
   const noted = new Set(unread.flatMap((n) => (n.ref === undefined ? [] : [n.ref])));
   const waiting = [...state.approvals.map((a) => a.id), ...state.questions.map((q) => q.qid)].filter((id) => !noted.has(id)).length;
   return unread.length + waiting + state.knocks.length;
+}
+
+/**
+ * How long a toast stays (B2-107). A refusal that says what to do instead ("…: check its work in
+ * first") was gone before it could be read: a long warning or error stays until it is closed, or
+ * the next toast takes its place. The others stay as long as reading them takes.
+ */
+export function toastStaysMs(toast: { readonly text: string; readonly level?: string }): number | 'until_closed' {
+  if ((toast.level === 'warn' || toast.level === 'error') && toast.text.length > 90) return 'until_closed';
+  return Math.min(12_000, Math.max(3_500, toast.text.length * 60));
 }

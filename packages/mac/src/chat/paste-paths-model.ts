@@ -132,3 +132,15 @@ export function pickPaths(spots: readonly PathSpot[], isImage: (path: string) =>
   }
   return out;
 }
+
+/**
+ * Pasted paths in a chat that runs on another computer of yours (BLG-1436): whose files they are.
+ * `here`: what this Mac says of each, `there`: what that computer says (undefined: it couldn't
+ * say). Files and folders all on this Mac go there as a drop would ('here'); else files all on
+ * that computer wait by their path there ('there'); else the paste is words ('text').
+ */
+export function pastedFrom(here: readonly { readonly kind: string }[] | undefined, there: readonly { readonly kind: string }[] | undefined): 'here' | 'there' | 'text' {
+  if (here?.length && here.every((f) => f.kind === 'file' || f.kind === 'folder')) return 'here';
+  if (there?.length && there.every((f) => f.kind === 'file')) return 'there';
+  return 'text';
+}

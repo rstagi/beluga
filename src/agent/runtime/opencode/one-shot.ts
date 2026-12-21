@@ -2,6 +2,7 @@ import { type AcpMcpServer, type ConfigOption, type ContentBlock, type Permissio
 import { configContent } from './config.js';
 import { type OpenCodeConnect, spawnOpenCode } from './connection.js';
 import { dropOpenCodeSession } from './sessions.js';
+import { openCodeTool } from './tools.js';
 
 /** One prompt on OpenCode with nothing kept: a side call (complete.ts) or a side question (btw.ts). */
 export interface OneShot {
@@ -54,7 +55,7 @@ export async function oneShot(req: OneShot, deps: OneShotDeps = {}): Promise<{ r
         req.onText?.(text);
       }
       if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
-        const known = calls.get(u.toolCallId) ?? { tool: u.title ?? '', raw: {} };
+        const known = calls.get(u.toolCallId) ?? { tool: openCodeTool(u), raw: {} };
         if (u.rawInput) known.raw = { ...known.raw, ...u.rawInput };
         calls.set(u.toolCallId, known);
       }
@@ -66,7 +67,7 @@ export async function oneShot(req: OneShot, deps: OneShotDeps = {}): Promise<{ r
       const p = params as unknown as PermissionRequest;
       if (!req.judge) return permissionAnswer(p, false);
       const known = calls.get(p.toolCall.toolCallId);
-      const why = await req.judge({ tool: known?.tool || p.toolCall.title || '', raw: { ...(known?.raw ?? {}), ...(p.toolCall.rawInput ?? {}) } });
+      const why = await req.judge({ tool: known?.tool || openCodeTool(p.toolCall), raw: { ...(known?.raw ?? {}), ...(p.toolCall.rawInput ?? {}) } });
       return permissionAnswer(p, !why);
     });
     const servers = [...(req.servers ?? [])];

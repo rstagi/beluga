@@ -17,7 +17,7 @@ import type { AskedBy } from '../../shared/asked-by.js';
 
 // ---------------------------------------------------------------- triggers
 
-export const TRIGGER_KINDS = ['schedule', 'once', 'manual', 'after', 'beluga', 'github', 'stripe', 'uptime', 'sentry', 'webhook'] as const;
+export const TRIGGER_KINDS = ['schedule', 'once', 'manual', 'after', 'beluga', 'github', 'stripe', 'uptime', 'sentry', 'webhook', 'plastic'] as const;
 export type TriggerKind = (typeof TRIGGER_KINDS)[number];
 
 export const SCHEDULE_EVERY = ['minutes', 'hours', 'day', 'other-day', 'week', 'month'] as const;
@@ -114,7 +114,14 @@ export interface WebhookTrigger {
   readonly signature?: 'github' | 'stripe';
 }
 
-export type Trigger = ScheduleTrigger | OnceTrigger | ManualTrigger | AfterTrigger | BelugaTrigger | GitHubTrigger | StripeTrigger | UptimeTrigger | SentryTrigger | WebhookTrigger;
+/** A new changeset on a Plastic branch (the project's own when none), polled with cm every `minutes` (2 by default). */
+export interface PlasticTrigger {
+  readonly kind: 'plastic';
+  readonly branch?: string;
+  readonly minutes?: number;
+}
+
+export type Trigger = ScheduleTrigger | OnceTrigger | ManualTrigger | AfterTrigger | BelugaTrigger | GitHubTrigger | StripeTrigger | UptimeTrigger | SentryTrigger | WebhookTrigger | PlasticTrigger;
 
 // ---------------------------------------------------------------- steps
 
@@ -367,6 +374,11 @@ export interface Sentinel {
   readonly projectId?: string;
   /** Another of your devices asked for it, over a device link (BLG-1340): that device owns it. */
   readonly askedBy?: AskedBy;
+  /**
+   * Kept in step from another computer of yours (BLG-1499), and its project isn't on this one: it
+   * shows here but never runs here. Found by origin, else by name, once the project is added.
+   */
+  readonly away?: { readonly name: string; readonly origin?: string };
   readonly trigger: Trigger;
   readonly steps: readonly Step[];
   readonly access: Access;
@@ -482,7 +494,8 @@ export interface Run {
   readonly channel?: string;
   /** The worktree a Claude step made (later steps share it). */
   readonly worktreeId?: string;
-  readonly pr?: { readonly number: number; readonly url: string };
+  /** Its pull request, or a Plastic review (`label` "review 22", `on` "Plastic"; see runner.ts PrRef). */
+  readonly pr?: { readonly number: number; readonly url: string; readonly label?: string; readonly on?: string };
   /** The pull request's head commit its checks passed on and Claude reviewed: the merge is pinned to it. */
   readonly prHead?: string;
   /** When it went needs-you (the 24 hours count from here). */
@@ -976,6 +989,7 @@ export const TRIGGER_INFO: Readonly<Record<TriggerKind, { readonly label: string
   uptime: { label: 'When a site stops answering', phase: 3 },
   sentry: { label: 'When Sentry sees something', phase: 3 },
   webhook: { label: 'When something posts to its URL', phase: 3 },
+  plastic: { label: 'When someone checks in on Plastic', phase: 3 },
 }, (v) => ({ label: v, phase: 3 }));
 
 export const STEP_INFO: Readonly<Record<StepKind, { readonly label: string; readonly hint: string; readonly needs: Access; readonly phase: 1 | 2 | 3 | 5 }>> = knownOr({
@@ -1010,6 +1024,9 @@ export const accessRank = (a: Access): number => RANK[a];
 export const CLAUDE_CHANGED = 'claude-changed';
 
 /** Why a sentinel is paused, in words (none: you paused it, or it's new). */
+/** Why a sentinel kept in step from another computer of yours doesn't run here (BLG-1499). */
+export const awayWords = (away: { readonly name: string }): string => `Its project ${away.name} isn’t on ${THE_COMPUTER}: your other computers run it`;
+
 export function pausedWords(s: Pick<Sentinel, 'paused' | 'pausedWhy'>): string | undefined {
   if (!s.paused || !s.pausedWhy) return undefined;
   return s.pausedWhy === CLAUDE_CHANGED ? 'Your agent changed what it can do' : s.pausedWhy;
@@ -1073,6 +1090,8 @@ const triggerTarget = (t: Trigger): string => {
       return stable({ k: t.kind, org: t.org, project: t.project, what: t.what });
     case 'webhook':
       return stable({ k: t.kind, signature: t.signature });
+    case 'plastic':
+      return stable({ k: t.kind, branch: t.branch?.trim() || undefined });
   }
 };
 
@@ -1265,6 +1284,8 @@ export function scheduleSentence(trigger: Trigger, nameOf: (id: string) => strin
       return `When ${WORDS[trigger.what] ?? trigger.what}${trigger.org && trigger.project ? ` in ${trigger.org}/${trigger.project}` : ''}`;
     case 'webhook':
       return trigger.signature === 'github' ? 'When GitHub posts to its URL' : trigger.signature === 'stripe' ? 'When Stripe posts to its URL' : 'When something posts to its URL';
+    case 'plastic':
+      return `When someone checks in to ${trigger.branch?.trim() ? `Plastic ${trigger.branch.trim()}` : 'the project’s Plastic branch'}`;
   }
 }
 

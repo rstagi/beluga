@@ -158,7 +158,7 @@ function Picture({ path, label }: { path: string; label: string }) {
   const state = useImage(client.api, image);
   if (state.status !== 'ready') return <div className={g.noPicture}>{state.status === 'loading' ? 'Loading…' : 'Can’t open this picture'}</div>;
   return (
-    <button type="button" className={cx(g.picture, 'nodrag')} onClick={() => openLightbox([image])} aria-label={`Open ${label}`}>
+    <button type="button" className={cx(g.picture, 'nodrag')} onClick={() => openLightbox([image], 0, client)} aria-label={`Open ${label}`}>
       <img src={state.url} alt={label} draggable={false} />
     </button>
   );

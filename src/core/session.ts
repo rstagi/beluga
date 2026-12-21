@@ -2,7 +2,7 @@ import { namingFor } from '../shared/naming.js';
 import { configureHeavyWork } from '../workspaces/heavy-work.js';
 import { actingVia, asActingAgent } from './acting-agent.js';
 import { takeYourHand } from './by-hand.js';
-import { type TaskRunMark, taskRunText } from '../shared/task-run-notice.js';
+import { TASK_RUN_ID, type TaskRunMark, taskRunText } from '../shared/task-run-notice.js';
 import { ROOM_CHANNEL } from './gateway/model.js';
 import { closePreviews } from '../preview/off.js';
 import { experimentOn } from '../shared/experiments.js';
@@ -22,6 +22,7 @@ import { observeRuntime } from '../telemetry/hook.js';
 import { sideCalls } from '../agent/side-calls.js';
 import type { ChatAnswerRequest } from './chat/claude-prompt.js';
 import { localRuntime } from '../agent/runtime/local.js';
+import { withLocalModels } from '../agent/runtime/local-any.js';
 import { subscribedRuntime } from '../agent/runtime/subscribed.js';
 import type { Subscriptions } from './subscriptions.js';
 import { LOCAL_RUNTIME } from '../shared/local-endpoints.js';
@@ -143,6 +144,8 @@ export interface SessionOptions {
   readonly desktopNotify?: (n: import('./notify.js').DesktopNote) => void;
   /** Show it on one of your devices' screens instead (work it asked for, BLG-1341); false: that device isn't linked. */
   readonly deviceNotify?: (device: string, n: import('./notify.js').DesktopNote) => boolean;
+  /** On a factory: tell its admins' apps that something waits for a member who's away (BLG-1569); false: none heard. */
+  readonly adminsNotify?: (by: import('../shared/asked-by.js').AskedBy, n: import('./notify.js').DesktopNote) => boolean;
   /** Open a URL or file with the system (injected in tests). */
   readonly open?: (target: string) => void;
   /** Open a web page on the screen in use (its `openExternal` capability), else with the system: an MCP sign-in's page. */
@@ -247,6 +250,8 @@ export class Session {
   /** Messages a screen sent with an id (a plan chat's), and the request each went as: a Retry of one that went doesn't go twice. */
   private readonly sentById = new Map<string, string>();
   private usageTimer?: NodeJS.Timeout;
+  /** Your account's shares changing (here or on another computer of yours, BLG-1485). */
+  private ledgerOff?: () => void;
   private usageFetched = false;
   private readonly usageCheck = coalesce(() => this.readUsage(), () => (this.store.getState().powerSaving ? USAGE_SAVING_GAP_MS : USAGE_MIN_GAP_MS));
   private powerSaver?: PowerSaver;
@@ -355,7 +360,8 @@ export class Session {
   /** A runtime of this Beluga, each conversation on its own subscription of that provider (agent/runtime/subscribed.ts). */
   private runtimeOf(id?: RuntimeId): AgentRuntime | undefined {
     const rt = this.opts.runtime?.runtimes(id);
-    return rt && subscribedRuntime(rt, this.subscriptions);
+    // Codex and OpenCode can run on a local endpoint too (BLG-1533).
+    return rt && subscribedRuntime(withLocalModels(rt, (v) => this.local.resolve(v)), this.subscriptions);
   }
 
   /** Your default agent's backend, sending each turn whose place picked another runtime to that one's (agent/runtime/router.ts). */
@@ -458,6 +464,7 @@ export class Session {
       (message) => this.system(message, 'warn'),
     );
     this.opts.client.connect();
+    this.ledgerOff ??= this.sync.ledger.onChange(() => this.applyLedger());
     this.restoreShares();
     this.sync.start();
     this.powerSaver ??= new PowerSaver({ store: this.store });
@@ -502,6 +509,8 @@ export class Session {
     this.peerRun.stop();
     clearInterval(this.projectsTimer);
     this.files.stop();
+    this.ledgerOff?.();
+    this.ledgerOff = undefined;
     await this.sync.stop();
     for (const w of this.agentWaiters.values()) {
       clearTimeout(w.timer);
@@ -798,9 +807,9 @@ export class Session {
     if (!shared && channel.startsWith('ws:')) this.workspaces?.ensureLoaded(channel.slice(3));
     const requestId = shown ?? randomUUID();
     // How a worktree is as you send this, so editing the message later can go back to it (BLG-385).
-    if (!shared && (echo || shown)) void this.workspaces?.snapshotPrompt(channel, requestId);
     // Your own Claude at work here: a steer says it isn't read yet from the moment it's drawn, and anything else waits in the queue from then.
     const running = !shared && this.host.runningIn(channel);
+    if (!shared && (echo || shown)) void this.workspaces?.snapshotPrompt(channel, requestId, { running });
     if (echo && !shown) this.sendChat(typeof echo === 'string' ? echo : prompt, false, channel, requestId, urgent && running, !urgent && running);
     return this.requestAgent(shared ? shared.owner : this.selfId, prompt, false, channel, urgent, undefined, requestId, undefined, actingVia(), shared ? undefined : chain);
   }
@@ -809,12 +818,14 @@ export class Session {
    * Beluga tells your agent in `channel` that a task it started ended its run or asks something
    * (BLG-1258): a notice line in the chat, Beluga's and never yours, then a turn whose prompt says
    * Beluga sent it. Returns the request's id (undefined when the chat isn't yours to ask in).
+   * A plain line instead of a mark: any other notice of Beluga's (a task's blockers are Done, B2-154).
    */
-  noticeToOwnClaude(prompt: string, channel: string, mark: TaskRunMark): string | undefined {
+  noticeToOwnClaude(prompt: string, channel: string, mark: TaskRunMark | string): string | undefined {
     if (this.sharing.sharedFor(channel)) return undefined;
     if (channel.startsWith('ws:')) this.workspaces?.ensureLoaded(channel.slice(3));
     const requestId = randomUUID();
-    this.store.dispatch({ type: 'system', id: `task-run-${requestId}`, ts: Date.now(), channel, text: taskRunText(mark), taskRun: mark });
+    if (typeof mark === 'string') this.store.dispatch({ type: 'system', id: `notice-${requestId}`, ts: Date.now(), channel, text: mark });
+    else this.store.dispatch({ type: 'system', id: `${TASK_RUN_ID}${requestId}`, ts: Date.now(), channel, text: taskRunText(mark), taskRun: mark });
     this.host.markFromBeluga(requestId);
     return this.requestAgent(this.selfId, prompt, false, channel, false, undefined, requestId);
   }
@@ -1067,9 +1078,14 @@ export class Session {
     return routeSideCall(this.sideRoute({ channel }), (on) => on.titleChat?.(content), undefined);
   }
 
+  /** A short summary of a chat for its Slack thread (undefined without an agent to ask, or when the model couldn't). */
+  async slackSummary(content: string, channel?: string): Promise<string | undefined> {
+    return routeSideCall(this.sideRoute({ ...(channel ? { channel } : {}) }), (on) => on.slackSummary?.(content), undefined);
+  }
+
   /** What a project's setup should be after it failed in a worktree (undefined without an agent to ask). */
-  async fixSetup(dir: string, failed: string, output: string): Promise<SetupFix | undefined> {
-    return routeSideCall(this.sideRoute({ dir }), (on) => on.fixSetup?.(dir, failed, output), undefined);
+  async fixSetup(dir: string, failed: string, output: string, system?: string): Promise<SetupFix | undefined> {
+    return routeSideCall(this.sideRoute({ dir }), (on) => on.fixSetup?.(dir, failed, output, system), undefined);
   }
 
   /** What a project's run command should be after it failed in a worktree (undefined without an agent to ask). */
@@ -1744,20 +1760,39 @@ export class Session {
     if (!existsSync(spec.root)) return opts.quiet ? undefined : this.toast(`${spec.root} doesn't exist`, 'warn');
     const previous = this.opts.shares.configs.find((c) => path.resolve(c.root) === path.resolve(spec.root) && !c.name.startsWith('ws-') && !c.name.startsWith('local-') && c.name !== ATTACHMENT_SHARE);
     // A change of how it's shared, not a stop: those who still see it hear only the new setting (BLG-1367).
-    if (previous) this.unshareFolder(previous.name, true, true, only?.length ? only : undefined);
-    const taken = new Set(this.opts.shares.configs.map((c) => c.name));
-    const name = taken.has(spec.name) ? (Array.from({ length: 98 }, (_, i) => `${spec.name.slice(0, 60)}-${i + 2}`).find((n) => !taken.has(n)) ?? spec.name) : spec.name;
-    const base = { ...spec, name, ...(opts.sync ? { sync: true } : {}) };
-    const config = only?.length ? { ...base, private: true, allowed: [...only] } : base;
-    this.opts.shares.upsert(config);
-    this.sync.rememberShare({ root: spec.root, writable, ...(opts.sync ? { sync: true } : {}), ...(only?.length ? { only: [...only] } : {}) });
-    this.updateProfile({ shares: this.opts.shares.infos });
-    this.publishShares();
-    for (const to of only ?? []) this.send({ kind: 'share_offer', name: config.name, writable: config.writable, active: true, ...(opts.sync ? { sync: true } : {}) }, { to });
+    if (previous && !this.sync.isPlaced(previous.name)) this.unshareFolder(previous.name, true, true, only?.length ? only : undefined);
+    // Your account's share (BLG-1485): the one this folder already is, else a new one. Placing it here follows (applyLedger).
+    const id = this.sync.ledger.idAt(spec.root) ?? (previous && this.sync.ledger.has(previous.name) ? previous.name : undefined);
+    const label = path.basename(spec.root) || spec.name;
+    const shared = { label, sync: Boolean(opts.sync), writable, private: Boolean(only?.length), allowed: [...(only ?? [])] };
+    const name = this.sync.ledger.put(shared, spec.root, this.sync.computerName(), { ...(id ? { id } : {}), taken: (x) => this.opts.shares.configs.some((c) => c.name === x) });
+    this.applyLedger();
     if (opts.quiet) return;
     const state = this.store.getState();
     const who = only?.length ? only.map((id) => peerName(state, id)).join(', ') : 'the room';
-    this.toast(`Sharing ${path.basename(spec.root) || name} with ${who}${opts.sync ? ' (synced: they can add and remove files)' : writable ? ' (your agent may edit it)' : ' (read-only)'}`, 'success');
+    this.toast(`Sharing ${label || name} with ${who}${opts.sync ? ' (synced: they can add and remove files)' : writable ? ' (your agent may edit it)' : ' (read-only)'}`, 'success');
+  }
+
+  /**
+   * Your account's shares placed on this computer, into its ShareService (BLG-1485), after any
+   * change, here or on another computer of yours: who's told and what screens show follow.
+   */
+  private applyLedger(): void {
+    const { added, removed } = this.sync.placeShares();
+    if (!added.length && !removed.length) return;
+    for (const c of removed) {
+      for (const to of c.private ? (c.allowed ?? []) : []) this.send({ kind: 'share_offer', name: c.name, writable: c.writable, active: false }, { to });
+      this.sync.forgetShare(c.root);
+    }
+    for (const { config: c, was } of added) {
+      // Also as an older Beluga keeps it, so going back to one still shares it.
+      this.sync.rememberShare({ root: c.root, writable: c.writable, ...(c.sync ? { sync: true } : {}), ...(c.private && c.allowed?.length ? { only: [...c.allowed] } : {}) });
+      // Those who don't see it any more hear it stopped; those who do, only the new setting (BLG-1367).
+      for (const to of was?.private ? (was.allowed ?? []).filter((x) => !c.allowed?.includes(x)) : []) this.send({ kind: 'share_offer', name: c.name, writable: c.writable, active: false }, { to });
+      for (const to of c.private ? (c.allowed ?? []) : []) this.send({ kind: 'share_offer', name: c.name, writable: c.writable, active: true, ...(c.sync ? { sync: true } : {}) }, { to });
+    }
+    this.updateProfile({ shares: this.opts.shares.infos });
+    this.publishShares();
   }
 
   /**
@@ -1767,6 +1802,13 @@ export class Session {
    */
   unshareFolder(name: string, quiet = false, keep = false, stillFor?: readonly string[]): void {
     const config = this.opts.shares.configs.find((c) => c.name === name);
+    // Your account's share (BLG-1485): it stops on every computer of yours, also one kept only on another.
+    if (!keep && this.sync.ledger.get(name)) {
+      this.sync.ledger.remove(name);
+      this.applyLedger();
+      if (!quiet) this.toast(`Stopped sharing ${this.sync.ledger.all().find((s) => s.id === name)?.label ?? name}`);
+      return;
+    }
     if (!config) return quiet ? undefined : this.toast(`Nothing called ${name} is shared`, 'warn');
     for (const to of config.private ? (config.allowed ?? []) : []) if (!stillFor?.includes(to)) this.send({ kind: 'share_offer', name, writable: config.writable, active: false }, { to });
     this.opts.shares.remove(name);
@@ -1777,12 +1819,15 @@ export class Session {
     if (!quiet) this.toast(`Stopped sharing ${name}`);
   }
 
-  /** The folders you shared before Beluga last quit, shared again (a folder no longer there is skipped). */
+  /**
+   * The folders you share, shared again (a folder no longer there is skipped): the ones your account's
+   * ledger places here (BLG-1485). The first time, the ones you shared before become the ledger's,
+   * each under the name friends know it by.
+   */
   private restoreShares(): void {
-    for (const f of this.sync.savedShares()) {
-      if (this.opts.shares.configs.some((c) => path.resolve(c.root) === path.resolve(f.root))) continue;
-      this.shareFolder(f.root, f.writable, f.only, { ...(f.sync ? { sync: true } : {}), quiet: true });
-    }
+    const taken = new Set(this.opts.shares.configs.map((c) => c.name));
+    this.sync.ledger.migrate(this.sync.savedShares(), taken, () => this.sync.computerName(), existsSync);
+    this.applyLedger();
   }
 
   /** Your shared folders (not workspaces), for the Share menu. */

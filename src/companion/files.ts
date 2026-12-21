@@ -161,7 +161,7 @@ export type Thumbnailer = (src: string, dest: string) => Promise<void>;
 /** macOS's own image tool: no dependency, handles every picture format the Mac does. */
 export const sipsThumbnailer: Thumbnailer = (src, dest) =>
   new Promise((resolve, reject) => {
-    execFile('sips', ['-Z', '640', '-s', 'format', 'jpeg', src, '--out', dest], { timeout: 20_000 }, (err) => (err ? reject(new Error('Could not make a thumbnail')) : resolve()));
+    execFile('sips', ['-Z', '640', '-s', 'format', 'jpeg', src, '--out', dest], { windowsHide: true, timeout: 20_000 }, (err) => (err ? reject(new Error('Could not make a thumbnail')) : resolve()));
   });
 
 /** Windows and Linux have no sips: the picture is read and made small here (PNG, JPEG, GIF, SVG). */
@@ -189,7 +189,7 @@ export const quickLookPoster: Thumbnailer = async (src, dest) => {
   const dir = await mkdtemp(path.join(path.dirname(dest), 'ql-'));
   try {
     await new Promise<void>((resolve, reject) => {
-      execFile('qlmanage', ['-t', '-s', '640', '-o', dir, src], { timeout: 15_000 }, (err) => (err ? reject(new Error('Could not make a poster')) : resolve()));
+      execFile('qlmanage', ['-t', '-s', '640', '-o', dir, src], { windowsHide: true, timeout: 15_000 }, (err) => (err ? reject(new Error('Could not make a poster')) : resolve()));
     });
     const made = (await readdir(dir)).find((n) => n.endsWith('.png'));
     if (!made) throw new Error('Could not make a poster');

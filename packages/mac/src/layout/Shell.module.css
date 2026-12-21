@@ -37,6 +37,10 @@
   height: 100%;
   min-width: 0;
 }
+/* Put away while chats side by side fill the window (Full Screen): kept as it was, out of reach. */
+.region[hidden] {
+  display: none;
+}
 /*
  * A region's edge, for the keyboard (Tab to it, the arrow keys resize, as before the frame was
  * Dockview's): dragging is the divider's own, so this one takes no clicks.
@@ -88,37 +92,6 @@
   padding: 14px 16px 18px;
   color: var(--text-2);
   font-size: 12.5px;
-}
-.toasts {
-  position: fixed;
-  left: 50%;
-  bottom: 96px;
-  z-index: 80;
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-.toast {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: min(560px, 80vw);
-  padding: 7px 14px;
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--bg-raised) 92%, transparent);
-  backdrop-filter: blur(24px) saturate(1.6);
-  -webkit-backdrop-filter: blur(24px) saturate(1.6);
-  box-shadow: var(--shadow-pop);
-  animation: toastIn var(--dur) var(--ease-out);
-}
-@keyframes toastIn {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-.toastText {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .connecting {
   display: grid;

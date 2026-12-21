@@ -10,6 +10,7 @@ packages/mac/dist
 packages/mac/src-tauri/target
 packages/mac/src-tauri/binaries
 packages/mac/src-tauri/resources/daemon
+packages/mac/src-tauri/resources/daemon.tar
 packages/mac/src-tauri/gen
 packages/mac/test-results
 packages/mac/playwright-report

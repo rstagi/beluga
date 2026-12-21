@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './fixtures.js';
+import { newWorktreeNoChat } from './helpers.js';
 
 /**
  * Codex's own sub-agents (BLG-519) on the demo's Codex (the real runtime over the scripted
@@ -20,7 +21,7 @@ test('Codex sub-agents show as rows with their steps and report, and Stop stops 
 
   // A worktree on Codex whose first task spawns two sub-agents.
   await sidebar(page).getByRole('button', { name: 'bob-api' }).first().hover();
-  await sidebar(page).getByRole('button', { name: 'New worktree in bob-api', exact: true }).click();
+  await newWorktreeNoChat(page, 'bob-api');
   await page.getByLabel('Worktree name').fill('e2e-codex-subs');
   await chip(page).click();
   await page.getByRole('tab', { name: 'Codex' }).click();

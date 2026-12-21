@@ -784,7 +784,7 @@ async function mockFetchTile(input: AgentRunInput, sentinels: NonNullable<AgentR
 
 /**
  * The demo's Sentinel chat (docs/sentinel.md §12): it reads Sentinel as it is (sentinel_list), and
- * pauses, runs or deletes the sentinel the words name; a delete asks you first, as the real one does.
+ * pauses, runs or deletes the sentinel the words name; a delete goes through canUseTool, as the real one does.
  */
 async function mockSentinelChat(input: AgentRunInput, tools: NonNullable<AgentRunInput['sentinelTools']>, dash: AgentRunInput['dashboardTools'], pace: number): Promise<string> {
   const said = input.prompt.toLowerCase();
@@ -817,6 +817,10 @@ async function mockSentinelChat(input: AgentRunInput, tools: NonNullable<AgentRu
     if (!(await input.canUseTool('mcp__beluga_sentinel__sentinel_remove', { id: target.id }))) return `You said no, so “${target.name}” keeps watching.`;
     tools.remove(target.id);
     return `Deleted “${target.name}”. It stopped watching; its runs’ reports go with the next clean-up.`;
+  }
+  if (/\b(resume|turn (it )?on)\b/.test(said) && target) {
+    input.onEvent('tool', 'mcp__beluga_sentinel__sentinel_resume');
+    return tools.resume(target.id).replace(/^“/, 'Done: “');
   }
   if (/\bpause\b/.test(said) && target) {
     input.onEvent('tool', 'mcp__beluga_sentinel__sentinel_pause');
@@ -988,6 +992,20 @@ async function mockStartThreads(input: AgentRunInput, tools: ThreadTools, list: 
   return answers.join('\n');
 }
 
+/** The demo's agent opening tasks and starting each in a worktree of its own, through the real board tools. */
+async function mockStartTasks(input: AgentRunInput, board: NonNullable<AgentRunInput['board']>, list: string, pace: number, project?: string): Promise<string> {
+  const answers: string[] = [];
+  for (const title of list.split(';').map((t) => t.trim()).filter(Boolean)) {
+    await sleep(200 * pace, input.signal);
+    input.onEvent('tool', `mcp__beluga_board__task_create ${title}`);
+    const key = /^Created (\S+):/.exec(board.create({ title, ...(project ? { project } : {}) }))?.[1];
+    if (!key) continue;
+    input.onEvent('tool', 'mcp__beluga_board__task_start');
+    answers.push(await board.start(key));
+  }
+  return answers.join('\n');
+}
+
 /** What the demo's agent answers with this computer's tools. */
 const MAC_ASK = /\b(screenshot|what('s| is) running|list (my )?work)\b/i;
 
@@ -1055,6 +1073,11 @@ export function createMockBackend(bridge: RoomBridge, pace = 1): AgentBackend {
       await sleep(700 * pace, req.signal ?? new AbortController().signal);
       return JSON.stringify({ approve: true, allow: true, answers: {}, why: 'It keeps to the goal you set and is what your agent recommended.' });
     },
+    slackSummary: async (content) => {
+      await new Promise((r) => setTimeout(r, 400 * pace));
+      const latest = content.split('\n\n').filter((part) => part.startsWith('Claude: ')).at(-1);
+      return latest ? latest.replace(/^Claude: /, '').slice(0, 400) : undefined;
+    },
     titleChat: async (content) => {
       await new Promise((r) => setTimeout(r, 400 * pace));
       const latest = content.split('\n\n').filter((part) => part.startsWith('User: ')).at(-1);
@@ -1109,6 +1132,8 @@ export function createMockBackend(bridge: RoomBridge, pace = 1): AgentBackend {
     if (input.sentinelTools?.asking) return mockSentinelAsk(input, input.sentinelTools, input.sentinelTools.asking, pace);
     // chatPlans: "turn this into a plan" (or "close the plan and open a new one") in a project chat.
     if (input.planTools?.open && OPENS_PLAN.test(input.prompt) && !/^You opened a new plan/.test(input.prompt)) return mockOpenPlan(input, input.planTools, pace);
+    // A plan's agent asks you something too ("ask me a few questions"): what Pause and Clear Requests act on (BLG-75).
+    if (input.planTools && /\ba few questions\b/i.test(input.prompt) && input.askUser) return mockQuestions(input, pace);
     // A plan's conversation: Claude writes, revises and checks the plan with its tools. A chat that can only open one talks as usual.
     if (input.planTools && !input.planTools.only?.includes('plan_open') && !/^\/compact/.test(input.prompt.trim())) return mockPlanning(input, input.planTools, pace);
     // An Ask chat (BLG-63): it searches your chats, reads around the hits and answers with their chips.
@@ -1124,15 +1149,19 @@ export function createMockBackend(bridge: RoomBridge, pace = 1): AgentBackend {
     // The demo's agent as a parent: "start threads: Login tests=codex:finish; Docs=claude@landing-page:keep working".
     const kids = /^start threads: (.+)$/im.exec(input.prompt);
     if (kids && input.threadTools) return mockStartThreads(input, input.threadTools, kids[1]!, pace);
-    // A main folder is questions only: a change request goes to a thread, or without the thread tools to a new worktree, as real Claude is told to.
-    if (input.place?.askOnly && !input.place.askOnly.stays && input.threadTools && WANTS_CHANGE.test(input.prompt)) return mockStartThreads(input, input.threadTools, `${input.prompt.trim().split('\n')[0]!.slice(0, 40).replace(/[=;:]/g, ' ')}=claude:${input.prompt.trim().replace(/;/g, ',')}`, pace);
-    if (input.place?.askOnly && WANTS_CHANGE.test(input.prompt)) {
+    // The demo's agent orchestrating tasks: "start tasks in landing: Set up button; Windows buttons" opens and starts each (task_start).
+    const tasks = /^start tasks(?: in ([\w-]+))?: (.+)$/im.exec(input.prompt);
+    if (tasks && input.board) return mockStartTasks(input, input.board, tasks[2]!, pace, tasks[1]);
+    // A main folder, or a chat with no project, changes no project: the chat moves itself into a worktree first, as real Claude is told to.
+    // A chat already working in a worktree (autoEdit) makes the change there.
+    if ((input.place?.askOnly || (input.place?.movesFor && !input.place.autoEdit)) && WANTS_CHANGE.test(input.prompt)) {
       if (!input.continueInWorktree) return "This is the project's main folder, which is read-only. Ask the owner to continue in a new worktree.";
       await sleep(300 * pace, input.signal);
-      input.onEvent('tool', 'continue_in_worktree');
-      const told = await input.continueInWorktree(input.prompt.trim());
-      // As real Claude reads the tool's answer: you may have picked a thread on the offer (core/thread-offer.ts).
-      return told.startsWith('The user chose a thread') ? 'Started a thread for this. It works in a new worktree and reports back here.' : 'Moving this to a new worktree; I’ll continue there.';
+      input.onEvent('tool', 'work_in_project');
+      // A chat with no project names the project when the request does ("… in landing").
+      const project = input.place.movesFor?.map((root) => root.split(/[\\/]/).at(-1)!).find((name) => new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(input.prompt));
+      const told = await input.continueInWorktree(input.prompt.trim(), project ? { project } : {});
+      return /^(The user chose not|There is no|Couldn)/.test(told) ? 'I’ll leave the files as they are for now.' : 'Getting a worktree for this; I’ll go on there.';
     }
     // A child told to keep working (a run with thread tools): it works until someone stops it.
     if (input.threadTools && /\bkeep working$/i.test(input.prompt.trim())) await sleep(3_600_000, input.signal);

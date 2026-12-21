@@ -43,7 +43,17 @@ export interface SyncLinkDeps {
   readonly index: HashIndex;
   /** Tell the owner's Mac (no answer): which version of their folder this Mac now has (BLG-1375). */
   readonly send?: (body: BodyInput, opts: { to: string }) => void;
+  /** This computer's name, in a conflict copy's name with yours (BLG-1485). */
+  readonly computerName?: () => string;
+  /**
+   * Between your own computers (BLG-1485): every file is told apart by its content id, never by
+   * size or time (another computer's clock), hashing as long as it takes.
+   */
+  readonly needHash?: boolean;
 }
+
+/** How long a run may hash the folder here when every content id is needed. */
+const HASH_ALL_MS = 10 * 60_000;
 
 /** The other Mac isn't there: wait and try again, nothing is wrong. */
 const OFFLINE = /did not respond|not connected|session closed|offline|unreachable/i;
@@ -187,9 +197,10 @@ export class SyncLink {
       await fs.mkdir(localRoot, { recursive: true });
       const remote = await this.listTheirs();
       const scan = await scanTree(localRoot, MAX_TREE_ENTRIES);
-      const local = { tree: this.caps.has('hash') ? await this.deps.index.withIds(scan.tree) : scan.tree, truncated: scan.truncated };
+      const needHash = this.deps.needHash === true;
+      const local = { tree: needHash || this.caps.has('hash') ? await this.deps.index.withIds(scan.tree, needHash ? HASH_ALL_MS : undefined) : scan.tree, truncated: scan.truncated };
       this.truncated = this.theirsTruncated || local.truncated;
-      const steps = planSync(this.base, local.tree, remote);
+      const steps = planSync(this.base, local.tree, remote, { needHash });
       this.pending = steps.filter((s) => MOVING.has(s.kind)).length;
       this.deps.changed();
       const failed: string[] = [];
@@ -216,7 +227,7 @@ export class SyncLink {
       this.deps.saveBase(this.base);
       this.pending = 0;
       const text = errorText(err);
-      if (OFFLINE.test(text)) this.set('offline', `${ownerName}’s Mac is offline. Changes sync when both Macs are online.`);
+      if (OFFLINE.test(text)) this.set('offline', `${ownerName}’s computer is offline. Changes sync when you’re both online.`);
       else this.set('error', text);
     }
   }
@@ -293,6 +304,8 @@ export class SyncLink {
       case 'forget':
         this.base.delete(p);
         return;
+      case 'wait':
+        return;
       case 'mkdir_local': {
         const abs = this.abs(p);
         await this.inside(abs);
@@ -316,7 +329,7 @@ export class SyncLink {
       }
       case 'conflict': {
         // This Mac's copy goes up under a new name; theirs comes down under the old one. Nothing is lost.
-        const aside = conflictName(p, this.deps.selfName(), new Date());
+        const aside = conflictName(p, this.deps.selfName(), new Date(), this.deps.computerName?.());
         await fs.rename(this.abs(p), this.abs(aside));
         const sent = await this.push(aside, l, remote, false);
         this.base.set(aside, { dir: false, size: sent.size, local: sent.local, remote: sent.remote, ...(sent.hash ? { hash: sent.hash } : {}) });

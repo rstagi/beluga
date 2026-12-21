@@ -1,7 +1,7 @@
-import { rm } from 'node:fs/promises';
+import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { belugaHome } from '../core/home.js';
-import { type ClaudeCodePin, claudeCodeBinary, claudeCodeDir, claudeCodePin, currentClaudeCode, installClaudeCode, newerVersion, recordClaudeCode, sameLine, skippedClaudeCode } from './claude-code.js';
+import { type ClaudeCodePin, claudeCodeBinary, claudeCodeDir, claudeCodeFromPath, claudeCodePin, currentClaudeCode, installClaudeCode, newerVersion, recordClaudeCode, sameLine, skippedClaudeCode } from './claude-code.js';
 
 /**
  * Claude Code kept current, quietly (BLG-873). A build pins the Claude Code it was made with; a
@@ -9,7 +9,8 @@ import { type ClaudeCodePin, claudeCodeBinary, claudeCodeDir, claudeCodePin, cur
  * package, checked against npm's integrity, and started once with the SDK (asking for its models,
  * no message sent). Only one that answers is used, from the next run on: new models (a new Opus)
  * and the aliases that name them ("opus", the default) come with it, with no Beluga update and
- * nothing to do. One that fails its check is never tried again; the pin always stays as the fallback.
+ * nothing to do. One that fails its check is never tried again. Only the Claude Code in use stays
+ * on disk (#891); should it go missing, the pin is fetched again (claudeCodeReady).
  */
 
 /** npm's latest of this platform's Claude Code package, as a pin (undefined: couldn't ask). */
@@ -58,9 +59,12 @@ export function updateClaudeCode(deps: UpdateDeps): Promise<UpdateOutcome> {
 
 async function update(deps: UpdateDeps): Promise<UpdateOutcome> {
   const pin = deps.pin ?? claudeCodePin();
-  if (!pin) return 'current';
+  // Your own Claude Code from PATH is yours to update (#891): nothing is fetched beside it.
+  if (!pin || claudeCodeFromPath()) return 'current';
   const home = deps.home ?? belugaHome();
   const now = currentClaudeCode(pin, home) ?? pin;
+  // A copy left from before (a pin an older build kept, a binary Windows held open) goes now.
+  await pruneClaudeCode(home, now.version);
   const latest = await (deps.latest ?? latestClaudeCode)();
   if (!latest || !sameLine(latest.version, pin.version) || !newerVersion(latest.version, now.version)) return 'current';
   if (skippedClaudeCode(home).includes(latest.version)) return 'skipped';
@@ -73,11 +77,31 @@ async function update(deps: UpdateDeps): Promise<UpdateOutcome> {
   }
   if (!(await deps.works(bin).catch(() => false))) {
     recordClaudeCode(home, { skipped: latest.version });
-    await rm(path.dirname(claudeCodeBinary(latest, home)), { recursive: true, force: true });
+    await rm(path.dirname(claudeCodeBinary(latest, home)), { recursive: true, force: true }).catch(() => undefined);
     return 'failed';
   }
   recordClaudeCode(home, { current: latest });
-  // The one it moved on from goes, unless it's the pin (the fallback).
-  if (now.version !== pin.version) await rm(path.join(claudeCodeDir(home), now.version), { recursive: true, force: true });
+  // Only the one in use stays (#891): each Claude Code is about 300 MB. The pin's isn't kept as a
+  // fallback on disk: should the newer one go missing, claudeCodeReady fetches the pin again.
+  await pruneClaudeCode(home, latest.version);
   return 'updated';
 }
+
+/**
+ * Remove every Claude Code but `keep`. One still running (Windows won't delete an open .exe)
+ * stays for now and goes at the next check.
+ */
+async function pruneClaudeCode(home: string, keep: string): Promise<void> {
+  const dir = claudeCodeDir(home);
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return;
+  }
+  const versions = names.filter((n) => VERSION_DIR.test(n) && n !== keep);
+  await Promise.all(versions.map((v) => rm(path.join(dir, v), { recursive: true, force: true }).catch(() => undefined)));
+}
+
+/** A version's folder (`0.3.301`), never current.json, skipped.json or a download under way (`.part`). */
+const VERSION_DIR = /^\d+\.\d+\.\d+$/;

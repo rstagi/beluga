@@ -280,8 +280,9 @@ function Group({ group, filter, current, onSelect, onOpen, act, picking }: { gro
       {name}
       <span className={s.count}>{active.length + archived.length}</span>
       <span className={s.groupActions}>
-        <Button size="small" variant="quiet" icon={p.root ? 'branch' : 'plus'} onClick={() => actions.run(p.root ? { type: 'new_worktree', projectId: p.id } : { type: 'new_chat', projectId: 'chats' })}>
-          {p.root ? 'New Worktree' : 'New Chat'}
+        {/* A chat is how work starts: its agent gets a worktree itself when it changes files. */}
+        <Button size="small" variant="quiet" icon="chat" onClick={() => actions.run({ type: 'new_chat', projectId: p.root ? p.id : 'chats' })}>
+          New Chat
         </Button>
       </span>
     </h2>
@@ -357,12 +358,12 @@ function NothingYet() {
     <Empty
       icon="grid"
       title="No workspaces yet"
-      detail={project ? `Start a worktree in ${project.name}: its own branch, with your agent on your task.` : 'Add your projects, then give your agent a task in a worktree of its own.'}
+      detail={project ? `Start a chat in ${project.name}: your agent reads it, and gets a worktree of its own when it changes files.` : 'Add your projects, then start a chat: your agent gets a worktree of its own when it changes files.'}
       action={
         <EmptyActions>
           {project ? (
-            <Button size="small" variant="primary" icon="branch" onClick={() => actions.run({ type: 'new_worktree', projectId: project.id })}>
-              New Worktree
+            <Button size="small" variant="primary" icon="chat" onClick={() => actions.run({ type: 'new_chat', projectId: project.id })}>
+              New Chat in {project.name}
             </Button>
           ) : (
             <Button size="small" variant="primary" icon="plus" onClick={() => actions.run({ type: 'add_project' })}>

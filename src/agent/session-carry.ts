@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { SESSION_RUNTIME_DEFAULT, resumable } from '../shared/agent-handoff.js';
 import { claudeConfigDir, encodeProjectDir, pathVariants } from './runtime/claude/claude-sessions.js';
@@ -13,12 +13,17 @@ export function carrySession(sessionId: string, fromDir: string, toDir: string, 
   if (!/^[\w-]{1,100}$/.test(sessionId)) return false;
   const projects = path.join(configDir, 'projects');
   const file = `${sessionId}.jsonl`;
-  const target = path.join(projects, encodeProjectDir(path.resolve(toDir)), file);
-  if (pathVariants(toDir).some((d) => existsSync(path.join(projects, encodeProjectDir(d), file)))) return true;
+  const there = pathVariants(toDir)
+    .map((d) => path.join(projects, encodeProjectDir(d), file))
+    .find((f) => existsSync(f));
   const source = pathVariants(fromDir)
     .map((d) => path.join(projects, encodeProjectDir(d), file))
     .find((f) => existsSync(f));
-  if (!source) return false;
+  if (!source) return Boolean(there);
+  // A copy left there earlier (the chat worked there before, then in another folder) is older than
+  // where it went on since: the newer one replaces it, or the turns in between would be lost.
+  if (there && (there === source || mtimeOf(there) >= mtimeOf(source))) return true;
+  const target = there ?? path.join(projects, encodeProjectDir(path.resolve(toDir)), file);
   try {
     mkdirSync(path.dirname(target), { recursive: true });
     copyFileSync(source, target);
@@ -27,6 +32,14 @@ export function carrySession(sessionId: string, fromDir: string, toDir: string, 
     return false;
   }
 }
+
+const mtimeOf = (file: string): number => {
+  try {
+    return statSync(file).mtimeMs;
+  } catch {
+    return 0;
+  }
+};
 
 export { SESSION_RUNTIME_DEFAULT, resumable } from '../shared/agent-handoff.js';
 

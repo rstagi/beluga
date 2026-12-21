@@ -184,6 +184,7 @@ function bench(worktrees: Array<{ id: string; branch: string; project?: string; 
     findPr: async (dir, branch) => (calls.push(`view ${branch}`), slow(gh.get(branch))),
     listPrs: async (dir) => (calls.push(`list ${dir}`), slow({ prs: new Map(gh), full: false })),
     remoteRef: (_dir, branch) => remote[branch],
+    mergeHow: async () => ({ method: 'rebase', commits: 2 }),
     now: () => clock.now,
     ...more,
   });
@@ -380,7 +381,7 @@ describe('the merged line in the chat', () => {
     expect(b.merged('a')).toEqual([]);
     b.gh.set('klaud/a', pr(4, { state: 'MERGED', mergedAt: b.clock.now }));
     await b.wb.refreshPrs('a');
-    expect(b.merged('a')).toEqual([expect.objectContaining({ text: 'Above this line was merged into main in PR #4.', merged: { into: 'main', number: 4, url: 'u/4' } })]);
+    expect(b.merged('a')).toEqual([expect.objectContaining({ text: 'Above this line was merged into origin/main in PR #4 (rebased, 2 commits).', merged: { into: 'origin/main', number: 4, url: 'u/4', method: 'rebase', commits: 2 } })]);
     expect(b.loaded).toEqual(['a']);
     await b.wb.refreshPrs('a');
     await b.wb.refreshPrs();
@@ -403,7 +404,7 @@ describe('the merged line in the chat', () => {
   it('shows a merge into its base without a PR', async () => {
     const b = bench([{ id: 'a', branch: 'klaud/a', project: 'x' }], { mergeToBase: async () => ({ ok: true, how: 'fast_forward', sha: 'abc' }) });
     expect((await b.wb.mergeToBase('a')).ok).toBe(true);
-    expect(b.merged('a')).toEqual([expect.objectContaining({ text: 'Above this line was merged into main.', merged: { into: 'main' } })]);
+    expect(b.merged('a')).toEqual([expect.objectContaining({ text: 'Above this line was merged into origin/main.', merged: { into: 'origin/main' } })]);
   });
 
   it('shows one that merged while Beluga was closed, unless the chat went on after it', async () => {

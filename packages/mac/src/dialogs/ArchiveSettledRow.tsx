@@ -43,5 +43,5 @@ function daysFrom(text: string): number | undefined {
 function detailFor(days: number | undefined): string {
   if (days === undefined) return `Type a whole number of days, from 0 to ${ARCHIVE_SETTLED_DAYS_MAX}.`;
   if (days === 0) return 'Settled chats stay until you archive them. 0 means never.';
-  return `A chat in Settled for ${days} day${days === 1 ? '' : 's'} is archived. Its branch and conversation are kept. 0 means never.`;
+  return `A chat in Settled for ${days} day${days === 1 ? '' : 's'} is archived. Its work and conversation are kept. 0 means never.`;
 }

@@ -1,10 +1,11 @@
 import { usePhoneLayout } from '../lib/phone-layout.js';
 import { RemoteList } from '../machines/RemoteList.js';
 import { remoteDashboards, remoteSentinels } from '../machines/remote-work.js';
-import { useRemoteSources } from '../machines/use-remote.js';
+import { useComputerSources, useFactoryList } from '../factory/sidebar/use-sidebar-work.js';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CLAUDE_CHANGED, FIRST_SENTINEL_CHAT, MAX_RUN_AT_ONCE, RUN_STATE_INFO, type RunSummary, type Sentinel, type SentinelState, lastRunOf, pausedWords, sentinelChatChannel } from '@beluga/core/sentinel/model.js';
 import { Icon } from '../components/Icon.js';
+import { HereMark } from '../machines/HereMark.js';
 import { ProjectIcon } from '../components/ProjectIcon.js';
 import { type ActionItem, ActionsContext, ActionsDropdown } from '../components/SpecMenu.js';
 import { Button, Empty, IconButton, Tip } from '../components/ui.js';
@@ -194,13 +195,13 @@ function Lived({ state, scope, setScope, board, setBoard }: { state: SentinelSta
             value: x.value ?? ALL,
             label: x.label,
             hint: String(x.count),
-            mark: x.value === undefined ? <Icon name="grid" size={14} /> : x.value === MAC_SCOPE ? <Icon name="laptop" size={14} /> : <ProjectIcon id={x.value} name={x.label} size={16} />,
+            mark: x.value === undefined ? <Icon name="grid" size={14} /> : x.value === MAC_SCOPE ? <HereMark size={14} /> : <ProjectIcon id={x.value} name={x.label} size={16} />,
           }))}
           chosen={[scoped ?? ALL]}
           onPick={(v) => setScope(v === ALL ? undefined : v)}
         >
           <button type="button" className={s.pick} aria-label={`Project: ${here.label}`}>
-            {scoped && scoped !== MAC_SCOPE ? <ProjectIcon id={scoped} name={here.label} size={16} /> : <Icon name={scoped === MAC_SCOPE ? 'laptop' : 'grid'} size={14} />}
+            {scoped && scoped !== MAC_SCOPE ? <ProjectIcon id={scoped} name={here.label} size={16} /> : scoped === MAC_SCOPE ? <HereMark size={14} /> : <Icon name="grid" size={14} />}
             <span>{here.label}</span>
             <span className={s.count}>{here.count}</span>
             <Icon name="chevronDown" size={10} />
@@ -275,12 +276,20 @@ function Lived({ state, scope, setScope, board, setBoard }: { state: SentinelSta
 
 /** Your computers' sentinels and dashboards, tagged. */
 function RemoteSentinels() {
-  const sources = useRemoteSources();
-  const sentinels = useMemo(() => remoteSentinels(sources).map((t) => ({ ...t, item: { id: t.item.id, title: t.item.name, sub: [t.item.project, t.item.paused ? 'paused' : undefined].filter(Boolean).join(' · '), page: { kind: 'sentinel_page' as const, id: t.item.id } } })), [sources]);
+  const sources = useComputerSources();
+  // A factory's sentinels (BLG-1587): its own list, with whose each is.
+  const factory = useFactoryList('sentinel');
+  const sentinels = useMemo(
+    () => [
+      ...remoteSentinels(sources).map((t) => ({ ...t, item: { id: t.item.id, title: t.item.name, sub: [t.item.project, t.item.paused ? 'paused' : undefined].filter(Boolean).join(' · '), page: { kind: 'sentinel_page' as const, id: t.item.id } } })),
+      ...factory.map((t) => ({ ...t, item: { id: t.item.id, title: t.item.title, ...(t.item.project ? { sub: t.item.project } : {}), mark: t.item.mark, page: { kind: 'sentinel_page' as const, id: t.item.id } } })),
+    ],
+    [sources, factory],
+  );
   const dashboards = useMemo(() => remoteDashboards(sources).map((t) => ({ ...t, item: { id: t.item.id, title: t.item.name, page: { kind: 'dashboard' as const, id: t.item.id } } })), [sources]);
   return (
     <>
-      <RemoteList title="Sentinels on your computers" rows={sentinels} />
+      <RemoteList title={factory.length ? 'Sentinels on your computers and factories' : 'Sentinels on your computers'} rows={sentinels} />
       <RemoteList title="Dashboards on your computers" rows={dashboards} />
     </>
   );

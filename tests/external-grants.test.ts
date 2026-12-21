@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -136,6 +136,17 @@ describe('GrantFile', () => {
     make().revoke(grant.id);
     expect(make().lookup(token)).toBeUndefined();
     expect(make().lookup(other.token)?.name).toBe('Other');
+  });
+
+  it('a grant file left zero-filled by a kill mid-write loses no grant, and a revoke stays revoked (B2-100)', () => {
+    const { grant, token } = make().create(newGrant());
+    const gone = make().create(newGrant({ name: 'Gone' }));
+    make().revoke(gone.grant.id);
+    writeFileSync(file(), Buffer.alloc(statSync(file()).size));
+    const store = make();
+    expect(store.lookup(token)?.id).toBe(grant.id);
+    expect(store.lookup(gone.token)).toBeUndefined();
+    expect(readdirSync(dir).some((n) => n.startsWith('grants.json.unreadable-'))).toBe(true);
   });
 
   it('a remote full grant made by an explicit choice survives a reload', () => {

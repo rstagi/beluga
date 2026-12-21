@@ -1,6 +1,7 @@
 import { type PlanChoices, type PlanDefaults, planStartWith } from '../../shared/plan-defaults.js';
 import type { ChatChain, PlanTools } from '../../agent/types.js';
 import type { AgentRef } from '../../protocol.js';
+import { chosenAgent } from '../settings.js';
 import { agentName } from '../../shared/agent-label.js';
 import type { RuntimeChoice } from '../../shared/agent-runtimes.js';
 import type { Workspace } from '../../workspaces/types.js';
@@ -14,18 +15,20 @@ import { ApplyError, applyDraft, planBoard, unplaced } from './apply.js';
 import { coherenceWarnings, warningsText } from './coherence.js';
 import { DraftReviewer } from './draft-review.js';
 import { dropEpics, syncEpics } from './epics.js';
-import type { BodyInput, PlanOp, TaskInput } from './edit.js';
-import { type Autonomy, type Plan, type PlanRole, type TestsAt, activeDecisions, allTasks, autonomyOf, checkerOf, filedUnder, findMilestone, planAutonomy, planForHome, planTaskOfIssue, planTitle, plansOfHome, reviewerOf, roleAgent } from './model.js';
+import { type BodyInput, type PlanOp, PlanError, type TaskInput } from './edit.js';
+import { type Autonomy, type Plan, type PlanRole, type TestsAt, activeDecisions, allTasks, autonomyOf, checkerOf, filedUnder, findMilestone, planAutonomy, planForHome, planTaskOfIssue, planTitle, plansOfHome, reviewerOf, milestoneAgent, roleAgent } from './model.js';
 import { PlanMover } from './move-work.js';
+import { PlanCarry, landCarried } from './carry.js';
 import { answersTo, issueForWorkspace } from '../board/model.js';
 import { type PilotDeps, PlanPilot } from './pilot.js';
 import { type MilestoneView, liveFrom } from './progress.js';
 import { type PlanGit, planGitOf } from './plan-git.js';
-import { type Plans, UNTITLED } from './plans.js';
-import { type AlongPlace, type PlanProject, WRITE_CHAT_PLAN_PROMPT, chatPlanBrief, checkFailedPrompt, checkerBrief, describePlan, earlierPlansText, headBrief, milestoneNote, planningBrief, reviewerBrief, sizeWords, workerNote } from './prompt.js';
+import { ARCHIVED, type Plans, UNTITLED } from './plans.js';
+import { type AlongPlace, type PlanProject, WRITE_CHAT_PLAN_PROMPT, chatPlanBrief, checkFailedPrompt, checkerBrief, describePlan, earlierPlansText, headBrief, milestoneNote, planningBrief, proposedPrompt, reviewerBrief, sizeWords, workerNote } from './prompt.js';
 import { THIS_COMPUTER } from '../../shared/assistant.js';
 import { currentAsker } from '../client-context.js';
 import { NO_PROJECT, folderNameFor, isProjectless } from './own-folder.js';
+import { openAsks } from '../triage/facts.js';
 
 /**
  * Plans at work: making a plan (its own conversation, in a project's main folder where Claude only
@@ -74,6 +77,8 @@ export interface PlansWorkDeps {
    * another runtime gets the recent conversation with the next message (a quiet switch, BLG-592).
    */
   readonly followAgent?: (channel: string, agent: AgentRef | undefined) => void;
+  /** Milestones built on another computer or a factory (BLG-1559; see remote-milestone.ts). */
+  readonly away?: PilotDeps['away'];
   /**
    * A new git project for a plan's work (BLG-37), when you or the planning agent ask for one: made from
    * `name` (a folder name) and added to your projects → its project id. None: it can't be made here.
@@ -81,6 +86,10 @@ export interface PlansWorkDeps {
   readonly newProject?: (name: string) => Promise<string>;
   /** Whether a runtime can be given Beluga's tools (a chat whose agent can't isn't offered a plan of its own). None: every one can. */
   readonly takesTools?: (runtime: string) => boolean;
+  /** Clear Requests (BLG-75): decline an approval waiting in one of the plan's conversations. */
+  readonly declineApproval?: (id: string) => void;
+  /** Clear Requests (BLG-75): take a question off without an answer (your agent carries on without it). */
+  readonly dismissQuestion?: (qid: string) => void;
 }
 
 /** One plan of a chat, as its list shows it (plans.ofHome). `current`: the chat's plan now (planForHome). */
@@ -115,6 +124,9 @@ export interface PlanStart {
   readonly fullAuto?: boolean;
 }
 
+/** What an external agent picks for a plan it starts: the sheet's picks, without Full Autopilot (only a person turns it on). */
+export type AgentPlanOptions = Omit<PlanStart, 'projectId' | 'goal' | 'fullAuto'>;
+
 /**
  * Whether a conversation already runs on `pick` (undefined: your default): its runtime, and its
  * model when the pick names one. A pick naming no model leaves the conversation's own model alone,
@@ -144,6 +156,7 @@ export class PlansWork {
 
   constructor(private readonly deps: PlansWorkDeps) {
     this.plans = deps.plans;
+    this.carry = new PlanCarry(deps.plans.dir);
     this.reviewer = new DraftReviewer({
       store: deps.store,
       plans: deps.plans,
@@ -179,6 +192,7 @@ export class PlansWork {
       system: (channel, text) => deps.store.dispatch({ type: 'system', channel, text, level: 'info' }),
       ...(deps.combine ? { combine: deps.combine } : deps.controller ? { combine: (projectId, key, branches, into) => deps.controller!.manager.combineBase(projectId, key, branches, into) } : {}),
       ...(git ? { git } : {}),
+      ...(deps.away ? { away: deps.away } : {}),
       ...(deps.controller ? { allowFixup: (channel, dir) => deps.controller!.allowFixup?.(channel, dir) } : {}),
       // Each milestone's check: a conversation of its own in the project (folded into the plan), archived once it passed.
       ...(deps.controller
@@ -198,6 +212,7 @@ export class PlansWork {
       ...(deps.alive ? { alive: deps.alive } : {}),
       ...(deps.takeOver ? { takeOver: deps.takeOver } : {}),
       ...(deps.promote ? { promote: deps.promote } : {}),
+      ...(deps.controller ? { load: (channel: string) => void (channel.startsWith('ws:') && deps.controller!.ensureLoaded?.(channel.slice(3))) } : {}),
       ...(deps.now ? { now: deps.now } : {}),
       ...(deps.delayMs !== undefined ? { delayMs: deps.delayMs } : {}),
       ...(deps.workers ? { workers: deps.workers } : {}),
@@ -205,6 +220,7 @@ export class PlansWork {
       ...(deps.forYou ? { forYou: deps.forYou } : {}),
       ...(deps.rescueMs !== undefined ? { rescueMs: deps.rescueMs } : {}),
       structure: (plan) => this.structure(plan.id),
+      carried: (planId, milestone, project, dir) => this.landCarried(planId, milestone, project, dir),
     });
     this.mover = new PlanMover({
       store: deps.store,
@@ -218,6 +234,7 @@ export class PlansWork {
         this.pilot.schedule();
       },
       me: () => this.me(),
+      carry: this.carry,
       ...(deps.now ? { now: deps.now } : {}),
     });
     // A task of a plan: its worktree's Claude knows the plan and what runs beside it.
@@ -226,6 +243,8 @@ export class PlansWork {
     deps.board.setRunBrief((channel) => this.milestoneBrief(channel));
     // A milestone across projects (BLG-1184): its one agent edits its worktrees there too.
     deps.board.setAlsoIn((id) => this.alongOf(id));
+    // A task a plan's task agent opened (B2-127): the plan's chat hears of it at once.
+    deps.board.setProposed((issue) => this.proposed(issue));
     // A done plan whose chat was deleted (not archived) has nowhere to be closed from: it closes (BLG-1383).
     this.offWorktree = deps.controller?.onWorktree?.((e) => {
       if (e.kind === 'removed') this.homeGone(`${WS}${e.id}`);
@@ -234,11 +253,37 @@ export class PlansWork {
 
   private readonly offWorktree: (() => void) | undefined;
 
+  /** What a moved plan's milestones carried, kept until their next agents start (BLG-1447). */
+  private readonly carry: PlanCarry;
+
+  /** A moved milestone's new worktree gets what its worktree on the other computer carried. → words, or none. */
+  private async landCarried(planId: string, milestone: string, project: string, dir: string): Promise<string | undefined> {
+    const item = this.carry.take(planId, milestone, project);
+    if (!item) return undefined;
+    return landCarried(dir, item, this.plans.get(planId)?.movedFrom?.name ?? 'the other computer');
+  }
+
   private homeGone(home: string): void {
     for (const plan of this.plans.list()) {
       if (plan.home !== home || plan.status !== 'done' || plan.closedAt) continue;
       this.plans.close(plan.id, { kind: 'beluga' });
     }
+  }
+
+  /**
+   * An agent working a plan's task opened a task for something it found (B2-127): the plan's chat is
+   * woken with it once, to add it to the plan with plan_update (applied at once on Autopilot, else the
+   * user approves it) or say why not. Until then its milestone counts it as open (see planView).
+   */
+  private proposed(issue: Issue): void {
+    const from = issue.proposedBy;
+    const plan = from && this.plans.get(from.id);
+    if (!from || !plan?.body || plan.closedAt || plan.movedTo || plan.status === 'done') return;
+    const m = plan.body.milestones.find((x) => x.id === from.milestone);
+    const proposer = allTasks(plan.body).find((t) => t.task.id === from.task)?.task;
+    const by = (proposer?.issueId && this.deps.board.board.get(proposer.issueId)?.key) ?? proposer?.title ?? from.task;
+    this.deps.store.dispatch({ type: 'system', channel: plan.home, text: `${by} proposed ${issue.key} “${issue.title}”${m ? ` for “${m.title}”` : ''}.`, level: 'info' });
+    this.deps.askClaude(proposedPrompt({ key: issue.key, title: issue.title, brief: issue.brief, by, ...(m ? { milestone: { id: m.id, title: m.title } } : {}), autopilot: planAutonomy(plan) === 'autopilot' }), plan.home, false);
   }
 
   stop(): void {
@@ -271,11 +316,7 @@ export class PlansWork {
     // Asked over a device link: the plan is that device's, as its conversation is (BLG-1340).
     const askedBy = currentAsker();
     const plan = this.plans.create({ ...this.withDefaults({ ...(projectId ? { projectId } : {}), home, goal, ...rest }), ...(askedBy ? { askedBy } : {}) }, this.me());
-    // Its conversation plans on the planner picked, else the agent picked for its work (a new conversation: nothing to hand off).
-    // One this Mac can't run would fail the first turn, so your default plans it and the plan keeps the pick.
-    const planner = roleAgent(plan, 'planner');
-    if (planner && runsHere(this.deps.store.getState().runtimes, planner)) controller.manager.setAgent(chat.id, planner);
-    else if (planner) this.deps.store.dispatch({ type: 'system', channel: home, text: `${agentName(planner)} isn’t set up on ${THIS_COMPUTER}, so your default agent plans this.`, level: 'warn' });
+    this.setPlanner(plan, chat.id);
     if (!opts.quiet) this.deps.intend({ type: 'navigate', view: { kind: 'plan', id: plan.id } });
     this.deps.askClaude(goal, home, true);
     // Named in a moment by a quick model (your message is never its name); Claude's plan_write names it after that.
@@ -297,14 +338,30 @@ export class PlansWork {
   }
 
   /**
-   * A plan an external agent starts: a draft and its own conversation, and no run of your agent. The
-   * agent writes the draft with plan_write, and you approve it.
+   * Its conversation plans on the planner picked, else the agent picked for its work (a new conversation: nothing to hand off).
+   * One this Mac can't run would fail the first turn, so your default plans it and the plan keeps the pick.
    */
-  async createForAgent(projectId: string, goal: string, agent: ExternalActor): Promise<Plan> {
+  private setPlanner(plan: Plan, chatId: string): void {
+    const planner = roleAgent(plan, 'planner');
+    if (planner && runsHere(this.deps.store.getState().runtimes, planner)) this.deps.controller?.manager.setAgent(chatId, planner);
+    else if (planner) this.deps.store.dispatch({ type: 'system', channel: plan.home, text: `${agentName(planner)} isn’t set up on ${THIS_COMPUTER}, so your default agent plans this.`, level: 'warn' });
+  }
+
+  /**
+   * A plan an external agent starts: a draft and its own conversation, and no run of your agent. The
+   * agent writes the draft with plan_write, or sends the goal to the conversation (as itself) for the
+   * planner to cut, and you approve it. `options`: the New Plan sheet's picks, except Full Autopilot (a person's).
+   */
+  async createForAgent(projectId: string, goal: string, agent: ExternalActor, options: AgentPlanOptions = {}): Promise<Plan> {
     const chat = await this.deps.controller?.newChat(projectId, UNTITLED, undefined, { quiet: true });
     if (!chat) throw new Error('Couldn’t start the plan’s conversation');
     this.deps.controller?.manager.setStartedBy(chat.id, agent);
-    return this.plans.create(this.withDefaults({ projectId, home: `${WS}${chat.id}`, goal: goal.trim() }), this.deps.board.agentActor(agent));
+    // Named one by one: nothing else (Full Autopilot) rides in on the object.
+    const { autonomy, testsAt, agent: builder, planner, checker } = options;
+    const picks = { ...(autonomy ? { autonomy } : {}), ...(testsAt ? { testsAt } : {}), ...(builder ? { agent: builder } : {}), ...(planner ? { planner } : {}), ...(checker ? { checker } : {}) };
+    const plan = this.plans.create(this.withDefaults({ projectId, home: `${WS}${chat.id}`, goal: goal.trim(), ...picks }), this.deps.board.agentActor(agent));
+    this.setPlanner(plan, chat.id);
+    return plan;
   }
 
   /** A plan's own conversation goes by the plan's name (in the sidebar too), unless you renamed it. */
@@ -342,10 +399,20 @@ export class PlansWork {
     // The chat's project is where its tasks run unless they say otherwise; a chat in none leaves it to each task.
     const project = this.deps.store.getState().projects.find((p) => p.id === ws.projectId && p.root);
     // Picked in the mode menu (BLG-982): another agent builds it; the one in this chat plans it, as it is.
-    const builder = this.deps.store.getState().buildWith[channel];
-    if (builder) this.deps.store.dispatch({ type: 'build_with', channel });
-    const planner = builder ? this.deps.board.myClaude(channel).agent : undefined;
-    return this.plans.create(this.withDefaults({ ...(project ? { projectId: project.id } : {}), home: channel, ...(autonomy ? { autonomy } : {}), ...(builder ? { agent: builder } : {}), ...(planner ? { planner } : {}) }), this.me());
+    const st = this.deps.store.getState();
+    const buildWith = st.buildWith[channel];
+    if (buildWith) this.deps.store.dispatch({ type: 'build_with', channel });
+    // A chat on another agent or model than your default: that one plans it, and builds and checks it
+    // unless the chat picked a builder (BLG-1593). On your default, every part stays on your default.
+    const mine = this.deps.board.myClaude(channel).agent;
+    const picked = mine ? chatPick(mine, ws.model, chosenAgent(st.prefs, project?.name), st.prefs.model) : undefined;
+    const planner = buildWith ? (picked ?? mine) : picked;
+    const builder = buildWith ?? picked;
+    const checker = buildWith ? undefined : picked;
+    return this.plans.create(
+      this.withDefaults({ ...(project ? { projectId: project.id } : {}), home: channel, ...(autonomy ? { autonomy } : {}), ...(builder ? { agent: builder } : {}), ...(planner ? { planner } : {}), ...(checker ? { checker } : {}) }),
+      this.me(),
+    );
   }
 
   /** A new plan's settings: what it was given, else how you plan (Settings › Plans, BLG-1366), so a plan made anywhere starts the same way. */
@@ -360,8 +427,9 @@ export class PlansWork {
   }
 
   private approveNow(id: string, by: Actor): Plan {
-    // Closed: refused before anything reaches the board.
+    // Closed or archived (BLG-75): refused before anything reaches the board.
     const plan = this.plans.open(id);
+    if (plan.archivedAt) throw new PlanError(ARCHIVED);
     // Before a board is picked (or made) for it: each task has its repo.
     const missing = unplaced(plan.draft);
     if (missing) throw new Error(missing);
@@ -478,6 +546,36 @@ export class PlansWork {
     return plan;
   }
 
+  /** Archive (BLG-75): off the lists, paused, never asking for you. */
+  archive(id: string): Plan {
+    const plan = this.plans.archive(id, this.me());
+    this.pilot.schedule();
+    return plan;
+  }
+
+  /** Restore an archived plan: back on the lists, running again if archiving paused it. */
+  restore(id: string): Plan {
+    const plan = this.plans.restore(id, this.me());
+    this.pilot.schedule();
+    return plan;
+  }
+
+  /**
+   * Clear Requests (BLG-75): every approval in the plan's conversations declined, every question taken
+   * off unanswered, and what it gave up on cleared, so it no longer needs you → how many asks went.
+   */
+  clearRequests(id: string): { readonly plan: Plan; readonly cleared: number } {
+    this.plans.need(id);
+    const asks = openAsks(this.deps.store.getState(), `plan:${id}`);
+    for (const ask of asks) {
+      if (ask.kind === 'approval') this.deps.declineApproval?.(ask.id);
+      else this.deps.dismissQuestion?.(ask.id);
+    }
+    const plan = this.plans.clearRequests(id, this.me());
+    this.pilot.schedule();
+    return { plan, cleared: asks.length };
+  }
+
   setParallel(id: string, n: number): Plan {
     const plan = this.plans.setMaxParallel(id, n, this.me());
     this.pilot.schedule();
@@ -508,12 +606,33 @@ export class PlansWork {
     return busy ? `${who} works what starts next; the ${busy === 1 ? 'milestone' : `${busy} milestones`} already at work keep${busy === 1 ? 's' : ''} ${busy === 1 ? 'its' : 'their'} agent (to switch ${busy === 1 ? 'it' : 'one'} now, pick an agent in its conversation)` : `${who} works this plan’s milestones and tasks`;
   }
 
+  /** For plan_get (BLG-1559): the names runs_on takes, when milestones can run elsewhere. */
+  private runsOnNames(): string {
+    const names = this.deps.away?.places.names() ?? [];
+    return names.length > 2 ? `\n\nA milestone's runs_on can be: ${names.join(', ')}.` : '';
+  }
+
+  /**
+   * One milestone's own builder (BLG-1558): its worktree starts on `agent`; null: back to the plan's
+   * builder. One already at work keeps the agent it opened with. → in words.
+   */
+  setMilestoneAgent(id: string, milestone: string, agent: AgentRef | null): string {
+    const before = this.plans.open(id);
+    const plan = this.plans.setMilestoneAgent(id, milestone, agent ?? undefined, this.me());
+    const now = milestoneAgent(plan, milestone);
+    const who = now ? agentName(now, { model: true }) : 'your default agent';
+    const name = `“${(plan.body ?? plan.draft)?.milestones.find((m) => m.id === milestone)?.title ?? milestone}”`;
+    const busy = Boolean(before.runs[milestone]?.agent && !before.runs[milestone]?.passedAt);
+    return busy ? `${who} builds ${name} when it starts again; the agent at work on it now keeps going (to switch it now, pick an agent in its conversation)` : `${who} builds ${name}`;
+  }
+
   /**
    * Who plays a part of the plan (BLG-982): the builder is setWorkAgent; the planner moves the plan's
    * own conversation to its agent (null: back to the builder's); the checker takes the checks and
    * draft reviews that start from now on. → in words.
    */
-  setRoleAgent(id: string, role: PlanRole, agent: AgentRef | null): string {
+  setRoleAgent(id: string, role: PlanRole, agent: AgentRef | null, milestone?: string): string {
+    if (role === 'builder' && milestone) return this.setMilestoneAgent(id, milestone, agent);
     if (role === 'builder') return this.setWorkAgent(id, agent);
     const before = this.plans.open(id);
     const was = roleAgent(before, role);
@@ -825,12 +944,12 @@ export class PlansWork {
       update: refuse,
       start: async () => refuse(),
       message: refuse,
-      gate: (milestone, verdict, notes) => {
+      gate: (milestone, verdict, notes, checked) => {
         const plan = this.plans.need(planId);
         const m = plan.body?.milestones.find((x) => x.id === milestoneId);
         if (!m) throw new Error('That milestone isn’t in the approved plan any more: nothing to record');
         if (findMilestone([m], milestone) !== m) throw new Error(`milestone: you check “${m.title}” only: call plan_gate again with milestone "${m.id}"`);
-        const said = full.gate(m.id, verdict, notes);
+        const said = full.gate(m.id, verdict, notes, checked);
         if (!said.startsWith('Recorded')) return said;
         const first = notes.trim().split('\n')[0]!.slice(0, 200);
         const auto = autonomyOf(plan, m) === 'autopilot';
@@ -900,7 +1019,7 @@ export class PlansWork {
       return (plan.body ? `Proposed (${sizeWords(plan.draft)}): the user reviews the changes and applies them.` : `Saved the draft (${sizeWords(plan.draft)}). The user reviews it and clicks Approve; nothing is on the board until then.`) + warn(plan.draft);
     };
     return {
-      get: () => describePlan(this.pilot.view(plans.need(planId)), Date.now(), this.projects()),
+      get: () => describePlan(this.pilot.view(plans.need(planId)), Date.now(), this.projects()) + this.runsOnNames(),
       write: (body: BodyInput) => after(() => plans.writeDraft(planId, { ...body, milestones: body.milestones.map((m) => ({ ...m, tasks: (m.tasks ?? []).map((t) => this.adopt(t, planId)) })) }, by())),
       update: (ops: readonly PlanOp[], reason?: string) =>
         after(() =>
@@ -911,13 +1030,13 @@ export class PlansWork {
             reason,
           ),
         ),
-      gate: (milestone, verdict, notes) => {
+      gate: (milestone, verdict, notes, checked) => {
         const plan = plans.need(planId);
         const m = findMilestone(plan.body?.milestones ?? [], milestone);
         if (!m) throw new Error(`milestone: there's no milestone "${milestone.slice(0, 80)}" in the approved plan: use one of its ids (${(plan.body?.milestones ?? []).map((x) => x.id).join(', ')})`);
         // The user passed it while you checked: your verdict isn't needed any more.
         if (plan.runs[m.id]?.passedAt || (plan.merging?.[m.id] && !plan.merging[m.id]!.catchUp)) return 'The user already passed this milestone: nothing to record. Stop checking it and end your turn.';
-        plans.recordCheck(planId, m.id, { by: actor ?? this.claude(), verdict, notes });
+        plans.recordCheck(planId, m.id, { by: actor ?? this.claude(), verdict, notes, ...(checked?.commit ? { commit: checked.commit } : {}), ...(checked?.worktree ? { worktree: checked.worktree } : {}) });
         this.pilot.schedule();
         const auto = autonomyOf(plan, m) === 'autopilot';
         return verdict === 'pass' ? (auto ? 'Recorded: the milestone passes and the plan moves on.' : 'Recorded: the user passes the milestone.') : 'Recorded as failed. Add the fix tasks with plan_update.';
@@ -972,4 +1091,15 @@ export class PlansWork {
         : {}),
     };
   }
+}
+
+/**
+ * The agent a chat runs on, with its own model, when that isn't your default (agent and model):
+ * what a plan made from the chat keeps for its parts. Undefined: the chat is on your default.
+ */
+export function chatPick(agent: AgentRef, chatModel: string | undefined, yours: AgentRef, yourModel: string | undefined): AgentRef | undefined {
+  const model = chatModel ?? agent.model ?? (agent.runtime === yours.runtime ? (yours.model ?? yourModel) : undefined);
+  const theirs = yours.model ?? yourModel;
+  if (agent.runtime === yours.runtime && agent.label === yours.label && (model ?? '') === (theirs ?? '')) return undefined;
+  return { runtime: agent.runtime, label: agent.label, ...(model ? { model } : {}) };
 }

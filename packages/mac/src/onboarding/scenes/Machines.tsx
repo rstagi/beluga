@@ -10,7 +10,7 @@ import m from './machines.module.css';
 
 /**
  * Your computers (BLG-813): the app stays here, the work goes where you send it. This Mac and
- * your phone are wired to a Mac mini at home (your Always On), build-box on AWS and a Linux box. A
+ * your phone are wired to a Mac mini at home (on your friends network while your Macs sleep), build-box on AWS and a Linux box. A
  * task's Runs on flips to AWS, the task hops there and its steps stream back to the chat. Then
  * the lid closes, and the phone keeps up until it's done.
  */
@@ -82,7 +82,7 @@ function Status({ machine, beat, still }: { readonly machine: Machine; readonly 
   if (machine.id === 'mini') {
     return (
       <span className={m.always}>
-        <Icon name="power" size={10} /> Always On
+        <Icon name="power" size={10} /> Stands In
       </span>
     );
   }

@@ -43,7 +43,8 @@ export const workIn = (entries: readonly Entry[]): number => entries.filter((e) 
 
 /**
  * Which finished rows fold into "N steps · 12s": all but the last `keep` of them, once that's
- * more than one row (folding a single row hides nothing). Live and failed rows always stay shown, in place.
+ * more than one row (folding a single row hides nothing). Live and failed rows always stay shown, in place;
+ * finished sub-agents and background work always fold.
  *
  * What Claude said on the way (remarks) never counts toward `keep`. While it works (`working`),
  * the newest thing it said stays shown in its place, so you can follow along; the ones before it
@@ -53,7 +54,10 @@ export function foldOf(entries: readonly Entry[], keep: number, working = false)
   const remarks = entries.filter((e) => e.kind === 'remark');
   const latest = working ? remarks.at(-1) : undefined;
   const done = entries.filter((e) => e.kind !== 'remark' && !isLive(e) && !isFailed(e));
-  const work = done.length <= keep + 1 ? [] : done.slice(0, done.length - keep);
+  // Finished sub-agents and background work fold at once: only what still runs stands out.
+  const settled = done.filter((e) => e.kind === 'sub');
+  const steps = done.filter((e) => e.kind !== 'sub');
+  const work = [...settled, ...(steps.length <= keep + 1 ? [] : steps.slice(0, steps.length - keep))];
   // While it works, earlier remarks fold only once some steps do (a short turn shows all it said).
   const said = working ? (work.length ? remarks.filter((e) => e !== latest) : []) : remarks;
   const older = new Set<Entry>([...work, ...said]);

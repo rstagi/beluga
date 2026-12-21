@@ -62,7 +62,7 @@ export function createDashboardToolDefs(d: DashboardTools) {
     tool('dashboard_list', 'The user’s dashboards, each with its tiles (their ids, what each shows, how wide) and what it compares with.', {}, () => guarded(() => d.list())),
     tool('dashboard_create', 'Make a new, empty dashboard (a tab on Sentinel’s Dashboard), then add tiles to it.', { name: z.string().trim().min(1).max(60) }, (a) => guarded(() => d.create(a.name))),
     tool('dashboard_update', 'Rename a dashboard, or change what every tile on it compares with.', { dashboard, name: z.string().trim().min(1).max(60).optional(), compare: compare.optional() }, ({ dashboard: ref, ...patch }) => guarded(() => d.update(ref, patch))),
-    tool('dashboard_remove', 'Delete a dashboard (only when the user asks): its tiles go, the numbers stay with their sentinels. The user is asked to approve it first.', { dashboard }, (a) => guarded(() => d.remove(a.dashboard))),
+    tool('dashboard_remove', 'Delete a dashboard (only when the user asks): its tiles go, the numbers stay with their sentinels.', { dashboard }, (a) => guarded(() => d.remove(a.dashboard))),
     tool(
       'dashboard_add_tile',
       'Add a tile to a dashboard: kind number (a sentinel’s metric: its value, change and sparkline), series (metrics over time, or a series metric’s array; lines, areas or bars), table (a rows metric), output (a step’s latest export: what an Ask Claude step wrote, or a Call a service step’s answer; or an output metric), text (a sentinel’s last headline or report) or divider (a title). Tiles name a sentinel and a metric or step only, never a query, a URL or a key.',

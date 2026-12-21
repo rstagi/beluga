@@ -4,6 +4,7 @@ import { kv } from './kv';
 import { BareTransport } from './link/bare';
 import { ComputerLinks, type ComputerLinkState, type KeptComputers } from './link/computers';
 import { ComputerWork, type ComputerView } from './link/computer-work';
+import type { ComputerHome } from './link/homes';
 import { type HiddenNeeds, type ShownNeed, isNeedHidden, needAt, needRoute, placeNeeds } from './link/needs';
 import { type Call, calls } from './link/calls';
 import { DemoTransport } from './link/demo/transport';
@@ -36,7 +37,7 @@ export interface LinkState {
   /** idle: not paired; dialing; open; asleep: tried, the Mac doesn't answer; closed: in the background. */
   readonly phase: 'idle' | LinkPhase | 'asleep';
   readonly detail?: string;
-  readonly mac?: { name: string; version: string };
+  readonly mac?: { name: string; version: string; kind?: string };
   readonly me?: { name: string; peerId: string };
   /** The two sides can't talk: whose update would fix it. */
   readonly outdated?: 'mac' | 'app';
@@ -89,6 +90,8 @@ export interface Toast {
   readonly text: string;
   readonly tone?: 'ok' | 'warn' | 'error' | 'info';
   readonly topic?: Topic;
+  /** One button on the toast (Undo): it runs and the toast goes. */
+  readonly action?: { readonly label: string; readonly run: () => void };
 }
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
@@ -101,7 +104,7 @@ type Saving = { resolve: (uri: string) => void; reject: (e: Error) => void };
 
 const APP = 'beluga-companion/0.16.0';
 
-/** Your friends' screens: what your Always On has while your Mac is away (BLG-850). */
+/** Your friends' screens: what another computer of yours has while your Mac is away (BLG-850, BLG-1486). */
 export const isFriendsTopic = (topic: string): boolean => topic === 'people' || topic === 'chats' || topic.startsWith('chat:');
 const PLATFORM: 'android' | 'ios' = Platform.OS === 'ios' ? 'ios' : 'android';
 
@@ -232,8 +235,11 @@ class Store {
       name: (id) => this.computerLinks?.get(id)?.computer.name,
       emit: (key) => {
         this.emit(key);
-        if (key.endsWith('|home')) this.emit('computer-needs');
-        // Your Always On's friends views stand in for the Mac's while it's away (BLG-850): their screens re-read.
+        if (key.endsWith('|home')) {
+          this.emit('computer-needs');
+          this.emit('computer-homes');
+        }
+        // Another computer's friends views stand in for the Mac's while it's away (BLG-850): their screens re-read.
         const topic = key.slice(key.indexOf('|') + 1) as Topic;
         if (isFriendsTopic(topic)) this.emit(`view:${topic}`);
       },
@@ -247,7 +253,7 @@ class Store {
         new BareTransport(async () => {
           const p = await secure.get<Pairing>('pairing');
           const s = await secure.get<DeviceSecret>('device-secret');
-          return p && s ? { pairing: { cert: p.cert, address: c.address, macName: c.name, ...(p.me ? { me: p.me } : {}), ...(c.relays[0] ? { relay: c.relays[0] } : {}) }, secret: s } : undefined;
+          return p && s ? { pairing: { cert: p.cert, address: c.address, macName: c.name, ...(p.me ? { me: p.me } : {}), ...(c.relays[0] ? { relay: c.relays[0] } : {}), ...(c.tailnet ? { tailnet: c.tailnet } : {}) }, secret: s } : undefined;
         }, () => computerWords(c.platform).word),
       hello: (c) => ({ t: 'hello', v: { ...COMPANION_PROTO }, app: APP, platform: PLATFORM, topics: work.topics(c.id) }),
       load: () => kv.get<KeptComputers>('computers'),
@@ -256,6 +262,7 @@ class Store {
       onChange: () => {
         this.emit('computers');
         this.emit('computer-needs');
+        this.emit('computer-homes');
         this.friendsMoved();
       },
       onOpen: (id) => work.opened(id),
@@ -313,21 +320,39 @@ class Store {
     });
   }
 
+  /** Each computer's home view the phone has (live or kept), with its name: Home's Running and Waiting to send (BLG-1432). */
+  computerHomes(): readonly ComputerHome[] {
+    return this.snapshot('computer-homes', () => {
+      const work = this.computerWork;
+      if (!work) return [];
+      return this.computers().map((c) => ({ id: c.computer.id, name: c.computer.name, home: work.view<HomeView>(c.computer.id, 'home')?.data }));
+    });
+  }
+
   /** A computer's needs-you items, under ids of their own and saying which computer: answering one goes back there. */
   placeNeeds(on: string, items: readonly NeedsYou[] | undefined): NeedsYou[] {
     return placeNeeds(on, this.computerName(on), items);
   }
 
-  // ---- friends with your Mac closed (BLG-850): your Always On has them
+  // ---- friends with your Mac closed (BLG-850, BLG-1486): every Mac or PC of yours has them
 
-  /** Your Always On, when it's one of your computers. */
+  /**
+   * The computer your friends come from with your Mac away. Every Mac or PC of yours runs your friends
+   * network (BLG-1486), and so does a computer without the app you let on it (standsIn): the one your
+   * Mac named (it tells your phones what friends say) while its link is open, else the first of the
+   * others whose link is open. With your Mac here: the one it named, kept linked for when it goes.
+   */
   private alwaysOnId(): string | undefined {
-    return this.computerLinks?.states().find((s) => s.computer.alwaysOn)?.computer.id;
+    const states = this.computerLinks?.states() ?? [];
+    const named = states.find((s) => s.computer.alwaysOn)?.computer.id;
+    if (this.state.phase === 'open') return named;
+    if (named && this.linkedTo(named)) return named;
+    return states.find((s) => (s.computer.peer || s.computer.standsIn) && this.linkedTo(s.computer.id))?.computer.id ?? named;
   }
 
   /**
-   * Where your friends are reached now: your Mac while it answers, else your Always On while its
-   * link is open (it runs your network); none: your Mac (its kept views, or waiting for it).
+   * Where your friends are reached now: your Mac while it answers, else a computer of yours on your
+   * friends network while its link is open; none: your Mac (its kept views, or waiting for it).
    */
   friendsOn(): string | undefined {
     if (this.state.phase === 'open') return undefined;
@@ -335,7 +360,7 @@ class Store {
     return id && this.linkedTo(id) ? id : undefined;
   }
 
-  /** Where the friends views come from may have changed: their screens re-read, and your Always On hears what's on them. */
+  /** Where the friends views come from may have changed: their screens re-read, and that computer hears what's on them. */
   private friendsMoved(): void {
     const id = this.alwaysOnId();
     if (id) this.computerWork?.opened(id);
@@ -576,7 +601,7 @@ class Store {
     this.stayingAway = true;
     this.active = false;
     this.awayAt ??= Date.now();
-    // Your Always On stays linked too: with your Mac closed, your friends' messages and requests notify from there (BLG-850).
+    // A computer with your friends stays linked too: with your Mac closed, your friends' messages and requests notify from there (BLG-850).
     this.computerLinks?.stayAway(this.alwaysOnId());
     if (this.state.phase === 'open') {
       this.transport?.send({ t: 'focus', on: false });
@@ -905,7 +930,7 @@ class Store {
 
   view<T>(topic: Topic): CachedView<T> | undefined {
     const mine = this.views.get(topic) as CachedView<T> | undefined;
-    // With your Mac away, your friends come from your Always On (BLG-850): its view, or its kept one when newer.
+    // With your Mac away, your friends come from another computer of yours (BLG-850): its view, or its kept one when newer.
     const ao = isFriendsTopic(topic) && this.state.phase !== 'open' ? this.alwaysOnId() : undefined;
     const theirs = ao ? this.computerWork?.view<T>(ao, topic) : undefined;
     return theirs && (!mine || this.linkedTo(ao!) || theirs.at > mine.at) ? theirs : mine;
@@ -979,7 +1004,7 @@ class Store {
 
   /** Make a call; while your Mac is away it waits in the outbox (and resolves `undefined`). */
   call<T = unknown>(c: Call, opts: { queue?: boolean; /** One of your computers: on its own link, never queued (BLG-810). */ on?: string } = {}): Promise<T | undefined> {
-    // Your friends network with your Mac away: on your Always On's link (BLG-850).
+    // Your friends network with your Mac away: on the link of another computer of yours (BLG-850, BLG-1486).
     const on = opts.on ?? (c.method.startsWith('network.') ? this.friendsOn() : undefined);
     if (on) return this.computerWork ? this.computerWork.call<T>(on, c.method, c.args) : Promise.reject(new Error('That computer is away.'));
     if (this.state.phase !== 'open' || !this.transport) {
@@ -1257,7 +1282,8 @@ class Store {
     const toast = { ...t, id: this.seq++ };
     this.toasts = [...this.toasts.slice(-2), toast];
     this.emit('toasts');
-    setTimeout(() => this.dismissToast(toast.id), 3600);
+    // One with a button (Undo) stays longer, to be reached.
+    setTimeout(() => this.dismissToast(toast.id), t.action ? 5500 : 3600);
   }
   dismissToast(id: number): void {
     this.toasts = this.toasts.filter((t) => t.id !== id);

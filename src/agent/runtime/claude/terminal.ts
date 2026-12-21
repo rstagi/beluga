@@ -118,7 +118,7 @@ export async function claudeTerminal(input: AgentRunInput, sink: TerminalSink, o
   const autoEdit = !askOnly && place.autoEdit;
   const extraDirs = place.additionalDirectories;
   // Its plan file, in Claude Code's plan folder, is written from a main folder too (#607).
-  const policy: PolicyContext = { cwd, plans: claudePlansDir({ ...process.env, ...input.env, ...signInEnv }), roots: [cwd, ...extraDirs], autoEdit, scope: input.scope, outsideAsks: input.outsideEdits === 'ask', guest: input.guest, boardAsks: input.boardAsks, dotenv: Boolean(input.canUseSecret) && !input.guest, yourRun: isYourRun(input), ...(input.pastes ? { pastes: input.pastes } : {}), askOnly: Boolean(askOnly), ...(place.alsoEdit?.length ? { alsoEdit: place.alsoEdit } : {}) };
+  const policy: PolicyContext = { cwd, plans: claudePlansDir({ ...process.env, ...input.env, ...signInEnv }), roots: [cwd, ...extraDirs], autoEdit, scope: input.scope, outsideAsks: input.outsideEdits === 'ask', guest: input.guest, boardAsks: input.boardAsks, dotenv: Boolean(input.canUseSecret) && !input.guest, yourRun: isYourRun(input), ...(input.pastes ? { pastes: input.pastes } : {}), askOnly: Boolean(askOnly), ...(place.alsoEdit?.length ? { alsoEdit: place.alsoEdit } : {}), ...(place.movesFor?.length ? { movesFor: place.movesFor } : {}) };
   const bridge = input.channel && opts.bridge.inChannel ? opts.bridge.inChannel(input.channel) : opts.bridge;
   const mounted = await (opts.toolHost ?? toolHost()).mount(
     runToolSuites(input, bridge, new TerminalShelf(sink), cwd),
@@ -132,7 +132,7 @@ export async function claudeTerminal(input: AgentRunInput, sink: TerminalSink, o
   };
   try {
     // Your MCP servers come from your own .claude.json, which another subscription's Claude Code doesn't read (its plugins' do: they're linked).
-    const servers = signInEnv && input.ownerMcp && !input.guest ? Object.fromEntries(ownerMcpEntries([cwd]).flatMap((e) => (e.from === 'plugin' ? [] : [[e.name, e.config]]))) : {};
+    const servers = signInEnv && input.ownerMcp && !input.guest && !input.lean ? Object.fromEntries(ownerMcpEntries([cwd]).flatMap((e) => (e.from === 'plugin' ? [] : [[e.name, e.config]]))) : {};
     const config = writeRunFile('mcp', { mcpServers: { ...servers, ...mounted.servers } }, opts.home);
     files.push(config);
     const { args: session, session: id, fresh } = sessionArgs(place.resume, Boolean(place.forkSession));
@@ -160,6 +160,8 @@ export async function claudeTerminal(input: AgentRunInput, sink: TerminalSink, o
       Object.keys(mounted.servers)
         .map((suite) => `mcp__${suite}`)
         .join(','),
+      // A lean run on a local endpoint leaves some of Claude Code's own tools out (agent/lean-run.ts).
+      ...(input.leaveOutTools?.length ? ['--disallowedTools', input.leaveOutTools.join(',')] : []),
       '--settings',
       over.file?.file ?? JSON.stringify(over.settings),
       '--append-system-prompt',

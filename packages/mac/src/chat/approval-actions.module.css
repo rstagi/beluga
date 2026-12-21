@@ -1,0 +1,9 @@
+/* A long project name cuts with an ellipsis rather than pushing the row wider. */
+.always {
+  min-width: 0;
+  max-width: 16rem;
+}
+.always > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

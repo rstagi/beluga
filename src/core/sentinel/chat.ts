@@ -8,6 +8,7 @@ import type { AgentPlace } from '../../agent/types.js';
 import { HistorySaver } from '../history-saver.js';
 import { type LogItem, type Store, settleRun } from '../store.js';
 import { chatFits, chatLimitMessage } from '../../shared/chat-limit.js';
+import { SENTINEL_CHAT_DIR, SENTINEL_CHAT_WORK_DIR } from './chat-folder.js';
 import { FIRST_SENTINEL_CHAT, SENTINEL_CHAT_ID, type SentinelChats as ChatsState, sentinelChatChannel, sentinelChatOf } from './model.js';
 
 /**
@@ -57,8 +58,8 @@ export class SentinelChats {
   private lastLog: readonly LogItem[] | undefined;
 
   constructor(private readonly deps: SentinelChatDeps) {
-    this.root = deps.dir ? path.join(deps.dir, 'sentinel', 'chat') : undefined;
-    this.workDir = this.root ? path.join(this.root, 'work') : path.join(os.tmpdir(), 'beluga-sentinel-chat');
+    this.root = deps.dir ? path.join(deps.dir, ...SENTINEL_CHAT_DIR) : undefined;
+    this.workDir = deps.dir ? path.join(deps.dir, ...SENTINEL_CHAT_WORK_DIR) : path.join(os.tmpdir(), 'beluga-sentinel-chat');
     mkdirSync(this.workDir, { recursive: true, mode: 0o700 });
     this.list = this.read();
     for (const c of this.list.chats) this.sessions.set(c.id, this.readState(c.id));

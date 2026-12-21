@@ -6,6 +6,7 @@ import { useApp, useBeluga } from '../lib/beluga.js';
 import { Sheet } from '../dialogs/native/parts.js';
 import { AddFriendSheet, JoinGroupSheet } from './AddFriendSheet.js';
 import { closeChat } from './ChatTabs.js';
+import { MergeChatSheet } from './MergeChatSheet.js';
 import { PersonAvatar } from './Avatars.js';
 import { addableFriends, groupId, presenceLine, shownState, sortFriends } from './net-model.js';
 import { type NetSheet, closeNet, openNet, useNetSheet } from './net-sheets.js';
@@ -252,6 +253,7 @@ function Confirmations() {
       />
     );
   }
+  if (sheet?.kind === 'merge_chat') return <MergeChatSheet peerId={sheet.peerId} />;
   if (sheet?.kind === 'leave_group') return <LeaveGroupAlert groupId={sheet.groupId} />;
   if (sheet?.kind === 'delete_group') return <DeleteGroupAlert groupId={sheet.groupId} />;
   if (sheet?.kind === 'delete_message') return <DeleteMessageAlert conversation={sheet.conversation} id={sheet.id} mine={sheet.mine} />;

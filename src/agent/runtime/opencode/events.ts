@@ -4,7 +4,7 @@ import { summarizeTool } from '../../prompt.js';
 import { StepRecorder } from '../../step-recorder.js';
 import type { AgentRunInput, SubAgentEvent } from '../../types.js';
 import type { PromptResponse, SessionUpdate, ToolCall } from './acp.js';
-import { type BelugaCall, belugaCalls, resultText, touchedFiles } from './tools.js';
+import { type BelugaCall, belugaCalls, openCodeTool, resultText, touchedFiles } from './tools.js';
 
 /**
  * How one ACP agent names its tools (OpenCode's, or Copilot's: runtime/copilot/tools.ts): the
@@ -104,6 +104,8 @@ export class OpenCodeEvents {
       readonly quiet?: () => boolean;
       /** Whose tool names these are (unset: OpenCode's). */
       readonly dialect?: AcpDialect;
+      /** A call returned while its work goes on (startsBackground): its label. */
+      readonly onBackground?: (label: string) => void;
     } = {},
   ) {
     this.dialect = opts.dialect ?? OPENCODE_DIALECT;
@@ -145,7 +147,7 @@ export class OpenCodeEvents {
     const known = this.calls.get(toolCall.toolCallId);
     const { needsInput, inputKeys } = this.dialect;
     const merged = (): Record<string, unknown> => ({ ...(this.calls.get(toolCall.toolCallId)?.raw ?? {}), ...this.dialect.inputOf(toolCall) });
-    const tool = known?.tool ?? (toolCall.title ? this.dialect.toolOf(toolCall) : '');
+    const tool = known?.tool ?? (toolCall.title || toolCall.name ? this.dialect.toolOf(toolCall) : '');
     if (!tool) return undefined;
     if (!needsInput.has(tool) || Object.keys(merged()).some((k) => inputKeys.has(k))) return { tool, raw: merged() };
     const until = Date.now() + waitMs;
@@ -217,6 +219,7 @@ export class OpenCodeEvents {
     const output = this.denied.get(id) ?? resultText(call);
     if (!failed && this.dialect.writes.has(known.tool)) for (const file of touchedFiles(call, this.cwd).length ? touchedFiles(call, this.cwd) : known.calls.map((c) => String(c.input.file_path ?? '')).filter(Boolean)) this.opts.onFileTouched?.(file);
     if (known.tool === this.dialect.subTool) this.opts.onSub?.({ id, phase: 'done', ...(failed ? { failed: true } : {}) });
+    if (!failed && startsBackground(call)) this.opts.onBackground?.(this.tools.get(id)?.label ?? known.tool);
     this.recorder.observe({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: output || (failed ? 'Failed.' : ''), is_error: failed }] } });
     this.tools.delete(id);
     this.calls.delete(id);
@@ -238,14 +241,23 @@ export class OpenCodeEvents {
   }
 }
 
+/**
+ * A call that returned while its work goes on: a script's background job, or a sub-agent still
+ * running. Its result comes back later in a turn OpenCode starts by itself.
+ */
+export function startsBackground(call: ToolCall): boolean {
+  const meta = (call.rawOutput as { metadata?: { jobID?: unknown; status?: unknown } } | undefined)?.metadata;
+  return typeof meta?.jobID === 'string' || meta?.status === 'running';
+}
+
 /** Tools whose permission is judged on a path or a command OpenCode sends after the call starts. */
 const NEEDS_INPUT = new Set(['read', 'write', 'edit', 'multiedit', 'patch', 'apply_patch', 'bash', 'glob', 'grep', 'list', 'lsp', 'webfetch']);
 const INPUT_KEYS = new Set(['filePath', 'file_path', 'filepath', 'path', 'command', 'pattern', 'patchText', 'url']);
 const WRITES = new Set(['write', 'edit', 'multiedit', 'patch', 'apply_patch']);
 
-/** OpenCode's tools: a call's first title is its tool id, its input comes in the updates after. */
+/** OpenCode's tools: the tool id (OpenCode 2's `name`, OpenCode 1's first title); its input comes in the updates after. */
 export const OPENCODE_DIALECT: AcpDialect = {
-  toolOf: (call) => call.title ?? 'tool',
+  toolOf: openCodeTool,
   inputOf: (call) => (call.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {}),
   callsOf: belugaCalls,
   needsInput: NEEDS_INPUT,

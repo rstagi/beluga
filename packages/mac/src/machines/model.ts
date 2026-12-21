@@ -44,16 +44,17 @@ export function kindLine(m: Pick<MachineView, 'kind' | 'region' | 'platform' | '
 /** One line of what it has free, or how it is when it isn't online. */
 export function loadLine(m: Pick<MachineView, 'status' | 'info' | 'rttMs' | 'note' | 'lastSeen'>, now = Date.now()): string {
   if (m.note) return m.note;
-  if (m.status !== 'online') return m.status === 'offline' ? `Offline${m.lastSeen ? ` · seen ${ago(now - m.lastSeen)} ago` : ''}` : 'Looking for it…';
+  if (m.status !== 'online') return m.status === 'offline' ? `Offline${m.lastSeen ? ` · seen ${seenAgo(now - m.lastSeen)}` : ''}` : 'Looking for it…';
   const i = m.info;
   if (!i) return 'Online';
   const parts = [`${Math.round(i.loadPerCore * 100)}% busy`, `${i.memory.freeGB} GB free`, ...(i.disk ? [`${Math.round(i.disk.freeGB)} GB disk`] : []), ...(i.agentsRunning ? [`${i.agentsRunning} working`] : []), ...(m.rttMs !== undefined ? [`${m.rttMs} ms`] : [])];
   return parts.join(' · ');
 }
 
-const ago = (ms: number): string => {
+/** How long ago a computer was seen: "just now", "5 min ago", "3 h ago", "2 d ago" (never "just now ago"). */
+export const seenAgo = (ms: number): string => {
   const min = Math.round(ms / 60_000);
-  return min < 1 ? 'just now' : min < 60 ? `${min} min` : min < 60 * 24 ? `${Math.round(min / 60)} h` : `${Math.round(min / 1440)} d`;
+  return min < 1 ? 'just now' : `${min < 60 ? `${min} min` : min < 60 * 24 ? `${Math.round(min / 60)} h` : `${Math.round(min / 1440)} d`} ago`;
 };
 
 /** One item of a computer's health strip: ready, or not with its fix. */

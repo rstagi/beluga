@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { Board } from '../src/core/board/board.js';
 import { type Actor, type Issue, activityText, prefixFor, titleFromName } from '../src/core/board/model.js';
+import { withLeaving } from '../packages/mac/src/tasks/filter-motion.js';
 import { Store, initialState } from '../src/core/store.js';
 import { createMockBackend } from '../src/agent/mock.js';
 import type { RoomBridge } from '../src/agent/types.js';
 import { BoardWork } from '../src/core/board/work.js';
-import { DEFAULT_TASKS_PREFS, filterLabels, hasLabel, labelsFilterLabel, assigneeChoices, boardChoices, boardRepos, boardToShow, pickedRepos, reposLabel, fromV1TasksPrefs, assigneeKey, assigneesIn, checklist, connected, dueText, isFor, isSolo, onIt, onItTip, onItWords, projectToShow, readTasksPrefs, scopeCounts, taskOrder, scoped, statusesFor, taskGraph, toggleCheck, toggleOpened, untucked, workGoingOn } from '../packages/mac/src/tasks/tasks-model.js';
+import { DEFAULT_TASKS_PREFS, filterLabels, hasLabel, labelsFilterLabel, checkedLabels, toggleLabel, assigneeChoices, boardChoices, boardRepos, boardToShow, pickedRepos, reposLabel, fromV1TasksPrefs, assigneeKey, assigneesIn, checklist, connected, dueText, isFor, isSolo, onIt, onItTip, onItWords, projectToShow, readTasksPrefs, scopeCounts, taskOrder, scoped, statusesFor, taskGraph, toggleCheck, toggleOpened, untucked, workGoingOn } from '../packages/mac/src/tasks/tasks-model.js';
 import { parseGraph } from '../src/shared/graph-spec.js';
 import { NO_TEAM, canAssign } from '../src/core/team/model.js';
 import type { Project } from '../src/workspaces/types.js';
@@ -50,7 +51,7 @@ describe('the Tasks view', () => {
   it('reads saved prefs kindly', () => {
     expect(readTasksPrefs(null)).toEqual(DEFAULT_TASKS_PREFS);
     expect(readTasksPrefs('{oops')).toEqual(DEFAULT_TASKS_PREFS);
-    expect(readTasksPrefs(JSON.stringify({ scope: 'backlog', display: 'board', project: 'api', who: 'claude:p-me', folded: ['done', 'nope'], opened: ['i-1', 2] }))).toEqual({ scope: 'backlog', display: 'board', project: 'api', board: '', repos: [], who: 'claude:p-me', labels: [], folded: ['done'], opened: ['i-1'], sort: 'default' });
+    expect(readTasksPrefs(JSON.stringify({ scope: 'backlog', display: 'board', project: 'api', who: 'claude:p-me', folded: ['done', 'nope'], opened: ['i-1', 2] }))).toEqual({ scope: 'backlog', display: 'board', project: 'api', board: '', repos: [], who: 'claude:p-me', labels: [], hiddenLabels: [], folded: ['done'], opened: ['i-1'], sort: 'default' });
     // "My Tasks" mixed projects: it's gone (an old window's choice reads as Active).
     expect(readTasksPrefs(JSON.stringify({ scope: 'mine', display: 1 }))).toMatchObject({ scope: 'active', display: 'board', who: '' });
     expect(readTasksPrefs(fromV1TasksPrefs(JSON.stringify({ scope: 'backlog', display: 'list' })))).toMatchObject({ scope: 'backlog', display: 'board' });
@@ -333,8 +334,49 @@ describe('only some labels: bugs, features (BLG-1205)', () => {
     expect(labelsFilterLabel(['bug', 'feature'], (n) => n)).toBe('2 labels');
   });
 
+  it('starts with every label ticked: unticking one hides its tasks, and only-this can be added to', () => {
+    const { store, b } = board();
+    b.create({ projectId: 'api', title: 'Login breaks', labels: ['bug'] }, me);
+    b.create({ projectId: 'api', title: 'Dark mode', labels: ['feature', 'design'] }, me);
+    b.create({ projectId: 'api', title: 'No label' }, me);
+    const s = store.getState().board;
+    const all = ['bug', 'feature', 'design'];
+    const titles = (f: { labels: readonly string[]; hiddenLabels: readonly string[] }): string[] => scoped(s, { scope: 'all', project: 'api', who: '', ...f }, 'p-me').map((i) => i.title).sort();
+    expect(checkedLabels(all, [], [])).toEqual(all);
+    // Unticked: its tasks go, the ones with no label stay.
+    const noDesign = toggleLabel(all, [], [], 'design');
+    expect(checkedLabels(all, noDesign.labels, noDesign.hiddenLabels)).toEqual(['bug', 'feature']);
+    expect(titles(noDesign)).toEqual(['Login breaks', 'No label']);
+    expect(scopeCounts(s, 'api', '', 'p-me', Date.now(), [], noDesign.labels, noDesign.hiddenLabels).all).toBe(2);
+    expect(labelsFilterLabel(noDesign.labels, (n) => n.toUpperCase(), noDesign.hiddenLabels)).toBe('All but DESIGN');
+    expect(toggleLabel(all, [], noDesign.hiddenLabels, 'design')).toEqual({ labels: [], hiddenLabels: [] });
+    // Only this, then one more ticked back; all ticked (or none) is every task again.
+    expect(titles({ labels: ['bug'], hiddenLabels: [] })).toEqual(['Login breaks']);
+    const two = toggleLabel(all, ['bug'], [], 'feature');
+    expect(two).toEqual({ labels: ['bug', 'feature'], hiddenLabels: [] });
+    expect(titles(two)).toEqual(['Dark mode', 'Login breaks']);
+    expect(toggleLabel(all, two.labels, [], 'design')).toEqual({ labels: [], hiddenLabels: [] });
+    // Unticking the last ticked label ticks every one again, after Only This or after unticking the others.
+    expect(toggleLabel(all, ['bug'], [], 'bug')).toEqual({ labels: [], hiddenLabels: [] });
+    expect(toggleLabel(all, [], ['bug', 'design'], 'feature')).toEqual({ labels: [], hiddenLabels: [] });
+  });
+
   it('is kept with the other prefs, read kindly', () => {
+    expect(readTasksPrefs(JSON.stringify({ hiddenLabels: ['Bug', 3] })).hiddenLabels).toEqual(['bug']);
     expect(readTasksPrefs(JSON.stringify({ labels: ['Bug', 'bug', 3, '', 'feature'] })).labels).toEqual(['bug', 'feature']);
     expect(readTasksPrefs(JSON.stringify({ labels: 'bug' })).labels).toEqual([]);
+  });
+});
+
+describe('tasks folding away as a filter changes', () => {
+  it('keeps the going ones where they were, among the ones kept and the ones coming', () => {
+    const t = (id: string) => ({ id }) as Issue;
+    const ids = (xs: readonly Issue[]) => xs.map((i) => i.id);
+    const before = ['a', 'b', 'c', 'd', 'e'].map(t);
+    // b and d go, x comes in after c.
+    expect(ids(withLeaving(['a', 'c', 'x', 'e'].map(t), [t('b'), t('d')], before))).toEqual(['a', 'b', 'c', 'x', 'd', 'e']);
+    // All going: they stay in their order; a first one going stays first.
+    expect(ids(withLeaving([], before, before))).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(ids(withLeaving(['b'].map(t), [t('a')], ['a', 'b'].map(t)))).toEqual(['a', 'b']);
   });
 });

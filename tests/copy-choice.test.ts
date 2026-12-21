@@ -88,6 +88,12 @@ describe('devDriveHelps (BLG-1062)', () => {
     expect(devDriveHelps('win32', '10.0.22631', weight({ canClone: false }), false)).toBe(false);
     expect(devDriveHelps('win32', '10.0.22631', undefined, false)).toBe(false);
   });
+  it('counts what git ignores and the dependencies in the size: a small repo whose worktrees each install 1 GB again', () => {
+    const deps = weight({ canClone: false, trackedBytes: 300 * MB, ignoredBytes: 300 * MB, depBytes: 500 * MB });
+    expect(devDriveHelps('win32', '10.0.26100', deps, false)).toBe(true);
+    expect(devDriveHelps('win32', '10.0.26100', { ...deps, depBytes: 300 * MB }, false)).toBe(false);
+    expect(devDriveHelps('win32', '10.0.26100', { ...deps, canClone: true }, false)).toBe(false);
+  });
 });
 
 describe('worthAsking (BLG-1069)', () => {

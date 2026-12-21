@@ -26,6 +26,9 @@ export interface SignInPage {
   readonly confirmFullCode?: string;
 }
 
+/** Where the owner makes a pairing code for a sign-in that came by this route. */
+export const howToPair = (route: Route): string => `Settings › External agents › Make a Code, or \`beluga mcp pair${route === 'remote' ? ' --remote' : ''}\` in a terminal`;
+
 /** A sign-in that stopped: a short title, then one sentence on what to do next. */
 export interface SignInStop {
   readonly title: string;
@@ -108,7 +111,7 @@ ${error}
 ${pending}
 <label class="field-label" for="code">Pairing code</label>
 <input class="code" id="code" name="code" autofocus autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="code-hint" required>
-<p class="hint" id="code-hint">Make one in Beluga. It sets what this agent may do and in which projects, and works once.</p>
+<p class="hint" id="code-hint">Make one in Beluga: ${escapeHtml(howToPair(page.route))}. It sets what this agent may do and in which projects, and works once.</p>
 <div class="actions"><button class="primary" name="action" value="approve">Connect</button><button name="action" value="deny" formnovalidate>Don't connect</button></div>
 </form>`, page.redirectOrigin);
 }

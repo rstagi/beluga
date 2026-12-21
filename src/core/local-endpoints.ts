@@ -4,7 +4,7 @@
  * so the picker can grey one that isn't answering. Ollama on this Mac counts without being added
  * while you have none of your own there. A run asks `resolve` for the endpoint a model value names.
  */
-import { type EndpointChoice, type EndpointFormat, type EndpointView, OLLAMA_ID, OLLAMA_URL, openaiUrl, parseLocalModel } from '../shared/local-endpoints.js';
+import { type EndpointChoice, type EndpointFormat, type EndpointTools, type EndpointView, OLLAMA_ID, OLLAMA_URL, openaiUrl, parseLocalAgentModel, parseLocalModel } from '../shared/local-endpoints.js';
 import type { Endpoint } from './env-vars.js';
 
 /** What a run on an endpoint needs: where, the key (if any) and the model's own name. */
@@ -15,6 +15,7 @@ export interface ResolvedEndpoint {
   readonly key?: string;
   readonly model: string;
   readonly format?: EndpointFormat;
+  readonly tools?: EndpointTools;
 }
 
 export interface LocalEndpointsDeps {
@@ -36,6 +37,8 @@ const OLLAMA: Endpoint = { id: OLLAMA_ID, label: 'Ollama', baseUrl: OLLAMA_URL, 
 interface Seen {
   readonly reachable: boolean;
   readonly found: readonly string[];
+  /** It speaks OpenAI's format too (BLG-1533). */
+  readonly openai?: boolean;
 }
 
 export class LocalEndpoints {
@@ -60,7 +63,7 @@ export class LocalEndpoints {
   views(): EndpointView[] {
     return this.all().map((e) => {
       const seen = this.seenOf(e);
-      return { id: e.id, label: e.label, baseUrl: e.baseUrl, ...(e.format === 'openai' ? { format: e.format } : {}), hasKey: Boolean(e.key), models: e.models, ...(seen ? { reachable: seen.reachable, found: seen.found } : {}), ...(e.builtIn ? { builtIn: true } : {}) };
+      return { id: e.id, label: e.label, baseUrl: e.baseUrl, ...(e.format === 'openai' ? { format: e.format } : {}), ...(e.tools === 'full' ? { tools: e.tools } : {}), hasKey: Boolean(e.key), models: e.models, ...(seen ? { reachable: seen.reachable, found: seen.found } : {}), ...(e.builtIn ? { builtIn: true } : {}) };
     });
   }
 
@@ -69,16 +72,16 @@ export class LocalEndpoints {
     return this.all().flatMap((e) => {
       const seen = this.seenOf(e);
       if (e.builtIn && !seen?.reachable) return [];
-      return [{ id: e.id, label: e.label, models: e.models, ...(seen ? { reachable: seen.reachable, found: seen.found } : {}), ...(e.builtIn ? { builtIn: true } : {}) }];
+      return [{ id: e.id, label: e.label, models: e.models, ...(seen ? { reachable: seen.reachable, found: seen.found } : {}), ...(e.builtIn ? { builtIn: true } : {}), ...(e.format === 'openai' || seen?.openai ? { openai: true } : {}) }];
     });
   }
 
-  /** The endpoint and model a picked value names, for a run. */
+  /** The endpoint and model a picked value names, for a run (a Local model value, or Codex's and OpenCode's local:… one). */
   resolve(value: string | undefined): ResolvedEndpoint | undefined {
-    const parsed = parseLocalModel(value);
+    const parsed = parseLocalModel(value) ?? parseLocalAgentModel(value);
     const e = parsed && this.all().find((x) => x.id === parsed.id);
     if (!parsed || !e) return undefined;
-    return { id: e.id, label: e.label, baseUrl: e.baseUrl, ...(e.key ? { key: e.key } : {}), model: parsed.model, ...(e.format === 'openai' ? { format: e.format } : {}) };
+    return { id: e.id, label: e.label, baseUrl: e.baseUrl, ...(e.key ? { key: e.key } : {}), model: parsed.model, ...(e.format === 'openai' ? { format: e.format } : {}), ...(e.tools === 'full' ? { tools: e.tools } : {}) };
   }
 
   /** Look now and every 30 seconds. */
@@ -114,10 +117,12 @@ export class LocalEndpoints {
     const v1 = await this.get(e.format === 'openai' ? openaiUrl(e.baseUrl, 'models') : `${e.baseUrl}/v1/models`, e.key);
     if (!v1) return { reachable: false, found: [] };
     const listed = namesIn(v1.body);
-    if (listed.length || e.format === 'openai') return { reachable: true, found: fit(listed) };
+    // OpenAI's list says `object: "list"` (Ollama's does); Anthropic's doesn't.
+    const openai = e.format === 'openai' || (Boolean(v1.body) && (v1.body as { object?: unknown }).object === 'list');
+    if (listed.length || e.format === 'openai') return { reachable: true, found: fit(listed), ...(openai ? { openai } : {}) };
     // Ollama's own list, for an Ollama that doesn't list on /v1/models.
     const tags = await this.get(`${e.baseUrl}/api/tags`, e.key);
-    return { reachable: true, found: fit(tags ? namesIn(tags.body) : []) };
+    return { reachable: true, found: fit(tags ? namesIn(tags.body) : []), ...(openai ? { openai } : {}) };
   }
 
   private async get(url: string, key: string | undefined): Promise<{ status: number; body: unknown } | undefined> {

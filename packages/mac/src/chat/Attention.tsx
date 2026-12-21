@@ -1,7 +1,5 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { channelOf } from '@beluga/core/store.js';
-import { placeName } from '@beluga/core/notify.js';
-import { threadAsksOf } from '@beluga/core/triage/facts.js';
 import { currentQuestion } from '@beluga/ui/collab-actions.js';
 import { chosenOf } from '@beluga/shared/question-group.js';
 import { TRUST_INFO } from '@beluga/core/trust.js';
@@ -9,19 +7,19 @@ import { defaultAgentOf } from '@beluga/protocol.js';
 import { Icon } from '../components/Icon.js';
 import { Button, Dot, Tip, cx } from '../components/ui.js';
 import { useActions } from '../lib/actions.js';
-import { useApi, useApp, useBeluga, useUi } from '../lib/beluga.js';
+import { useApp, useBeluga, useUi } from '../lib/beluga.js';
 import { agentName } from '../lib/agent-words.js';
 import { brandText } from '../lib/brand.js';
-import { macNoticeTarget, openNoticeTarget } from '../lib/notices.js';
+import { macNoticeTarget } from '../lib/notices.js';
 import { sameDeep, sameFields } from '../lib/stable.js';
 import { hostToBefriend } from '../network/net-model.js';
 import { befriend } from '../network/use-net.js';
 import { Markdown } from './Markdown.js';
 import { EDIT_ANSWER_EVENT, GivenAnswer, QuestionHeadActions, SendGroup, useAskAt } from './QuestionGroup.js';
 import { useNow } from './Items.js';
-import { approvalsHere, waitingElsewhere } from './waiting-here.js';
+import { approvalsHere } from './waiting-here.js';
 import { TransferAsk } from './TransferAsk.js';
-import { transmitLabel } from '@beluga/shared/transfer-policy.js';
+import { ApprovalActions } from './ApprovalActions.js';
 import s from './attention.module.css';
 
 /**
@@ -35,7 +33,6 @@ export function Attention({ channel, planInChat = false }: { channel?: string; p
     <div className={s.stack}>
       <Approvals {...(channel ? { channel } : {})} />
       <Question {...(channel ? { channel } : {})} planInChat={planInChat} />
-      {channel ? null : <Elsewhere />}
       {inRoom ? <Knock /> : null}
       {inRoom ? <BefriendHost /> : null}
       {inRoom ? <TrustPrompt /> : null}
@@ -44,13 +41,11 @@ export function Attention({ channel, planInChat = false }: { channel?: string; p
 }
 
 /**
- * Only what this conversation asked (BLG-966): another chat's approval is answered in that chat
- * (Elsewhere below takes you there). `channel`: in a friends' chat (BLG-207), only what holds up
+ * Only what this conversation asked (BLG-966): another chat's approval is answered in that chat. `channel`: in a friends' chat (BLG-207), only what holds up
  * your Claude there; a friend's request is answered on its card in the chat instead. `only`: that
  * one approval, with `lead` above it (a parent chat's card for its thread's, threads/ThreadAsks.tsx).
  */
 export function Approvals({ channel, only, lead }: { channel?: string; only?: string; lead?: ReactNode }) {
-  const api = useApi();
   const all = useApp((st) => st.approvals);
   const view = useApp((st) => st.view);
   const opens = useOpens();
@@ -81,70 +76,9 @@ export function Approvals({ channel, only, lead }: { channel?: string; only?: st
       {first.kind === 'transfer' ? (
         // A big file (BLG-1294): its own card, keyed so a typed confirm never carries over to the next one.
         <TransferAsk key={first.id} approval={first} />
-      ) : first.kind === 'secret' && first.once ? (
-        // A credential file itself (a key, a cloud login): once or not, every time. Nothing makes it Always.
-        <div className={s.actions}>
-          <Button size="small" variant="primary" onClick={() => void api.host.answerApproval('yes', first.id)}>
-            Allow once
-          </Button>
-          <Button size="small" variant="quiet" onClick={() => void api.host.answerApproval('no', first.id)}>
-            Don’t allow
-          </Button>
-        </div>
-      ) : first.kind === 'secret' ? (
-        // A .env file, or a command naming a credential file: once, always for this project, or always (Settings › Environment takes it back).
-        <div className={s.actions}>
-          <Button size="small" variant="primary" onClick={() => void api.host.answerApproval('yes', first.id)}>
-            Allow once
-          </Button>
-          {first.project ? (
-            <Tip label="Your agent does this in this project without asking. Change it in Settings › Environment.">
-              <Button size="small" onClick={() => void api.host.answerApproval('project', first.id)}>Always for {first.project}</Button>
-            </Tip>
-          ) : null}
-          <Tip label="In every project. Change it in Settings › Environment.">
-            <Button size="small" variant="quiet" onClick={() => void api.host.answerApproval('always', first.id)}>
-              Always
-            </Button>
-          </Tip>
-          <Button size="small" variant="quiet" onClick={() => void api.host.answerApproval('no', first.id)}>
-            Don’t allow
-          </Button>
-        </div>
-      ) : first.kind === 'chain' ? (
-        // Agents hit a limit on messages to each other: go on with a new budget, or stop the chain.
-        <div className={s.actions}>
-          <Button size="small" variant="primary" onClick={() => void api.host.answerApproval('yes', first.id)}>
-            Continue
-          </Button>
-          <Button size="small" variant="quiet" onClick={() => void api.host.answerApproval('no', first.id)}>
-            Stop
-          </Button>
-        </div>
-      ) : first.once ? (
-        // Asked each time (a friend's request for a secret): no Always. Your agent's Chrome in a project offers Always for it.
-        <div className={s.actions}>
-          <Button size="small" variant="primary" onClick={() => void api.host.answerApproval('yes', first.id)}>
-            Allow once
-          </Button>
-          {first.project ? (
-            <Tip label="Your agent uses Chrome in this project without asking. Change it in Settings › People & access.">
-              <Button size="small" onClick={() => void api.host.answerApproval('project', first.id)}>Always for {first.project}</Button>
-            </Tip>
-          ) : null}
-          <Button size="small" variant="quiet" onClick={() => void api.host.answerApproval('no', first.id)}>
-            Decline
-          </Button>
-        </div>
       ) : (
         <div className={s.actions}>
-          <Button size="small" variant="primary" onClick={() => void api.host.answerApproval('yes', first.id)}>
-            Allow
-          </Button>
-          <Button size="small" onClick={() => void api.host.answerApproval('always', first.id)}>Always allow</Button>
-          <Button size="small" variant="quiet" onClick={() => void api.host.answerApproval('no', first.id)}>
-            Deny
-          </Button>
+          <ApprovalActions approval={first} />
         </div>
       )}
       {showAll && others.length ? (
@@ -155,15 +89,7 @@ export function Approvals({ channel, only, lead }: { channel?: string; only?: st
                 <span className={s.otherTitle}>{brandText(a.title)}</span>
                 {a.detail ? <code className={s.otherDetail}>{a.detail}</code> : null}
               </span>
-              {/* A big file over 2 GB is confirmed on its own card (typed), never from this list. */}
-              {a.transfer && a.transfer.tier !== 'ask' ? null : (
-                <Button size="small" onClick={() => void api.host.answerApproval('yes', a.id)}>
-                  {a.kind === 'chain' ? 'Continue' : a.transfer ? transmitLabel(a.transfer.size, a.transfer.files) : 'Allow'}
-                </Button>
-              )}
-              <Button size="small" variant="quiet" onClick={() => void api.host.answerApproval('no', a.id)}>
-                {a.kind === 'chain' ? 'Stop' : a.transfer ? 'Decline' : 'Deny'}
-              </Button>
+              <ApprovalActions approval={a} primary={false} />
             </li>
           ))}
         </ul>
@@ -304,11 +230,11 @@ function Question({ channel, planInChat }: { channel?: string; planInChat: boole
   );
 }
 
-/** The icon for each of Beluga's own choices (core/thread-offer.ts): a new agent, or this chat moving. */
-const CHOICE_ICONS: Readonly<Record<string, 'bot' | 'branch'>> = { 'Start a thread': 'bot', 'Move this chat': 'branch' };
+/** The icon for each of Beluga's own choices (core/move-question.ts): a worktree for this chat, or a new project. */
+const CHOICE_ICONS: Readonly<Record<string, 'branch' | 'plus'>> = { 'Work there': 'branch', 'New project': 'plus' };
 
 /**
- * A question Beluga asks itself, not an agent (core/thread-offer.ts): its own card, with Beluga's
+ * A question Beluga asks itself, not an agent (core/move-question.ts): its own card, with Beluga's
  * name in a tinted header, the choices as rows with icons (the first is the one we suggest), and
  * Not now. No "type your own answer": it is a choice of Beluga's, not a conversation.
  */
@@ -325,7 +251,8 @@ function BelugaChoice({ qid, question }: { qid: string; question: { readonly que
       </div>
       <div className={`${s.question} selectable`}>{question.question}</div>
       <div className={s.options}>
-        {question.options.map((o, i) => (
+        {/* Not now is in the header already. */}
+        {question.options.filter((o) => o.label !== 'Not now').map((o, i) => (
           <button key={o.label} type="button" className={cx(s.option, i === 0 && s.optionFirst)} onClick={() => actions.run({ type: 'answer', qid, pick: 'option', label: o.label, question: question.question })}>
             <Icon name={CHOICE_ICONS[o.label] ?? 'chevronRight'} size={14} className={s.choiceIcon} />
             <span className={s.optionText}>
@@ -367,42 +294,6 @@ function useOverflows(ref: React.RefObject<HTMLElement | null>, text: string | u
 function useOpens(): (channel: string) => boolean {
   const places = useApp((st) => ({ projects: st.projects, shared: st.shared, network: st.network, plans: st.plans, board: st.board, prefs: st.prefs }), sameFields);
   return useMemo(() => (channel: string) => Boolean(macNoticeTarget(places, channel)), [places]);
-}
-
-/**
- * Another chat waits for you (an approval, a question, a plan): one line that names it and takes
- * you there, where you answer it. Never its Allow / Deny here, in a conversation it isn't about.
- * A thread of this chat is not another chat: its card here answers it (threads/ThreadAsks.tsx).
- */
-function Elsewhere() {
-  const { client } = useBeluga();
-  const actions = useActions();
-  const opens = useOpens();
-  const { first, place, more } = useApp((st) => {
-    const threads = new Set(st.view.kind === 'workspace' ? threadAsksOf(st, st.view.id).map((x) => x.channel) : []);
-    const chats = waitingElsewhere(st.approvals, st.questions, channelOf(st.view), (c) => opens(c) && !threads.has(c));
-    const first = chats[0];
-    return { first, place: first ? placeName(st, first) : undefined, more: Math.max(0, chats.length - 1) };
-  }, sameFields);
-  if (!first || !place) return null;
-  const open = (): void => {
-    const st = client.store.getState();
-    const target = macNoticeTarget(st, first);
-    if (target) openNoticeTarget(actions, target, (id) => client.store.dispatch({ type: 'view', view: { kind: 'conversation', id } }));
-  };
-  // The place as it's named ("webhook-retries", "your chat with Mia"): never capitalized, so it isn't first.
-  return (
-    <div className={s.elsewhere} role="status" data-testid="waiting-elsewhere">
-      <Dot tone="warn" />
-      <span className={s.elsewhereText}>
-        Waiting for you in <strong>{place}</strong>
-        {more ? ` and ${more} other ${more === 1 ? 'chat' : 'chats'}` : ''}
-      </span>
-      <Button size="small" onClick={open}>
-        Open Chat
-      </Button>
-    </div>
-  );
 }
 
 function Knock() {

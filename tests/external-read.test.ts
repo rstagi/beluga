@@ -38,6 +38,7 @@ const NEEDS: readonly NeedRef[] = [
 const reads: ChatRead = {
   projects: () => [{ id: 'p1', name: 'api' }, { id: 'p2', name: 'web' }],
   chats: () => CHATS,
+  watch: () => ({ tasks: [], chats: [] }),
   history: (id) => HISTORY[id] ?? [],
   steps: (id, item) => (id === 'c1' && item === 'm2' ? [{ title: 'Ran tests', tool: 'Bash', status: 'done', startedAt: 1 }] : undefined),
   needs: () => NEEDS,
@@ -110,6 +111,10 @@ describe('beluga_capabilities', () => {
     expect(caps.tools).toContain('beluga_chat_read');
     expect(caps.tools).not.toContain('beluga_chat_send');
     expect(caps.runtimes[0].models).toHaveLength(8);
+    expect(caps.features).toContain('taskData');
+    // B2-154: so an outside runner knows not to wake blocked tasks itself.
+    expect(caps.features).toContain('wakeOnUnblock');
+    expect(caps.features).toContain('landHold');
   });
 });
 
@@ -291,6 +296,18 @@ describe('the read port over a daemon', () => {
     expect(reads2.history('w1')[0]).toMatchObject({ role: 'agent', status: 'started', stepLines: ['one'] });
     expect(reads2.steps('w1', 'r')).toBeUndefined();
     expect(reads2.history('dm:bob')).toEqual([{ id: 'd1', role: 'person', author: 'bob', text: 'hi', ts: 9 }]);
+  });
+
+  it('a chat is running while an agent works for it, and idle only when nothing does', () => {
+    const run = (channel: string, status: string) => ({ id: `r-${channel}`, type: 'agent', channel, status, text: '', steps: [], ts: 1, ownerName: 'kay', subagents: [], requestId: `q-${channel}`, owner: 'o', requesterName: 'kay' });
+    const statusOf = (over: Record<string, unknown>) => sessionReads(deps(stateWith(over))).chats().find((c) => c.id === 'w1')?.status;
+    // A turn queued, running, or waiting on a card (a question is asked inside a running turn).
+    for (const status of ['queued', 'started', 'awaiting_approval']) expect(statusOf({ log: [run('ws:w1', status)] }), status).toBe('running');
+    // Its turn ended, and a thread it started still works.
+    const withThread = [{ id: 'p1', name: 'api', root: '/x', workspaces: [workspace('w1'), workspace('t1', { thread: { parent: 'ws:w1', root: 'ws:w1', depth: 1 } })] }];
+    expect(statusOf({ projects: withThread, log: [run('ws:w1', 'done'), run('ws:t1', 'started')] })).toBe('running');
+    expect(statusOf({ projects: withThread, log: [run('ws:w1', 'done'), run('ws:t1', 'done')] })).toBe('idle');
+    expect(statusOf({ log: [run('ws:w1', 'done')] })).toBe('idle');
   });
 
   it('leaves a shell\'s output out of a chat', () => {

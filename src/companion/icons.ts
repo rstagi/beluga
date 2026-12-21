@@ -33,7 +33,7 @@ export type Shrinker = (src: string, dest: string, px: number) => Promise<void>;
 
 export const sipsShrinker: Shrinker = (src, dest, px) =>
   new Promise((resolve, reject) => {
-    execFile('sips', ['-Z', String(px), '-s', 'format', 'png', src, '--out', dest], { timeout: 20_000 }, (err) => (err ? reject(new Error('Could not make the icon small')) : resolve()));
+    execFile('sips', ['-Z', String(px), '-s', 'format', 'png', src, '--out', dest], { windowsHide: true, timeout: 20_000 }, (err) => (err ? reject(new Error('Could not make the icon small')) : resolve()));
   });
 
 /** Windows and Linux have no sips: PNG and JPEG icons are made small here (others aren't sent). */

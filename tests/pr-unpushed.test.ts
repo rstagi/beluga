@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { headCarries, unpushedCommits } from '../src/workspaces/pr.js';
+import { headCarries, mergedInCommits, unpushedCommits } from '../src/workspaces/pr.js';
 
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' }).toString().trim();
 
@@ -57,5 +57,25 @@ describe('whether a pull request’s head has every commit here (BLG-840)', () =
     expect(await headCarries(dir, undefined)).toEqual({ head });
     expect(await headCarries(dir, '--not-a-sha')).toEqual({ head });
     expect(await headCarries(path.join(dir, 'missing'), pushed)).toEqual({});
+  });
+  it('counts the commits a branch merged in from elsewhere, not its own or the base’s', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'beluga-mergedin-'));
+    sh(dir, 'init', '-q', '-b', 'main');
+    sh(dir, 'config', 'user.email', 't@t');
+    sh(dir, 'config', 'user.name', 'Tess');
+    commit(dir, 'a.txt', 'start');
+    // The original moved on by two commits; the fork's main by one.
+    sh(dir, 'checkout', '-q', '-b', 'original');
+    commit(dir, 'o1.txt', 'original 1');
+    commit(dir, 'o2.txt', 'original 2');
+    sh(dir, 'checkout', '-q', 'main');
+    commit(dir, 'm.txt', 'fork’s own');
+    sh(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    sh(dir, 'checkout', '-q', '-b', 'beluga/work');
+    commit(dir, 'w.txt', 'work');
+    expect(await mergedInCommits(dir, 'main')).toBe(0);
+    sh(dir, 'merge', '-q', '--no-edit', 'original');
+    expect(await mergedInCommits(dir, 'main')).toBe(2);
+    expect(await mergedInCommits(dir, 'no-such-branch')).toBe(0);
   });
 });

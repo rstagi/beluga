@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/build/layouts/Tabs';
-import { House, Layers, MessageCircle, Plus, Users } from 'lucide-react-native';
+import { House, Layers, MessagesSquare, Plus, Users } from 'lucide-react-native';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useView, useVisibleNeeds, useComputerWords } from '../lib/hooks';
@@ -9,19 +9,20 @@ import { color } from '../lib/theme';
 import { haptic, Press } from './ui';
 
 /**
- * The tab bar, drawn by the app: Home · Work · [Ask] · Chats · People. A solid bar with a hairline
+ * The tab bar, drawn by the app: Home · Chats · [Ask] · Work · Friends. A solid bar with a hairline
  * on top; the tab you're on is in full ink, the rest quiet; badges count what's waiting, in one
  * color. Ask sits in the middle, always there, in the primary ink.
  */
-const ICONS = { index: House, work: Layers, chats: MessageCircle, people: Users } as const;
-const LABELS = { index: 'Home', work: 'Work', chats: 'Chats', people: 'People' } as const;
+const ICONS = { index: House, chats: MessagesSquare, work: Layers, friends: Users } as const;
+const LABELS = { index: 'Home', chats: 'Chats', work: 'Work', friends: 'Friends' } as const;
 
 export function TabBar({ state, navigateToTab, insets }: BottomTabBarProps) {
   const w = useComputerWords();
   const [width, setWidth] = useState(0);
   const home = useView<HomeView>('home');
   const needs = useVisibleNeeds(home?.data.needsYou);
-  const badges: Record<string, number> = { index: needs.length, work: home?.data.unread.work ?? 0, chats: home?.data.unread.chats ?? 0, people: 0 };
+  // Chats: your agents' unread chats; Work: tasks waiting for your review; Friends: unread messages.
+  const badges: Record<string, number> = { index: needs.length, chats: home?.data.unread.work ?? 0, work: home?.data.review?.count ?? 0, friends: home?.data.unread.chats ?? 0 };
 
   // Five slots: two tabs, Ask, two tabs.
   const slot = width / 5;

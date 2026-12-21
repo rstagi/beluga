@@ -396,8 +396,8 @@ describe('beluga_dashboard', () => {
     const forRun = s.sentinels.forRun('ws:else', 'p-me')!;
     const defs = createDashboardToolDefs(forRun.dashboard);
     expect(defs.map((d) => `mcp__beluga_dashboard__${d.name}`)).toEqual(DASHBOARD_TOOL_NAMES.slice(1));
-    // Deleting a dashboard asks (ALWAYS_ASK_YOU); everything else just runs.
-    for (const name of DASHBOARD_TOOL_NAMES) expect(decideTool(name, {}, { cwd: '/tmp', roots: [], autoEdit: false })).toBe(name.endsWith('dashboard_remove') ? 'ask' : 'allow');
+    // Every dashboard tool just runs, deleting one too.
+    for (const name of DASHBOARD_TOOL_NAMES) expect(decideTool(name, {}, { cwd: '/tmp', roots: [], autoEdit: false })).toBe('allow');
     expect(s.sentinels.forRun('ws:else', 'p-friend')).toBeUndefined();
     expect(forRun.brief).toMatch(/metric_read\(sentinel, name, since\)/);
   });

@@ -107,8 +107,8 @@ describe('a change to a folder shared with a friend', () => {
 
   it('is said again when the friend links, so a lost or late message is put right', async () => {
     const { ata, kay, name } = await sharedWithKay();
-    // Kay's copy went, as when a late "stopped" overtook the newer setting.
-    stray(ata, kay, name, false, Date.now() + 1);
+    // Kay's copy went, as when a "stopped" of the same moment arrived last (each computer of ata's says the ledger's time, BLG-1485).
+    stray(ata, kay, name, false, ata.session.sync.ledger.get(name)!.at);
     await settle(() => !kay.store.getState().friendFolders.some((f) => f.name === name));
     ata.person.mesh.emit('link', kay.id);
     await settle(() => kay.store.getState().friendFolders.some((f) => f.name === name));

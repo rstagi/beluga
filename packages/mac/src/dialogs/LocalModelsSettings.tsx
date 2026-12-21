@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { type EndpointFormat, type EndpointView, OLLAMA_URL, modelsOfEndpoint } from '@beluga/shared/local-endpoints.js';
+import { type EndpointFormat, type EndpointTools, type EndpointView, OLLAMA_URL, modelsOfEndpoint } from '@beluga/shared/local-endpoints.js';
 import { Button, Dot, Segmented } from '../components/ui.js';
 import { useApi } from '../lib/beluga.js';
 import { Group, Row } from './settings-controls.js';
@@ -16,6 +16,7 @@ interface Draft {
   readonly models: string;
   readonly hasKey: boolean;
   readonly format: EndpointFormat;
+  readonly tools: EndpointTools;
 }
 
 const FORMATS: ReadonlyArray<{ value: EndpointFormat; label: string; hint: string }> = [
@@ -23,7 +24,12 @@ const FORMATS: ReadonlyArray<{ value: EndpointFormat; label: string; hint: strin
   { value: 'openai', label: 'OpenAI', hint: 'It has only /v1/chat/completions: Beluga translates on this computer' },
 ];
 
-const blank: Draft = { label: 'Ollama', baseUrl: OLLAMA_URL, key: '', clearKey: false, models: '', hasKey: false, format: 'anthropic' };
+const TOOLS: ReadonlyArray<{ value: EndpointTools; label: string; hint: string }> = [
+  { value: 'lean', label: 'Lean', hint: 'Files, commands, search, the chat and reports: a much shorter prompt, so a local model starts answering sooner' },
+  { value: 'full', label: 'Full', hint: 'Every tool a run on Claude gets: your phone, sentinels, the board, threads, your MCP servers' },
+];
+
+const blank: Draft = { label: 'Ollama', baseUrl: OLLAMA_URL, key: '', clearKey: false, models: '', hasKey: false, format: 'anthropic', tools: 'lean' };
 const errorText = (err: unknown): string => (err instanceof Error ? err.message.replace(/^Bad arguments for [\w.]+: /, '') : String(err));
 
 function statusOf(e: EndpointView): { tone: 'ok' | 'warn' | 'error' | 'muted'; words: string } {
@@ -72,12 +78,13 @@ export function LocalModelsSettings() {
         ...(d.key ? { key: d.key } : d.clearKey ? { key: '' } : {}),
         models: d.models.split(/[,\n]/).map((m) => m.trim()).filter(Boolean),
         format: d.format,
+        tools: d.tools,
       }),
     );
 
   const edit = (e: EndpointView): void => {
     setError('');
-    setDraft({ ...(e.builtIn ? {} : { id: e.id }), label: e.label, baseUrl: e.baseUrl, key: '', clearKey: false, models: e.models.join(', '), hasKey: e.hasKey, format: e.format ?? 'anthropic' });
+    setDraft({ ...(e.builtIn ? {} : { id: e.id }), label: e.label, baseUrl: e.baseUrl, key: '', clearKey: false, models: e.models.join(', '), hasKey: e.hasKey, format: e.format ?? 'anthropic', tools: e.tools ?? 'lean' });
   };
 
   const form = draft ? (
@@ -121,6 +128,10 @@ export function LocalModelsSettings() {
         <span>Models</span>
         <input className={s.text} aria-label="Models" value={draft.models} spellCheck={false} placeholder="Empty: the ones it lists" onChange={(ev) => setDraft({ ...draft, models: ev.target.value })} />
       </label>
+      <div className={s.endpointField}>
+        <span>Tools</span>
+        <Segmented size="small" label="Tools" value={draft.tools} options={TOOLS} onChange={(tools) => setDraft({ ...draft, tools })} />
+      </div>
       {error ? <div className={s.endpointError}>{error}</div> : null}
       <div className={s.endpointBar}>
         <Button size="small" variant="quiet" onClick={() => setDraft(undefined)}>
@@ -158,7 +169,7 @@ export function LocalModelsSettings() {
           const status = statusOf(e);
           if (draft?.id === e.id && !e.builtIn) return <div key={e.id}>{form}</div>;
           return (
-            <Row key={e.id} label={e.builtIn ? `Ollama on ${thisComputer()}` : e.label} detail={e.builtIn && !e.reachable ? 'Install it from ollama.com, start it with OLLAMA_CONTEXT_LENGTH=32768 ollama serve, and pull a model (ollama pull qwen3-coder).' : `${e.baseUrl}${e.format === 'openai' ? ' · OpenAI format' : ''}${e.hasKey ? ' · key saved' : ''} · ${status.words}`}>
+            <Row key={e.id} label={e.builtIn ? `Ollama on ${thisComputer()}` : e.label} detail={e.builtIn && !e.reachable ? 'Install it from ollama.com, start it with OLLAMA_CONTEXT_LENGTH=32768 ollama serve, and pull a model (ollama pull qwen3-coder).' : `${e.baseUrl}${e.format === 'openai' ? ' · OpenAI format' : ''}${e.tools === 'full' ? ' · full tools' : ''}${e.hasKey ? ' · key saved' : ''} · ${status.words}`}>
               <Dot tone={status.tone} />
               <Button size="small" variant="quiet" disabled={busy} onClick={() => edit(e)}>
                 {e.builtIn ? 'Set Up…' : 'Edit…'}

@@ -138,7 +138,7 @@ export const claudeColor = (owner: string | undefined): string | undefined => (o
  * their agent gets its runtime's mark (Claude Code, Codex, a local model), tinted the same.
  * `agent`: the agent (or its runtime id); `claude`: an agent whose runtime isn't known (Claude's mark).
  */
-export function Avatar({ name, id, claude, agent, size = 22, picture: given }: { name: string; id: string; claude?: boolean; agent?: Pick<AgentRef, 'runtime'> | string | undefined; size?: number; picture?: string | undefined }) {
+export function Avatar({ name, id, claude, agent, mark, size = 22, picture: given }: { name: string; id: string; claude?: boolean; agent?: (Pick<AgentRef, 'runtime'> & { readonly model?: string | undefined }) | string | undefined; mark?: IconName | undefined; size?: number; picture?: string | undefined }) {
   const isAgent = Boolean(claude) || agent !== undefined;
   // `picture`: handed over already (a window without the app's store, like the sharer's overlay).
   const fetched = useAvatarUrl(id, isAgent || given !== undefined);
@@ -151,7 +151,7 @@ export function Avatar({ name, id, claude, agent, size = 22, picture: given }: {
       style={{ width: size, height: size, fontSize: size * 0.46, ...(isAgent ? (tint ? { background: `color-mix(in srgb, ${tint} 20%, transparent)`, color: tint } : {}) : { background: personColor(id) }) }}
       aria-hidden="true"
     >
-      {isAgent ? <Icon name={typeof agent === 'string' ? runtimeMark(agent) : agentMark(agent)} size={size * 0.6} /> : (name[0] ?? '?').toUpperCase()}
+      {isAgent ? <Icon name={mark ?? (typeof agent === 'string' ? runtimeMark(agent) : agentMark(agent))} size={size * 0.6} /> : (name[0] ?? '?').toUpperCase()}
     </span>
   );
 }
@@ -187,3 +187,6 @@ export function Working() {
     </span>
   );
 }
+
+/** A button that shows but is not available here (aria-disabled keeps its tooltip): greyed out. */
+export const greyed: string = s.greyed ?? "";

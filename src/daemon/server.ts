@@ -17,6 +17,10 @@ import { actionForMachine, stateForMachine } from '../machines/private-state.js'
 import type { DomainState } from '../core/store.js';
 import { runAsAsker } from '../core/client-context.js';
 import type { AskedBy } from '../shared/asked-by.js';
+import { memberPolicyOf } from '../factory/host.js';
+import { actionForMember, stateForMember } from '../factory/access.js';
+import { MEMBER_REFUSED } from '../factory/member-coverage.js';
+import { LOCK_REFUSED, isLockMethod } from '../shared/factory.js';
 
 export interface DaemonServerOptions {
   readonly session: Session;
@@ -105,7 +109,29 @@ export class DaemonServer {
 
   private stateFor(client: ConnectedClient): DomainState {
     const state = this.session.store.getState();
-    return client.kind === 'machine' ? stateForMachine(state) : state;
+    if (client.kind !== 'machine') return state;
+    const peer = memberOf(client);
+    // A factory's member (BLG-1523): without other members' private items.
+    return peer === undefined ? stateForMachine(state) : stateForMember(stateForMachine(state), this.hiddenFrom(peer));
+  }
+
+  private hiddenFrom(peer: string): ReadonlySet<string> {
+    return memberPolicyOf(this.session)?.hidden(peer) ?? new Set();
+  }
+
+  /** An action to the machine screens: a member's without others' private items (a fresh snapshot in its place when it named one). */
+  private sendToMachines(action: Parameters<typeof actionForMachine>[0]): void {
+    const forMachine = actionForMachine(action);
+    for (const c of this.clients.list()) {
+      if (c.kind !== 'machine') continue;
+      const peer = memberOf(c);
+      if (peer === undefined) {
+        this.clients.send({ t: 'action', seq: this.seq, action: forMachine }, c.id);
+        continue;
+      }
+      const theirs = actionForMember(forMachine, this.hiddenFrom(peer));
+      this.clients.send(theirs ? { t: 'action', seq: this.seq, action: theirs } : { t: 'snapshot', snapshot: this.stateFor(c), seq: this.seq }, c.id);
+    }
   }
 
   async listen(): Promise<number> {
@@ -131,7 +157,7 @@ export class DaemonServer {
       this.session.store.onAction((action) => {
         this.seq++;
         this.clients.send({ t: 'action', seq: this.seq, action }, (kind) => kind !== 'machine');
-        if (this.clients.some('machine')) this.clients.send({ t: 'action', seq: this.seq, action: actionForMachine(action) }, (kind) => kind === 'machine');
+        if (this.clients.some('machine')) this.sendToMachines(action);
       }),
       this.session.intents.subscribe((intent, target) => {
         // Caused by one screen: only it hears. Otherwise everyone does.
@@ -314,7 +340,7 @@ export class DaemonServer {
         case 'hello':
           return;
         case 'ping':
-          return send({ t: 'pong' });
+          return send(frame.id ? { t: 'pong', id: frame.id } : { t: 'pong' });
         case 'resync':
           return send({ t: 'snapshot', snapshot: this.stateFor(me), seq: this.seq });
         case 'attention':
@@ -456,11 +482,20 @@ export class DaemonServer {
   }
 
   private async call(client: ConnectedClient, id: string, method: string, raw: readonly unknown[]): Promise<DaemonFrame> {
+    // The device lock (BLG-1581): no method about it is callable by anyone, ever.
+    if (isLockMethod(method)) return { t: 'result', id, ok: false, error: LOCK_REFUSED };
     if (!mayCall(client.kind, method)) return { t: 'result', id, ok: false, error: 'External agents are managed from the Beluga app or `beluga mcp` on the computer Beluga runs on' };
     // A browser's session can't mint, revoke or move browser sessions: a stolen cookie can't outlive its revoke.
     if (client.kind === 'web' && WEB_ADMIN.has(method)) return { t: 'result', id, ok: false, error: 'Browsers are let in and revoked from the Beluga app or `beluga web` on the computer Beluga runs on' };
     // Your app driving this computer: what src/machines/coverage.ts refuses it (BLG-776).
     if (client.kind === 'machine' && machineRefuses(method)) return { t: 'result', id, ok: false, error: MACHINE_REFUSED };
+    // A factory's member (BLG-1523): what they may do there, and on whose items.
+    const peer = memberOf(client);
+    if (peer !== undefined) {
+      const policy = memberPolicyOf(this.session);
+      const refused = policy ? policy.refuses(peer, method, Array.isArray(raw) ? raw : []) : MEMBER_REFUSED;
+      if (refused) return { t: 'result', id, ok: false, error: refused };
+    }
     // Work it starts remembers which device asked, from the link's certificate only (BLG-1340).
     const asker = client.kind === 'machine' ? client.device : undefined;
     return { t: 'result', id, ...(await runAsAsker(asker, () => dispatchCall(this.session, client.id, method, raw))) };
@@ -472,6 +507,9 @@ export class DaemonServer {
     return a.length === b.length && timingSafeEqual(a, b);
   }
 }
+
+/** A factory member's peer id, for a screen one of their apps drives here (BLG-1523). */
+const memberOf = (client: { readonly kind: string; readonly device?: AskedBy }): string | undefined => (client.kind === 'machine' && client.device?.kind === 'member' ? client.device.id : undefined);
 
 /**
  * A computer's link (a framed Noise stream) as the parts of a `ws` WebSocket the door uses, so

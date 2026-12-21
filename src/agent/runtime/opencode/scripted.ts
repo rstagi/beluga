@@ -14,7 +14,9 @@ import { type OpenCodeConnect, type OpenCodeConnection, acpHandshake } from './c
  * `echo P`; `ask…` too (every command asks; declined: `denied: P`); `wait…` works until cancelled;
  * `read <file>` reads a file (its path only in the update, as OpenCode's read sends it); `board`
  * calls one of Beluga's tools (beluga_board_task_get);
- * `/compact` summarises; `limit` and `retry` hit a provider error that OpenCode keeps retrying. Sessions outlive a connection, as OpenCode keeps them.
+ * `/compact` summarises; `limit` and `retry` hit a provider error that OpenCode keeps retrying;
+ * `background` starts a job that reports back after Beluga has looked at the session once (session/list),
+ * in a turn OpenCode starts by itself and doesn't stream. Sessions outlive a connection, as OpenCode keeps them.
  */
 export class ScriptedOpenCode {
   /** `stepMs`: a pause before each step ends, so a screen sees it run (the demo); none in tests. */
@@ -65,6 +67,11 @@ export class ScriptedOpenCode {
     /** The running prompt: how to cancel it. */
     let running: { sessionId: string; cancel: () => void } | undefined;
     let used = 12_000;
+    /** Each session's last change (session/list), and its background job: how often Beluga looked since it started. */
+    const updated = new Map<string, string>();
+    const jobs = new Map<string, number>();
+    let tick = 0;
+    const touch = (sid: string): void => void updated.set(sid, new Date(Date.UTC(2026, 0, 1) + ++tick).toISOString());
     // Agents its config adds (Beluga's side-call agent) are modes too, as OpenCode lists its primary agents.
     const config = JSON.parse(env?.OPENCODE_CONFIG_CONTENT ?? '{}') as { agent?: Record<string, { mode?: string }> };
     const modes = Object.entries(config.agent ?? {}).filter(([, a]) => a.mode === 'primary').map(([name]) => ({ value: name, name }));
@@ -107,6 +114,7 @@ export class ScriptedOpenCode {
       for (const part of text.match(/.{1,6}/gs) ?? []) update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: part } });
     };
     const done = (sid: string, out: number): object => {
+      touch(sid);
       used += 400;
       update(sid, { sessionUpdate: 'usage_update', used, size: 200_000, cost: { amount: used / 1_000_000, currency: 'USD' } });
       return { stopReason: 'end_turn', usage: { inputTokens: 300, outputTokens: out, totalTokens: used, cachedReadTokens: 100 } };
@@ -157,6 +165,14 @@ export class ScriptedOpenCode {
         say(sid, ok ? `read: ${file}` : `denied: ${words}`);
         return done(sid, 8);
       }
+      if (/^background\b/.test(words)) {
+        const id = `call_${randomUUID().slice(0, 8)}`;
+        update(sid, { sessionUpdate: 'tool_call', toolCallId: id, title: 'execute', kind: 'other', status: 'pending', locations: [], rawInput: {} });
+        update(sid, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed', title: 'execute', content: [{ type: 'content', content: { type: 'text', text: 'Script job_1 started in the background.' } }], rawOutput: { metadata: { jobID: 'job_1' } } });
+        jobs.set(sid, 0);
+        say(sid, 'started job_1');
+        return done(sid, 4);
+      }
       if (/^board\b/.test(words)) {
         // One of Beluga's own tools (an MCP server's, named `<server>_<tool>`): it asks too.
         const id = `call_${randomUUID().slice(0, 8)}`;
@@ -197,6 +213,17 @@ export class ScriptedOpenCode {
           else if (params.configId === 'effort') c.effort = value;
           else if (params.configId === 'mode') c.mode = value;
           return { configOptions: optionsOf(sid) };
+        }
+        case 'session/list': {
+          // The job ends once Beluga has seen the session at rest, and OpenCode's own turn on its result moves it.
+          for (const [s, looks] of jobs) {
+            jobs.set(s, looks + 1);
+            if (looks >= 1) {
+              jobs.delete(s);
+              touch(s);
+            }
+          }
+          return { sessions: [...this.sessions].map((s) => ({ sessionId: s, cwd, updatedAt: updated.get(s) ?? '' })) };
         }
         case 'session/prompt':
           return prompt(sid, (params.prompt ?? []) as Array<{ type: string; text?: string }>);

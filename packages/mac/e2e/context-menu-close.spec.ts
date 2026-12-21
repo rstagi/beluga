@@ -57,8 +57,11 @@ test('right-clicking another row swaps the menu, it never stacks a second one', 
 
 test('after a right-click outside, a menu still closes', async ({ page }) => {
   await project(page, 'bob-api').click({ button: 'right' });
-  await pressWithoutPointerDown(page, 1000, 500, 2);
-  await pressWithoutPointerDown(page, 1000, 500, 0);
+  // Outside on the toolbar's title: once the menu is gone the press lands, and a row there would open its sheet.
+  const title = (await page.locator('main header').first().getByText('Overview', { exact: true }).boundingBox())!;
+  const outside = { x: title.x + title.width / 2, y: title.y + title.height / 2 };
+  await pressWithoutPointerDown(page, outside.x, outside.y, 2);
+  await pressWithoutPointerDown(page, outside.x, outside.y, 0);
   await expect(menus(page)).toHaveCount(0);
   // And right-clicking the project again opens one menu, as before.
   await project(page, 'bob-api').click({ button: 'right' });

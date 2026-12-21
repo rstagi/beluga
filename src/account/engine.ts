@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync, s
 import path from 'node:path';
 import type { SwappableIdentity } from '../core/identity.js';
 import { DeviceRoster } from '../companion/protocol.js';
-import { CARRIED_SETTINGS, IDENTITY_FILE, NETWORK_DIRS, NETWORK_FILES } from '../machines/always-on-bundle.js';
+import { CARRIED_SETTINGS, IDENTITY_FILE, NETWORK_DIRS, NETWORK_FILES } from '../machines/network-files.js';
 import { generateIdentity, type Identity, identityFromPem, saveIdentity } from '../net/crypto.js';
 import { readJson } from '../net/mesh/files.js';
 import type { AccountStatus, SignedIn } from './views.js';
@@ -14,7 +14,7 @@ import { accountInPlace, forgetAccount, importParked, isParked, listAccounts, ma
 
 /**
  * Signing out, in and switching while Beluga runs (BLG-1345). The daemon's parts that are you on
- * the network (the friends network, the companion host with Machines, FriendsLink and the lease,
+ * the network (the friends network, the companion host with Machines,
  * calls) stop, the account's files are parked (store.ts) or restored, the identity is swapped
  * (core/identity.ts), and the parts start again: no restart. Everything else is the device's and goes
  * on: projects, worktrees, runs, the board.
@@ -29,8 +29,8 @@ export interface AccountHooks {
   readonly you: SwappableIdentity;
   /** Stop everything that is you on the network (it may already be stopped). */
   readonly stopAccount: () => Promise<void>;
-  /** Start it again with the identity now in place. */
-  readonly startAccount: () => Promise<void>;
+  /** Start it again with the identity now in place (`network: false`: only what pairs this device, BLG-1402). */
+  readonly startAccount: (opts?: { readonly network?: boolean }) => Promise<void>;
   /** Who you are, for the list and the file's header. */
   readonly name?: () => string | undefined;
   /** The account changed: screens read account.status again. */
@@ -59,6 +59,7 @@ export interface AccountService {
   switchTo(peerId: string): Promise<SignedIn>;
   forget(peerId: string): AccountStatus;
   startNew(): Promise<AccountStatus>;
+  startToJoin(): Promise<AccountStatus>;
 }
 
 /** An account file is a few MB in practice; the file's own caps stop the rest. */
@@ -214,6 +215,23 @@ export class AccountEngine implements AccountService {
   }
 
   /** A new account on this device, signed out: a new identity, nothing else of anyone's. */
+  /**
+   * Signed out, I Already Use Beluga (BLG-1402): this device gets an identity only so it can pair. It is
+   * never listed as an account and never goes online as someone: joining your devices makes it yours.
+   */
+  startToJoin(): Promise<AccountStatus> {
+    return this.queue(async () => {
+      const { home, you } = this.hooks;
+      if (accountInPlace(home)) return this.status();
+      const fresh = generateIdentity();
+      saveIdentity(entryPath(home, IDENTITY_FILE), fresh);
+      you.swap(fresh);
+      await this.hooks.startAccount({ network: false }).catch((err: unknown) => this.hooks.log?.(`account: couldn't get ready to join your devices: ${words(err)}`));
+      this.hooks.onChange?.();
+      return this.status();
+    });
+  }
+
   startNew(): Promise<AccountStatus> {
     return this.queue(async () => {
       const { home, you } = this.hooks;

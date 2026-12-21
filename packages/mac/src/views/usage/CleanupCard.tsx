@@ -57,7 +57,7 @@ function CleanupAlert({ items, state, onConfirm, onCancel }: { items: readonly C
         <>
           <p>
             {frees ? <>This frees about <strong>{formatBytes(frees)}</strong>. </> : null}
-            {items.some((c) => c.ws) ? 'Branches and conversations are kept, so a worktree can be restored from Overview any time.' : 'Their branches are kept, so nothing committed is lost.'}
+            {items.some((c) => c.ws) ? 'Their work and conversations are kept, so a worktree can be restored from Overview any time.' : 'Their branches are kept, so nothing committed is lost.'}
           </p>
           <p>Nothing with uncommitted changes is touched.</p>
         </>

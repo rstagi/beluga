@@ -1,6 +1,6 @@
 // Relative paths (not @beluga/…) so the unit tests at the repo root can load this model too.
 import type { LogItem } from '../../../../src/core/store.js';
-import { type TaskRunMark, oldTaskRunNotice } from '../../../../src/shared/task-run-notice.js';
+import { TASK_RUN_ID, type TaskRunMark, oldTaskRunNotice } from '../../../../src/shared/task-run-notice.js';
 
 /**
  * A task-run notice in the chat (BLG-1258): Beluga's line, with its mark; or a line saved before
@@ -12,7 +12,7 @@ export function taskRunNoticeOf(item: LogItem, selfId: string): TaskRunMark | un
 }
 
 /** The id of the notice line Session.noticeToOwnClaude posts for a request (`task-run-<requestId>`). */
-const NOTICE_ID = 'task-run-';
+const NOTICE_ID = TASK_RUN_ID;
 
 /**
  * Which notice each of your agent's turns answers, by its request id: Beluga's line names it in

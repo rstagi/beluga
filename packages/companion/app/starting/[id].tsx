@@ -22,7 +22,7 @@ import { color } from '../../lib/theme';
 const KIND: Record<StartKind, { Icon: typeof GitBranch; tone: Tone; title: string; doing: (w: ComputerWords) => string }> = {
   worktree: { Icon: GitBranch, tone: 'mint', title: 'New worktree', doing: (w) => `Making the worktree on ${w.your}` },
   plan: { Icon: Workflow, tone: 'butter', title: 'Advanced plan', doing: (w) => `${w.Your} is setting up the plan` },
-  question: { Icon: MessageCircleQuestion, tone: 'sky', title: 'Question', doing: (w) => `Opening the conversation on ${w.your}` },
+  question: { Icon: MessageCircleQuestion, tone: 'sky', title: 'Chat', doing: (w) => `Opening the chat on ${w.your}` },
   friend: { Icon: Sparkles, tone: 'lavender', title: 'Ask a friend', doing: () => 'Sending it to their agent' },
 };
 
@@ -50,6 +50,9 @@ export default function Starting() {
 
   const k = KIND[s?.start?.kind ?? 'question'];
   const waiting = s?.state === 'waiting';
+  // Left in your Mac's outbox for a computer that's away (BLG-1432).
+  const away = s?.on ? (store.computerName(s.on) ?? 'your computer') : undefined;
+  const parked = waiting && s?.parked !== undefined;
   return (
     <Screen>
       <Header back eyebrow={s?.start?.project ?? s?.start?.label} title={s?.start?.plan ? `${k.title} · plan first` : k.title} lead={s?.start?.project ? <ProjectMark name={s.start.project} icon={s.start.icon} size={30} /> : <IconBadge Icon={k.Icon} tone={k.tone} size={30} />} />
@@ -69,15 +72,15 @@ export default function Starting() {
                 <View style={{ flex: 1, gap: 4 }}>
                   <Breathe on={!waiting}>
                     <T v="callout" c={color.text} style={{ fontWeight: '600' }}>
-                      {waiting ? `Waiting for ${w.your}` : k.doing(w)}
+                      {parked ? `Waiting for ${away}` : waiting ? `Waiting for ${w.your}` : k.doing(w)}
                     </T>
                   </Breathe>
-                  <T v="caption">{waiting ? `It goes as soon as ${w.your} answers.` : 'This becomes the conversation in a moment.'}</T>
+                  <T v="caption">{parked ? `${w.Your} sends it when ${away} is back. Home lists it under Waiting to send.` : waiting ? `It goes as soon as ${w.your} answers.` : 'This becomes the conversation in a moment.'}</T>
                 </View>
                 {waiting ? null : <TypingDots tone={k.tone} />}
               </Card>
             </Animated.View>
-            {waiting ? <Button label="Don't send it" quiet onPress={() => (sends.remove(s.id), router.back())} /> : null}
+            {waiting ? <Button label="Don't send it" quiet onPress={() => (parked ? void sends.unpark(s.id).catch((e: Error) => store.toast({ text: e.message, tone: 'error' })) : sends.remove(s.id), router.back())} /> : null}
           </>
         ) : (
           <T v="callout" style={{ textAlign: 'center', marginTop: 40 }}>

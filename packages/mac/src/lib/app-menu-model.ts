@@ -22,7 +22,7 @@ const row = (id: string, label: string, separate?: boolean): AppMenuRow => (sepa
 
 const FILE: readonly AppMenuRow[] = [
   row('new-chat', 'New Chat'),
-  row('new-worktree', 'New Worktree…'),
+  row('new-worktree', 'New Worktree (No Chat)…'),
   row('add-project', 'Add Project…'),
   row('share-folder', 'Share a Folder…', true),
   row('invite', 'Invite…'),
@@ -37,6 +37,11 @@ const VIEW: readonly AppMenuRow[] = [
   row('toggle-sidebar', 'Toggle Sidebar'),
   row('toggle-inspector', 'Toggle Panel'),
   row('toggle-dock', 'Toggle Terminal'),
+  row('split-open', 'Open Chat Beside…', true),
+  row('split-next', 'Next Pane'),
+  row('split-prev', 'Previous Pane'),
+  row('split-close', 'Close Pane'),
+  row('split-full', 'Full Screen Chats'),
   { label: 'Appearance', separate: true, submenu: APPEARANCE },
   row('zoom-in', 'Bigger Text'),
   row('zoom-out', 'Smaller Text'),

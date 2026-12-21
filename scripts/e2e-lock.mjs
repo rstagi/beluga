@@ -173,6 +173,7 @@ export async function waitForLock(run, { file = lockFile(), onStale, log = conso
 
 /** Every process: pid, parent and group (one `ps`). */
 export function processTable() {
+  if (process.platform === 'win32') return []; // no ps there (Git Bash's ps takes none of these options)
   try {
     return execFileSync('ps', ['-axo', 'pid=,ppid=,pgid='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
       .split('\n')
@@ -206,6 +207,7 @@ export function groupsUnder(root, table) {
 
 /** Processes whose environment carries `KEY=value` (ps -E: only the user's own processes). */
 export function processesTagged(key, value) {
+  if (process.platform === 'win32') return []; // no ps there (Git Bash's ps takes none of these options)
   const needle = ` ${key}=${value}`;
   try {
     return execFileSync('ps', ['-axwwE', '-o', 'pid=,pgid=,command='], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
@@ -222,6 +224,12 @@ export function processesTagged(key, value) {
 /** Who listens on a TCP port (pids). */
 export function listeners(port) {
   try {
+    if (process.platform === 'win32') {
+      // No lsof: netstat's "TCP 127.0.0.1:14321 0.0.0.0:0 LISTENING 1234" rows, IPv6 too ("[::1]:14321 [::]:0":
+      // vite's localhost is ::1 there). A listener's far end is 0.0.0.0:0 or [::]:0; the state's name is translated.
+      const rows = execFileSync('netstat', ['-ano'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n');
+      return [...new Set(rows.map((l) => l.trim().split(/\s+/)).filter((c) => c[0] === 'TCP' && /^(0\.0\.0\.0|\[::\]):0$/.test(c[2] ?? '') && c[1]?.endsWith(`:${port}`)).map((c) => Number(c[4])))].filter((n) => n > 0);
+    }
     return execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
       .split('\n')
       .map(Number)
@@ -231,9 +239,14 @@ export function listeners(port) {
   }
 }
 
-/** A command line, for saying who holds a port ("node …/vite --port 14321"). */
-function commandOf(pid) {
+/** A command line, for saying who holds a port ("node …/vite --port 14321"), or whether a pid is still a daemon. */
+export function commandOf(pid) {
   try {
+    if (process.platform === 'win32') {
+      // No ps: Windows keeps a process's command line in WMI.
+      const ask = `(Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}').CommandLine`;
+      return execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ask], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim().slice(0, 160);
+    }
     return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().slice(0, 160);
   } catch {
     return '';
@@ -277,6 +290,7 @@ export async function stopGroups({ groups = [], pids = [] }, { graceMs = 3000 } 
 
 /** Every process with its command line and (ps -E) environment: yours only. */
 function psEnv() {
+  if (process.platform === 'win32') return []; // no ps there (Git Bash's ps takes none of these options)
   try {
     return execFileSync('ps', ['-axwwE', '-o', 'pid=,pgid=,command='], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
       .split('\n')
@@ -341,6 +355,7 @@ export function cpuSeconds(time) {
 
 /** Every process: pid, parent, CPU seconds used so far, memory (bytes) and its program's name. */
 function usageTable() {
+  if (process.platform === 'win32') return []; // no ps there (Git Bash's ps takes none of these options)
   try {
     return execFileSync('ps', ['-axo', 'pid=,ppid=,time=,rss=,comm='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
       .split('\n')
@@ -417,7 +432,18 @@ let current;
 function runOnce(cmd, args, env, run, meter) {
   return new Promise((resolve) => {
     // At a lower priority (it and all it starts: vite, the browsers, the demo daemons): the Mac stays yours.
-    const child = spawn('nice', ['-n', '10', cmd, ...args], { stdio: 'inherit', env, detached: true });
+    // Windows has no nice and no process groups (detached would open a console window): the command runs
+    // through the shell (playwright is a .cmd there), and the class below normal is handed down to what it starts.
+    const child = process.platform === 'win32'
+      ? spawn([cmd, ...args].map((a) => (/[\s"&|<>^]/.test(a) ? `"${a.replaceAll('"', '\\"')}"` : a)).join(' '), { stdio: 'inherit', env, shell: true, windowsHide: true })
+      : spawn('nice', ['-n', '10', cmd, ...args], { stdio: 'inherit', env, detached: true });
+    if (process.platform === 'win32') {
+      try {
+        os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+      } catch {
+        // Not allowed: it runs at normal priority.
+      }
+    }
     current = child;
     run.groups = [child.pid];
     let peak = loadPerCore();
@@ -472,11 +498,19 @@ async function main(argv) {
     KLAUD_E2E_RUN: run.id,
   };
 
+  let runTmp;
+  /** Never fails the run: Windows may hold a folder for a moment after its process ended, and the next run clears it again. */
+  const clearRunTmp = () => {
+    try {
+      if (runTmp) rmSync(runTmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch {}
+  };
   let ending = false;
   const finish = async (code) => {
     if (ending) return;
     ending = true;
     await stopRun(run);
+    clearRunTmp();
     releaseLock(run.pid);
     process.exit(code);
   };
@@ -509,6 +543,15 @@ async function main(argv) {
     process.exit(1);
   }
   console.log(`e2e for ${run.name} on port ${port} (demo home ${run.home})`);
+  // On Windows the run gets a temp folder of its own (B2-112): what its specs, playwright and the browser
+  // make there goes when the run ends, and what a killed run left goes now. Nothing there is ever cleaned by the system.
+  // shortcut: Windows only, where the leak filled a drive; other systems clean their temp folder (untested there: socket paths are short).
+  if (process.platform === 'win32') {
+    runTmp = path.join(path.dirname(homes.home), 'tmp');
+    clearRunTmp();
+    mkdirSync(runTmp, { recursive: true });
+    Object.assign(env, { TEMP: runTmp, TMP: runTmp, TMPDIR: runTmp });
+  }
   const busy = portProblem(port);
   if (busy) {
     console.error(`The e2e can't start: ${busy}`);

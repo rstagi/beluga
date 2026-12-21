@@ -5,6 +5,7 @@ import { needSentinel } from '../core/sentinel/registry.js';
 import { revealInFinder, systemOpen } from '../core/os-open.js';
 import { DOCUMENT_TO_PHONE } from '../companion/protocol.js';
 import type { Session } from '../core/session.js';
+import { keepRunsWith } from '../factory/host.js';
 import type { Args, Method } from './api.js';
 
 /** What each `sentinel.*` method does (see sentinel-api.ts): you act as yourself. */
@@ -13,7 +14,12 @@ type SentinelMethod = Extract<Method, `sentinel.${string}`>;
 type SentinelHandlers = { readonly [M in SentinelMethod]: (s: Session, ...args: Args<M>) => unknown };
 
 export const SENTINEL_HANDLERS = {
-  'sentinel.create': (s, draft) => needSentinel(s).create(draft),
+  // On a factory, what its runs run with is kept by its id (BLG-1572).
+  'sentinel.create': (s, draft, runsWith) => {
+    const made = needSentinel(s).create(draft);
+    keepRunsWith(s, `sentinel:${made.id}`, runsWith);
+    return made;
+  },
   'sentinel.update': (s, id, patch) => needSentinel(s).update(id, patch),
   'sentinel.remove': (s, id) => needSentinel(s).remove(id),
   'sentinel.runDelete': (s, id, what) => needSentinel(s).runDelete(id, what),

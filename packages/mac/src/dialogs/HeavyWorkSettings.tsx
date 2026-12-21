@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { HEAVY_RUNS_MAX, HEAVY_WORKERS_MAX, HEAVY_WORK_DEFAULT, type HeavyMode, type HeavyStatus, type HeavyWork, heavyBudgetLine } from '@beluga/shared/heavy-work.js';
-import { Segmented } from '../components/ui.js';
-import { useApi, useApp, useBeluga } from '../lib/beluga.js';
+import { HEAVY_RUNS_MAX, HEAVY_WORKERS_MAX, HEAVY_WORK_DEFAULT, type HeavyMode, type HeavyStatus, type HeavyWork, heavyBudgetLine, heavyFor, heavyTitle, withWaiting, heavyWhere } from '@beluga/shared/heavy-work.js';
+import { Icon } from '../components/Icon.js';
+import { Button, Segmented, cx } from '../components/ui.js';
+import { HEAVY_ICON } from '../chat/HeavyWait.js';
+import { toast, useApi, useApp, useBeluga } from '../lib/beluga.js';
 import { oneAtATime } from '../lib/one-at-a-time.js';
 import { computerWord, takeTurnsLabel, thisComputer } from '../lib/os-words.js';
-import { everyWhileShown } from '../lib/window-active.js';
+import { everyWhileShown, useClock } from '../lib/window-active.js';
 import { Group, Row } from './settings-controls.js';
+import h from './heavy-work.module.css';
 import s from './settings.module.css';
 
 const MODES: ReadonlyArray<{ value: HeavyMode; label: string; hint: string }> = [
@@ -16,12 +19,49 @@ const MODES: ReadonlyArray<{ value: HeavyMode; label: string; hint: string }> = 
   { value: 'off', label: 'Off', hint: 'No turns: every agent runs its tests at once' },
 ];
 
-/** "2 running now: beluga: npm test; ratel: pnpm build · 44% memory free". */
-function nowLine(status: HeavyStatus | undefined): string | undefined {
-  if (!status) return undefined;
-  const free = status.freeMemory !== undefined ? ` · ${status.freeMemory}% memory free` : '';
-  if (!status.running.length) return `Nothing heavy running now${free}.`;
-  return `${status.running.length} running now: ${status.running.map((r) => r.label).join('; ')}${free}.`;
+/** "Nothing heavy running now · 70% memory free". */
+function nowLine(status: HeavyStatus | undefined): string {
+  if (!status) return '…';
+  const free = status.freeMemory !== undefined ? `${status.freeMemory}% memory free` : '';
+  const counts = [status.running.length ? `${status.running.length} running` : '', status.waiting.length ? `${status.waiting.length} waiting` : ''].filter(Boolean).join(', ');
+  return [counts || 'Nothing heavy running now', free].filter(Boolean).join(' · ') + '.';
+}
+
+/** What runs and what waits, one plain row each (BLG-1427): "E2E tests · one-you.spec.ts · blg-1426-two-your-dev · 3 min", and Run now on a waiting one. */
+function NowList({ status, refresh }: { status: HeavyStatus; refresh: () => void }) {
+  const { client } = useBeluga();
+  const now = useClock(true);
+  const runNow = (id: string): void =>
+    void client.api.session
+      .heavyRunNow(id)
+      .then(refresh)
+      .catch((err: unknown) => toast(client, err instanceof Error ? err.message : String(err), 'error'));
+  if (!status.running.length && !status.waiting.length) return null;
+  return (
+    <ul className={h.list} aria-label="Tests and builds now">
+      {status.running.map((r, i) => (
+        <li key={r.id ?? `${r.label}-${i}`} className={h.item}>
+          <Icon name={HEAVY_ICON[r.what?.kind ?? 'check']} size={12} />
+          <span className={h.title}>{heavyTitle(r)}</span>
+          <span className={h.where}>{heavyWhere(r)}</span>
+          <span className={h.state}>{r.extra ? 'Running, past the limit' : 'Running'} · {heavyFor(r.since, now)}</span>
+        </li>
+      ))}
+      {status.waiting.map((w) => (
+        <li key={w.id} className={cx(h.item, h.waiting)}>
+          <Icon name="clock" size={12} />
+          <span className={h.title}>{heavyTitle(w)}</span>
+          <span className={h.where}>{heavyWhere(w)}</span>
+          <span className={h.state}>
+            {w.reason === 'memory' ? 'Waits: memory low' : 'Waits for a turn'} · {heavyFor(w.since, now)}
+          </span>
+          <Button size="small" icon="play" onClick={() => runNow(w.id)} title="Starts it now, past the limit">
+            Run now
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /** A slider saved when you let go. */
@@ -49,7 +89,7 @@ export function HeavyWorkSettings() {
   const { client } = useBeluga();
   const pref: HeavyWork = useApp((st) => st.prefs.heavyWork) ?? HEAVY_WORK_DEFAULT;
   const [status, setStatus] = useState<HeavyStatus | undefined>();
-  const refresh = useMemo(() => oneAtATime(() => client.call('session.heavyWork').then((v) => setStatus(v as HeavyStatus), () => undefined)), [client]);
+  const refresh = useMemo(() => oneAtATime(() => client.call('session.heavyWork').then((v) => setStatus(withWaiting(v as HeavyStatus)), () => undefined)), [client]);
   useEffect(() => {
     refresh();
     return everyWhileShown(refresh, 5_000);
@@ -71,7 +111,17 @@ export function HeavyWorkSettings() {
           </Row>
         </>
       ) : null}
-      {pref.mode !== 'off' ? <Row label="Now" detail={nowLine(status) ?? '…'} /> : null}
+      {pref.mode !== 'off' ? (
+        <Row
+          label="Now"
+          detail={
+            <>
+              {nowLine(status)}
+              {status ? <NowList status={status} refresh={refresh} /> : null}
+            </>
+          }
+        />
+      ) : null}
     </Group>
   );
 }

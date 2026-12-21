@@ -203,7 +203,7 @@ const BRANCH_TONE: Record<string, { tone: Tone; Icon: typeof Check }> = {
 };
 
 /** Each step's icon (Claude's steps get Claude's sparkle). */
-const STEP_ICON: Record<string, LucideIcon> = { merge_pr: GitMerge, merge_auto: Clock, cancel_auto: X, merge_admin: GitMerge, merge: GitMerge, update_branch: RefreshCw, mark_ready: Check, open_pr: GitPullRequest, pr: GitPullRequest, pr_draft: GitPullRequest, pr_original: GitPullRequest, pr_own: GitPullRequest, commit: GitCommitHorizontal, continue_after_merge: GitBranch, archive: ArchiveIcon, delete: Trash2, push: Upload, push_main: Upload, update_main: Download, rerun_checks: RefreshCw };
+const STEP_ICON: Record<string, LucideIcon> = { finish: Check, merge_pr: GitMerge, merge_auto: Clock, cancel_auto: X, merge_admin: GitMerge, merge: GitMerge, update_branch: RefreshCw, mark_ready: Check, open_pr: GitPullRequest, pr: GitPullRequest, pr_draft: GitPullRequest, pr_original: GitPullRequest, pr_own: GitPullRequest, commit: GitCommitHorizontal, checkin_pending: GitCommitHorizontal, continue_after_merge: GitBranch, archive: ArchiveIcon, delete: Trash2, push: Upload, push_main: Upload, plastic_review: GitPullRequest, update_main: Download, rerun_checks: RefreshCw };
 const iconOf = (s: BranchStepView): LucideIcon => (s.claude ? Sparkles : (STEP_ICON[s.id] ?? GitBranch));
 const toneOf = (s: BranchStepView): Tone => (s.danger ? 'rose' : s.claude ? 'peach' : s.id === 'archive' ? 'sky' : 'lavender');
 const bare = (label: string): string => label.replace(/…$/, '');
@@ -216,7 +216,7 @@ const bare = (label: string): string => label.replace(/…$/, '');
  * ••• doesn't repeat them. Steps Claude does, and the ones that can't be undone, ask first.
  * An older Mac (before 1.8) only says the next step, besides merging and resolving here.
  */
-export function BranchBand({ topic, branch, canMerge, onMerge }: { readonly topic: Topic; readonly branch: BranchView; readonly canMerge: boolean; readonly onMerge: () => void }) {
+export function BranchBand({ topic, branch, canMerge, onMerge, compact = false }: { readonly topic: Topic; readonly branch: BranchView; readonly canMerge: boolean; readonly onMerge: () => void; /** In the conversation's context line: the state and its next step only; the line is in its sheet. */ readonly compact?: boolean }) {
   const w = useComputerWords();
   const t = BRANCH_TONE[branch.tone] ?? BRANCH_TONE.muted!;
   const [more, setMore] = useState(false);
@@ -276,10 +276,10 @@ export function BranchBand({ topic, branch, canMerge, onMerge }: { readonly topi
     // No layout animation: on Android its snapshot drew as a black box, and a ghost of the old band under the chat.
     <Animated.View key={branch.kind} entering={FadeIn.duration(200)}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 }}>
-        <Press scaleTo={0.99} disabled={!all.length} onPress={() => setMore(true)} accessibilityLabel={`${branch.label}. ${line}`} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Press scaleTo={0.99} disabled={!all.length} onPress={() => setMore(true)} accessibilityLabel={`${branch.label}. ${line}`} style={compact ? { flexDirection: 'row', alignItems: 'center' } : { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Pill label={branch.pr ? `${branch.label} #${branch.pr.number}` : branch.label} tone={t.tone} Icon={t.Icon} style={{ height: 32, borderRadius: 16, paddingHorizontal: 12, flexShrink: 1 }} />
           {/* With a step beside it there's no room for the line: it's at the top of the ••• sheet. */}
-          {chip ? null : (
+          {chip || compact ? null : (
             <T v="caption" c={color.text3} numberOfLines={1} style={{ flex: 1 }}>
               {line}
             </T>
@@ -300,7 +300,7 @@ export function BranchBand({ topic, branch, canMerge, onMerge }: { readonly topi
           </Press>
         ) : null}
         {/* ••• always fits: the chip and the line give way to it. */}
-        {others.length ? (
+        {others.length && !compact ? (
           <View style={{ flexShrink: 0 }}>
             <More onPress={() => setMore(true)} label="Other steps" size={32} />
           </View>

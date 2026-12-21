@@ -57,7 +57,6 @@ test('the Info panel lists the chat’s schedule; Run Now runs it and the switch
   await shoot(page, '01-info');
 
   await row.getByRole('button', { name: 'Run Morning status now' }).click();
-  await expect(page.getByText('Morning status is running')).toBeVisible();
 
   await row.getByRole('switch').click();
   await expect(row.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
@@ -87,7 +86,6 @@ test('/schedule turns the box into a schedule: a banner says when, the When chip
   await page.getByRole('menuitem', { name: /In 3 hours/ }).click();
   await expect(composer(page).getByRole('status')).toContainText(/Sends this here (today|tomorrow) at \d+:\d\d/);
   await composer(page).getByRole('button', { name: 'Schedule', exact: true }).click();
-  await expect(page.getByText(/Scheduled: sends here/)).toBeVisible();
   await expect(box(page)).toHaveValue('');
   await expect(composer(page)).not.toHaveAttribute('data-mode', 'schedule');
   const row = inspector(page).locator('[data-schedule]').filter({ hasText: 'Check the build' });

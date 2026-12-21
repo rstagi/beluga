@@ -99,10 +99,10 @@ describe('decideTool in a main folder (ask-only)', () => {
     expect(decideTool('Bash', { command: 'cat .env' }, main)).toBe('deny');
   });
 
-  it('can still read, and offers continue_in_worktree', () => {
+  it('can still read, and offers work_in_project', () => {
     expect(decideTool('Read', { file_path: 'src/a.ts' }, main)).toBe('allow');
     expect(decideTool('Grep', { pattern: 'TODO' }, main)).toBe('allow');
-    expect(decideTool('mcp__beluga__continue_in_worktree', { task: 'x' }, main)).toBe('allow');
+    expect(decideTool('mcp__beluga__work_in_project', { task: 'x' }, main)).toBe('allow');
   });
 
   it('keeps fetched files out of the main folder', () => {
@@ -155,7 +155,7 @@ describe('the demo Claude in a main folder', () => {
     const moved: string[] = [];
     const answer = await createMockBackend(bridge, 0).run(input('Add a health check endpoint', async (t) => (moved.push(t), 'ok')));
     expect(moved).toEqual(['Add a health check endpoint']);
-    expect(answer).toMatch(/new worktree/);
+    expect(answer).toMatch(/worktree/);
   });
 });
 

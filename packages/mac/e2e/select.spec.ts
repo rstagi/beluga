@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from './fixtures.js';
-import { expectPicked, pick, popupMenu } from './helpers.js';
+import { expectPicked, pick, popupMenu, newWorktreeNoChat } from './helpers.js';
 
 /** Beluga's own pop-up buttons (components/Select.tsx) instead of the native <select>: the mouse, the keyboard and the search field. */
 
@@ -114,7 +114,7 @@ test('press on a pop-up, drag to an option and let go: it is picked', async ({ p
 test('a long list (branches) has a search field: type to filter, ↓ and Return pick, Esc clears then closes', async ({ page }) => {
   await addProject(page, manyBranches());
   await sidebar(page).getByRole('button', { name: 'pick-branches' }).first().hover();
-  await sidebar(page).getByRole('button', { name: 'New worktree in pick-branches', exact: true }).click();
+  await newWorktreeNoChat(page, 'pick-branches');
   const base = page.getByRole('combobox', { name: 'Based on' });
   await expectPicked(base, 'main');
 

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './fixtures.js';
+import { newWorktreeNoChat } from './helpers.js';
 
 /**
  * A worktree on Codex, the whole way (BLG-462): the demo's Codex is the real Codex runtime over a
@@ -27,7 +28,7 @@ test('start a worktree on Codex, run a task, approve a command, stop mid-turn, h
 
   // 1. A new worktree, on Codex (the picker's agent rail), with its first task.
   await sidebar(page).getByRole('button', { name: 'bob-api' }).first().hover();
-  await sidebar(page).getByRole('button', { name: 'New worktree in bob-api', exact: true }).click();
+  await newWorktreeNoChat(page, 'bob-api');
   await page.getByLabel('Worktree name').fill('e2e-codex');
   await chip(page).click();
   await page.getByRole('tab', { name: 'Codex' }).click();

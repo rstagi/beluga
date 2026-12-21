@@ -15,4 +15,5 @@ export const ACCOUNT_HANDLERS: AccountHandlers = {
   'account.switch': (s, peerId) => accountOf(s).switchTo(peerId),
   'account.forget': (s, peerId) => accountOf(s).forget(peerId),
   'account.startNew': (s) => accountOf(s).startNew(),
+  'account.startToJoin': (s) => accountOf(s).startToJoin(),
 };

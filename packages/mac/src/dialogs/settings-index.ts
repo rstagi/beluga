@@ -1,6 +1,7 @@
 import type { IconName } from '../components/Icon.js';
+import { EDITABLE_PROMPTS } from '@beluga/shared/editable-prompts.js';
 import { ASSISTANT_TITLE } from '../../../../src/shared/assistant.js';
-import { takeTurnsLabel, thisComputer, trayName, upFirst } from '../lib/os-words.js';
+import { takeTurnsLabel, thisComputer, trayName } from '../lib/os-words.js';
 import type { PaneInfo, SettingEntry, SettingsPane } from '../lib/settings-search.js';
 // Relative, not @beluga/ui: the root's tests and typecheck read this file too.
 import { HIDEABLE_BUTTONS } from '../../../../src/ui/settings-menus.js';
@@ -13,6 +14,7 @@ export const PANES: ReadonlyArray<PaneInfo<SettingsPane> & { icon: IconName; key
   { id: 'account', label: 'Account', icon: 'person', keywords: 'account file sign out sign in switch log out save backup passphrase identity' },
   { id: 'appearance', label: 'Appearance', icon: 'eye', keywords: 'look themes colors colours display' },
   { id: 'claude', label: 'Agent', icon: 'spark', keywords: 'claude codex model ai' },
+  { id: 'starters', label: 'Starter Prompts', icon: 'fileText', keywords: 'prompt prompts system prompt first message instructions rules every chat worktree project always send' },
   { id: 'traces', label: 'Traces', icon: 'pulse', keywords: 'observability opentelemetry otel otlp telemetry export monitoring tracing' },
   { id: 'notifications', label: 'Notifications', icon: 'bell', keywords: 'alerts sounds' },
   { id: 'workspaces', label: 'Workspaces', icon: 'branch', keywords: 'worktrees projects git' },
@@ -24,11 +26,13 @@ export const PANES: ReadonlyArray<PaneInfo<SettingsPane> & { icon: IconName; key
   { id: 'phone', label: 'Phone', icon: 'phone', keywords: 'android iphone mobile companion' },
   { id: 'external', label: 'External agents', icon: 'bot', keywords: 'mcp grokbot claude code codex pairing code token oauth remote' },
   { id: 'computers', label: 'Your Computers', icon: 'server', keywords: 'machines servers mac mini aws cloud ssh remote linux pair' },
+  { id: 'factory', label: 'Factory', icon: 'factory', keywords: 'device lock tailscale company domain firewall harden unlock' },
   { id: 'voice', label: 'Voice', icon: 'mic', keywords: 'dictation speech microphone talk transcribe' },
   { id: 'keyboard', label: 'Keyboard', icon: 'command', keywords: 'shortcuts keys hotkeys bindings' },
-  { id: 'advanced', label: 'Advanced', icon: 'wrench', keywords: 'web access browser' },
+  { id: 'advanced', label: 'Advanced', icon: 'wrench', keywords: 'web access browser claude code path' },
   { id: 'experimental', label: 'Experimental', icon: 'flask', keywords: 'labs beta early preview features try' },
   { id: 'about', label: 'About', icon: 'globe', keywords: 'version logs support' },
+  { id: 'slack', label: 'Slack', icon: 'slack', keywords: 'slack bot mention team workspace channel app' },
 ];
 
 type Entry = SettingEntry<SettingsPane>;
@@ -55,8 +59,10 @@ export const SETTINGS: readonly Entry[] = [
     ['Your name', 'What friends see in the room.', 'profile display name'],
     ['Your picture', 'Friends and people in your groups see it.', 'avatar photo profile image'],
     ['Language', 'The language of Beluga’s windows and menus. Beluga reloads to switch.', 'language locale chinese english translation 语言 中文 简体'],
+    ['Start Beluga when I sign in', 'Beluga starts without its window, so plans go on after a restart.', 'login startup autostart boot restart launch background'],
     ["Friends' requests for your agent", "For people you haven't picked a trust level for.", 'default policy trust sharing allow private'],
   ]),
+  ...rows('general', 'Other AI apps', [['Import conversations', 'Bring in chats from Claude Code, Codex, Gemini CLI, claude.ai, ChatGPT and Gemini.', 'import bring in migrate move conversations sessions history chatgpt openai codex gemini google takeout claude.ai export']]),
   group('general', 'Updates', 'Update automatically, check for updates.', 'update upgrade version new release'),
   ...rows('general', 'Updates', [
     ['Update automatically', 'Install new versions as they come.', 'auto update upgrade'],
@@ -70,6 +76,7 @@ export const SETTINGS: readonly Entry[] = [
   ...rows('general', 'Writing', [
     ['Send with', 'Return or Command-Return sends a message.', 'enter return send message newline new line keyboard'],
     ['Send during a turn', 'Queue waits for the turn to finish. Steer sends to the current turn.', 'queue steer enter return send message running busy interrupt default'],
+    ['Open files from the chat in', undefined, 'file viewer path click open default app editor external'],
     ['Show times next to messages', undefined, 'timestamps time clock'],
     ["The agent's steps once it answers", 'Fold them away, or keep them showing.', 'fold steps tools collapse expand show steps'],
   ]),
@@ -87,7 +94,15 @@ export const SETTINGS: readonly Entry[] = [
   ]),
   group('appearance', 'Light theme', 'The window’s colours by day.', 'theme day colors colours palette latte'),
   group('appearance', 'Dark theme', 'The window’s colours at night.', 'theme night colors colours palette oled black'),
-  ...rows('appearance', 'Low Power', [['Low Power mode', 'Beluga does less and shows less to save the battery.', 'battery energy save power performance slow']]),
+  ...rows('appearance', 'Low Power', [
+    ['Low Power mode', 'Beluga does less and shows less to save the battery.', 'battery energy save power performance slow'],
+    ['Stay awake while agents work', 'The display still turns off.', 'sleep awake caffeinate lid power idle'],
+  ]),
+  ...rows('appearance', 'Chats side by side', [
+    ['Project colour on headers', 'Each chat’s header takes a faint tint of its project’s colour.', 'split side by side panes header tint color colour project'],
+    ['Chats without the focus', 'As they are, a little greyed, or greyed.', 'split side by side panes dim grey gray greyed focus'],
+    ['Headers', 'Compact or roomy.', 'split side by side panes header compact roomy height'],
+  ]),
   ...rows('appearance', 'Layout', [
     ['Text size', 'Bigger and smaller text, everywhere.', 'font size zoom bigger smaller scale'],
     ['Density', 'Comfortable or compact.', 'compact comfortable spacing'],
@@ -162,10 +177,11 @@ export const SETTINGS: readonly Entry[] = [
     ['Show the Scratch tab', 'Watch that folder live in the right panel.', 'scratch tab panel'],
   ]),
   ...rows('claude', 'Chat plans', [['A chat can run its own plan', 'The chat writes and runs a plan in its Plan tab.', 'plan chat close earlier plans tab']]),
-  ...rows('claude', 'Pull requests and templates', [
-    ['Pull request instructions', 'How your agent writes pull requests.', 'pr prompt github'],
-    ['Templates', 'Ways to start a task.', 'task templates start'],
-  ]),
+  ...rows('claude', 'Prompts', EDITABLE_PROMPTS.map((p): [string, string, string] => [p.name, p.detail, `prompt prompts instructions system edit reset ${p.id.replaceAll('-', ' ')}`])),
+
+  // Starter Prompts (BLG-1510): a group per place; projects' are made from your projects.
+  group('starters', 'Everywhere', 'Prompts for every new chat and worktree, in every project.', 'starter prompt all projects global system prompt'),
+  group('starters', 'Chats', 'Prompts for new chats outside a project.', 'starter prompt chat'),
 
   // Traces: one row per tool, made from shared/trace-destinations.ts (Ratel first).
   ...TRACE_PROVIDERS.map((p): Entry => ({ pane: 'traces', label: p.name, keywords: `${p.by ?? ''} ${p.keywords ?? ''} opentelemetry otel traces observability`.trim() })),
@@ -175,6 +191,7 @@ export const SETTINGS: readonly Entry[] = [
     ['Desktop notifications', 'The bell in the toolbar lists everything either way.', 'alerts banners notify'],
     ['Show on-screen popups when something needs me', 'A card in the corner of the screen, on top of other apps.', 'popup pop-up overlay corner card'],
     ['See the pop-up', 'A pretend request in the corner of the screen.', 'preview popup test'],
+    ['Mute chats in Later', 'A chat put off with Remind Me Later stays quiet till its time, its agent’s asks too.', 'later snooze remind mute quiet defer'],
     ['Only when Beluga isn’t in front', 'Stay quiet while you’re using Beluga.', 'focus background away'],
   ]),
   ...rows('notifications', 'Sound', [
@@ -330,6 +347,26 @@ export const SETTINGS: readonly Entry[] = [
   group('external', 'Activity', 'What agents did, and who decided.', 'audit log activity'),
   ...rows('external', 'Activity', [['Show', 'All, allowed, asked or refused.', 'filter']]),
 
+  // Slack
+  ...rows('slack', 'Set up Slack', [
+    ['Create the Slack app', 'Slack opens with Beluga’s app filled in. One app per team.', 'slack app manifest create bot new'],
+    ['Paste its two tokens', 'The Bot User OAuth Token and the App-Level Token.', 'slack token xoxb xapp bot app level oauth connect'],
+  ]),
+  ...rows('slack', 'Join from Slack', [['Have a Connect link from Slack?', 'Mention @Beluga in Slack: it sends you one.', 'slack connect link join teammate mention']]),
+  ...rows('slack', 'Connected', [
+    ['Slack workspace', 'Listening, standing by, or what went wrong.', 'slack team status listening standby disconnect'],
+    ['Mentions', 'On, or paused on all your computers for a while.', 'slack pause stop off disable temporarily resume mentions access'],
+    ['You in Slack', 'Linked from your first mention or direct message.', 'slack user me link dm'],
+  ]),
+  ...rows('slack', 'Where mentions go', [
+    ['Default project', 'For a mention that names no project.', 'slack channel project mention default'],
+    // Only while you're in a factory (BLG-1540): your computers, the factory, or ask each time.
+    ['Run mentions on', 'Where your mentions run: your computers or a factory you’re in.', 'slack mention run on factory server computer where'],
+  ]),
+  group('slack', 'Update the Slack app', 'The team’s app needs a newer manifest for reactions, images and files.', 'slack update manifest permissions scopes reinstall files reactions'),
+  group('slack', 'Recent mentions', 'The last mentions this Beluga took.', 'slack mentions history recent'),
+  group('slack', 'Connect to Slack?', 'Confirm a Connect link a teammate’s Beluga sent you.', 'slack connect confirm link teammate'),
+
   // Phone
   group('computers', 'Where new work runs', 'This computer, one of yours, or the least busy.', 'run new work machine best available'),
   ...rows('computers', 'Where new work runs', [
@@ -338,11 +375,20 @@ export const SETTINGS: readonly Entry[] = [
   ]),
   group('computers', 'Copied from another computer', 'A copy of Beluga stays offline as you until you choose.', 'copy copied migration assistant time machine restore backup this mac is me offline'),
   group('computers', 'When you quit Beluga', 'Keep running for your other devices and your phone, or stop fully.', 'keep running quit close background login service launchd reachable stay up'),
+  // Factory › Device Lock (BLG-1585): only in the app on a factory's own computer.
+  ...rows('factory', 'Device Lock', [
+    ['Device Lock', 'Lock this factory to your company’s Tailscale, at this device.', 'device lock tailscale company domain'],
+    ['Company domain', 'Members whose Tailscale login is at this domain get in.', 'domain company login'],
+    ['Tailscale here', 'Whether this device is on the tailnet, and as whom.', 'tailscale tailnet connected'],
+    ['Problem', 'Something the lock file on this device needs.', 'problem lock file'],
+    ['Not this screen', 'The lock changes only at the device’s own screen and keyboard.', 'remote desktop ssh screen'],
+    ['On this system', 'The command to run where the app has no administrator prompt.', 'sudo command terminal'],
+  ]),
   ...rows('computers', 'When you quit Beluga', [['Keep Running', 'On for a computer of yours; off stops Beluga fully when you quit.', 'quit background login service stop fully']]),
-  group('computers', 'You on the network', `${upFirst(thisComputer())}, or the computer that’s your Always On.`, 'always on identity network friends move stand in standing in mac mini server'),
   group('computers', 'Env files sent without asking', 'Projects whose .env files go to your computers.', 'env dotenv secrets ask again always'),
   ...rows('computers', 'Your settings', [['Your settings on every computer', 'They follow you by themselves; a conflict is said here.', 'sync settings conflicts same everywhere secrets keep in sync']]),
-  group('computers', 'Your computers', 'Add one over SSH or with a code; rename, icon, Update It, Forget.', 'add ssh link code fingerprint rename icon forget update health'),
+  group('computers', 'Your computers', 'Add one over SSH or with a code; rename, icon, Update It, Forget, Be Me While My Devices Sleep.', 'add ssh link code fingerprint rename icon forget update health friends network be me while my devices sleep server mac mini identity friends'),
+  ...rows('computers', 'Your computers', [['Keep the Same .env Files and Variables', 'Your Macs and PCs with the app keep .env files and your variables in step, with no ask.', 'env dotenv variables secrets sync same devices']]),
   group('phone', 'On the cable', 'A phone plugged into this computer.', 'usb cable adb plugged'),
   group('phone', 'Your phones', 'Paired phones, and Remove.', 'devices paired remove'),
   ...rows('phone', undefined, [
@@ -372,6 +418,7 @@ export const SETTINGS: readonly Entry[] = [
   ]),
 
   // Advanced
+  ...rows('advanced', 'Claude Code', [['Use Claude Code from PATH', 'Run the claude you installed instead of Beluga’s copy.', 'claude code path installed own binary download disk']]),
   ...rows('advanced', 'Web access', [
     ['Open Beluga in a browser', 'Use Beluga from a browser.', 'web browser remote access'],
     ['Reached from', 'This computer, your network, or anywhere.', 'local network tunnel internet'],
@@ -379,8 +426,8 @@ export const SETTINGS: readonly Entry[] = [
     ['Let a browser in', 'A link that works once, for 10 minutes.', 'link browser login'],
   ]),
   ...rows('claude', 'Agent threads', [
-    ['Let your agents start threads', 'Child chats, each with its own agent.', 'threads child sub-agent family orchestrate'],
-    ['When a chat in a main folder needs a change', 'Ask me offers a thread; Move takes the chat to a worktree.', 'thread offer move worktree main folder change'],
+    ['When a chat needs to change files', 'The chat gets a worktree of the project right away, or asks you first.', 'move worktree chat change files ask project'],
+    ['Let your agents start threads', 'Child chats, each with its own agent, for parallel work.', 'threads child sub-agent family orchestrate parallel'],
   ]),
 
   // Experimental: one group per experiment, its switch the row (made from shared/experiments.ts).

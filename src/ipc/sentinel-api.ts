@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MAX_RUN_AT_ONCE } from '../core/sentinel/model.js';
 import { SentinelDraftSchema, SentinelPatchSchema } from '../core/sentinel/schema.js';
+import { RunsWith } from '../shared/factory.js';
 
 /**
  * Sentinel in the API (see api.ts; docs/sentinel.md §4): the Mac app's Sentinel section, and the
@@ -12,7 +13,8 @@ const chat = z.string().regex(/^[a-z0-9]{1,24}$/);
 
 export const SENTINEL_API = {
   // A new sentinel (paused until you turn it on) → the sentinel.
-  'sentinel.create': { args: z.tuple([SentinelDraftSchema]) },
+  // runsWith: on a factory, what its runs run with (BLG-1572).
+  'sentinel.create': { args: z.tuple([SentinelDraftSchema, RunsWith.optional()]) },
   // Change its name, icon, project (null: Your Mac), trigger, steps, access, limits or where it notifies → the sentinel.
   'sentinel.update': { args: z.tuple([id, SentinelPatchSchema]) },
   // Delete it (its run stops; its runs' folders go with the next prune).

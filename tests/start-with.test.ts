@@ -193,14 +193,14 @@ describe('Continue in a new worktree with another agent (BLG-506)', () => {
     expect(t.asked[0]).toEqual({ prompt: 'Fix the login bug', channel: `ws:${moved.id}` });
   });
 
-  it('a chat in the main folder becomes a worktree run by Codex: fresh, handed the conversation', { timeout: 20_000 }, async () => {
+  it('a chat in the main folder gets a worktree run by Codex: fresh, handed the conversation', { timeout: 20_000 }, async () => {
     const t = await controllerSetup();
     const chat = (await t.ctl.newChat(t.projectId, 'login', undefined, { quiet: true }))!;
     t.ctl.place(`ws:${chat.id}`)!.onSession('claude-session');
     t.talk(`ws:${chat.id}`);
-    const moved = (await t.ctl.continueInWorktree(chat.id, async () => 'login-chat', { agent: CODEX }))!;
-    expect(moved.id).toBe(chat.id);
-    expect(t.manager.find(chat.id)).toMatchObject({ kind: 'worktree', agent: { runtime: 'codex' } });
+    const wt = (await t.ctl.continueInWorktree(chat.id, async () => 'login-chat', { agent: CODEX }))!;
+    expect(wt.chat).toBe(chat.id);
+    expect(t.manager.find(chat.id)).toMatchObject({ kind: 'chat', agent: { runtime: 'codex' } });
     await until(() => t.asked.length === 1);
     expect(t.asked[0]!.prompt).toContain('In src/login.ts');
   });

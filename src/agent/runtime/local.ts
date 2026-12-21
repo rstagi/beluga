@@ -3,11 +3,12 @@ import { CLAUDE_CAPABILITIES, claudeRuntime } from './claude/index.js';
 import { createClaudeBackend } from './claude/runner.js';
 import { askBtw } from './claude/btw.js';
 import { endpointClaudeHome, prepareEndpointHome, type EndpointHome } from './endpoint-home.js';
-import { type EndpointFormat, tokensPerSecond } from '../../shared/local-endpoints.js';
+import { type EndpointFormat, type EndpointTools, tokensPerSecond } from '../../shared/local-endpoints.js';
 import { type BridgeRoute, openaiBridge } from './openai-bridge.js';
 import type { AgentRuntime } from './types.js';
 import type { BtwRequest } from '../btw.js';
 import { THIS_COMPUTER } from '../../shared/assistant.js';
+import { leanRun } from '../lean-run.js';
 
 const GONE = `That local model isn't set up on ${THIS_COMPUTER} any more. Pick another in Settings › Local models.`;
 
@@ -19,6 +20,8 @@ export interface LocalTarget {
   readonly model: string;
   /** Unset: 'anthropic'. 'openai' runs through the translator (openai-bridge.ts). */
   readonly format?: EndpointFormat;
+  /** Unset: 'lean', the tools that make sense on a local model (agent/lean-run.ts). 'full': all of them. */
+  readonly tools?: EndpointTools;
 }
 
 /** Where Claude Code's requests actually go: the endpoint itself, or the translator in front of an OpenAI-format one. */
@@ -65,6 +68,11 @@ export function endpointEnv(t: LocalTarget, configDir: string = endpointClaudeHo
     // env may set it. On an endpoint, both are off: every tool goes up front, in `tools`.
     ENABLE_TOOL_SEARCH: 'false',
     CLAUDE_CODE_INLINE_TOOLS: 'false',
+    // No attribution block at the start of the system prompt (BLG-1628): its fingerprint comes from the
+    // conversation's first message, so it changed the prompt's first bytes from one conversation to the
+    // next, and an endpoint's prefix cache never matched (on a factory: every message re-read ~63K
+    // tokens, ~33 s). Only Anthropic's API reads the block. Claude Code's docs: env-vars, CLAUDE_CODE_ATTRIBUTION_HEADER.
+    CLAUDE_CODE_ATTRIBUTION_HEADER: '0',
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_TELEMETRY: '1',
     DISABLE_ERROR_REPORTING: '1',
@@ -94,13 +102,13 @@ export function localRuntime(resolve: (value: string | undefined) => LocalTarget
       return Object.assign(Object.create(claude) as AgentBackend, {
         run: async (input: AgentRunInput) => {
           const value = input.model ?? input.place?.agent?.model;
-          const target = resolve(value);
+          const target = input.localTarget ?? resolve(value);
           if (!target) throw new Error(GONE);
           return claude.run(onEndpoint(input, target, (v) => resolve(v), usageMeter(), prepareEndpointHome(), await wireFor(target)));
         },
         // Its terminal (BLG-534): Claude Code on the endpoint, as its runs are.
         terminal: async (input: AgentRunInput, sink: TerminalSink) => {
-          const target = resolve(input.model ?? input.place?.agent?.model);
+          const target = input.localTarget ?? resolve(input.model ?? input.place?.agent?.model);
           if (!target) throw new Error(GONE);
           return claude.terminal!(onEndpoint(input, target, (v) => resolve(v), usageMeter(), prepareEndpointHome(), await wireFor(target)), sink);
         },
@@ -160,7 +168,8 @@ export function onEndpoint(input: AgentRunInput, target: LocalTarget, resolve: (
     const { model: _m, ...rest } = withEvents;
     return next && next.baseUrl === target.baseUrl ? { ...rest, model: next.model } : rest;
   };
-  const { effort: _e, ...rest } = input;
+  // Lean unless the endpoint is set to Full tools (lean-run.ts).
+  const { effort: _e, ...rest } = target.tools === 'full' ? input : leanRun(input);
   return {
     ...rest,
     model: target.model,

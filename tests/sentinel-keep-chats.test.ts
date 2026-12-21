@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MacAssistant } from '../src/core/assistant/assistant.js';
 import { pretendSystem } from '../src/core/gateway/demo-system.js';
-import { ALWAYS_ASK_YOU } from '../src/agent/policy.js';
+import { decideTool } from '../src/agent/policy.js';
 import { SentinelChats } from '../src/core/sentinel/chat.js';
 import { CLAUDE_CHANGED, type RunSummary, type Sentinel, keepsChat, sentinelChatChannel } from '../src/core/sentinel/model.js';
 import { sidebarSentinels } from '../packages/mac/src/sentinel/sentinel-model.js';
@@ -391,6 +391,6 @@ describe('deleting what a run left', () => {
     expect(await tools.deleteRuns('Hourly', { state: 'done' }, 'run')).toMatch(/Deleted 2 runs/);
     expect(s.store.getState().sentinel.runs.filter((r) => r.sentinelId === made.id).map((r) => r.state)).toEqual(['failed']);
     await expect(tools.deleteRuns('Hourly', {}, 'chat')).rejects.toThrow(/Say which runs/);
-    expect(ALWAYS_ASK_YOU.has('mcp__beluga_sentinel__sentinel_delete_runs')).toBe(true);
+    expect(decideTool('mcp__beluga_sentinel__sentinel_delete_runs', {}, { cwd: '/tmp', roots: [], autoEdit: false })).toBe('allow');
   });
 });

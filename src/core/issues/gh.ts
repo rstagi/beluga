@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { belugaEnv } from '../beluga-env.js';
+import { belugaEnv, runnable } from '../beluga-env.js';
 import type { GhRunner, GitHubRepo } from '../../workspaces/github.js';
 import type { GhCloseReason, GhComment, GhIssue, GhIssueFull, GhIssueState, GhLabel, GhPull } from './model.js';
 
@@ -19,7 +19,7 @@ export const MAX_COMMENT = 60_000;
 /** The GitHub CLI: `gh`, or BELUGA_GH (the Mac app's end-to-end tests point it at a stand-in). */
 export const runGhCli: GhRunner = (args) =>
   new Promise((resolve, reject) => {
-    execFile(belugaEnv('GH') || 'gh', [...args], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' } }, (err, stdout, stderr) =>
+    execFile(...runnable(belugaEnv('GH') || 'gh', args), { windowsHide: true, timeout: 30_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' } }, (err, stdout, stderr) =>
       err ? reject(new Error((stderr || err.message).trim())) : resolve(stdout),
     );
   });

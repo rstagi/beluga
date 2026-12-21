@@ -36,20 +36,20 @@ export interface SystemPort {
 export const realSystem: SystemPort = {
   exec: (cmd, args, timeoutMs = 15_000) =>
     new Promise((resolve) => {
-      execFile(cmd, [...args], { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' }, (err, stdout, stderr) => {
+      execFile(cmd, [...args], { windowsHide: true, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' }, (err, stdout, stderr) => {
         const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? ((err as { code: number }).code) : 1) : 0;
         resolve({ code, stdout: stdout ?? '', stderr: stderr ?? (err ? err.message : '') });
       });
     }),
   execBytes: (cmd, args, timeoutMs = 20_000) =>
     new Promise((resolve) => {
-      execFile(cmd, [...args], { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, encoding: 'buffer' }, (err, stdout, stderr) => {
+      execFile(cmd, [...args], { windowsHide: true, timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, encoding: 'buffer' }, (err, stdout, stderr) => {
         const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? ((err as { code: number }).code) : 1) : 0;
         resolve({ code, stdout: (stdout as Buffer) ?? Buffer.alloc(0), stderr: (stderr as Buffer) ?? Buffer.from(err ? err.message : '') });
       });
     }),
   stream: (cmd, args, onData, onEnd) => {
-    const child = spawn(cmd, [...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(cmd, [...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let stderr = '';
     let ended = false;
     const end = (code: number | null, why = ''): void => {

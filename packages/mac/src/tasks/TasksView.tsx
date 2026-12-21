@@ -1,5 +1,5 @@
 import { RemoteList } from '../machines/RemoteList.js';
-import { remoteTasks } from '../machines/remote-work.js';
+import { type LocalProject, remoteTasksIn } from '../machines/remote-work.js';
 import { useRemoteSources } from '../machines/use-remote.js';
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { PROVIDER_INFO, type ProjectSync, isOpen, stagesFor, showsOn, worksOn, worktreeOf } from '@beluga/core/board/model.js';
@@ -11,11 +11,13 @@ import { useApp } from '../lib/beluga.js';
 import { currentSheet, openSheet } from '../lib/sheets.js';
 import { TaskBoard } from './TaskBoard.js';
 import { TaskList } from './TaskList.js';
+import { useFilterMotion } from './filter-motion.js';
+import { useReducedMotion } from 'motion/react';
 import { ProjectIcon } from '../components/ProjectIcon.js';
 import { PickMenu } from './PickMenu.js';
 import { LabelMark } from './marks.js';
 import { labelDef, labelTitle, labelsFor } from '@beluga/core/board/labels.js';
-import { type Display, SCOPES, TASK_SORTS, ago, type Scope, assigneesIn, boardChoices, boardRepos, boardToShow, connected, doneCount, filterLabels, labelsFilterLabel, pickedRepos, reposLabel, scopeCounts, scoped, statusesFor, taskGraph, untucked, workGoingOn } from './tasks-model.js';
+import { type Display, SCOPES, TASK_SORTS, ago, type Scope, assigneesIn, boardChoices, boardRepos, boardToShow, checkedLabels, connected, doneCount, filterLabels, labelsFilterLabel, pickedRepos, reposLabel, scopeCounts, scoped, statusesFor, taskGraph, toggleLabel, untucked, workGoingOn } from './tasks-model.js';
 import { BoardMark, RepoStack, ShowingBoardProvider, useDeleteBoard } from './boards.js';
 import { useTaskFileDrop } from './use-task-drop.js';
 import { revealSubTasks, setTasksPrefs, useBoard, usePipeline, useSelfId, useSolo, useTaskActions, useTasksPrefs } from './use-tasks.js';
@@ -28,6 +30,7 @@ import { NoProjects } from '../work/NoProjects.js';
 import { isShortcut } from '../lib/shortcuts.js';
 import { shortcutKeys } from '../lib/shortcuts.js';
 
+const NONE: readonly string[] = [];
 const FlowGraph = lazy(() => import('../components/graph/FlowGraph.js'));
 
 /**
@@ -78,17 +81,23 @@ export function TasksView() {
   }, [board, project, allProjects, repos]);
   const asked = view.kind === 'tasks' ? view.worktree : undefined;
   const worktree = asked && worktrees.some((w) => w.id === asked) ? asked : '';
-  // The labels to filter by: the board's set and any its tasks carry; the ones you picked (none: every task).
-  const labelChoices = useMemo(() => (project ? filterLabels(labelsFor(board, project).map((l) => l.name), board.issues.filter((i) => showsOn(i, project) && !i.archivedAt), prefs.labels) : []), [board, project, prefs.labels]);
+  // The labels to filter by: the board's set and any its tasks carry. All ticked shows every task;
+  // unticking one hides its tasks (`hidden`), and "only this" shows the tasks with the ones left ticked (`labels`).
   const labels = prefs.labels;
+  const hidden = labels.length ? NONE : prefs.hiddenLabels;
+  const labelChoices = useMemo(() => (project ? filterLabels(labelsFor(board, project).map((l) => l.name), board.issues.filter((i) => showsOn(i, project) && !i.archivedAt), [...labels, ...hidden]) : []), [board, project, labels, hidden]);
+  const labelsOn = labels.length + hidden.length > 0;
   const found = useMemo(() => {
-    const all = project ? scoped(board, { scope: prefs.scope, project, who, repos: picked, labels }, selfId, query) : [];
+    const all = project ? scoped(board, { scope: prefs.scope, project, who, repos: picked, labels, hiddenLabels: hidden }, selfId, query) : [];
     return worktree ? all.filter((i) => worksOn(i, worktree)) : all;
-  }, [board, prefs.scope, project, who, selfId, query, worktree, picked, labels]);
+  }, [board, prefs.scope, project, who, selfId, query, worktree, picked, labels, hidden]);
   // Sub-tasks stay tucked under their epics until you open one out (the eye on it); the graph shows them all.
   const tuck = useMemo(() => (prefs.display === 'graph' ? { shown: found, hidden: 0, tucked: [] } : untucked(found, prefs.opened, query)), [found, prefs.display, prefs.opened, query]);
   const issues = tuck.shown;
-  const counts = useMemo(() => (project ? scopeCounts(board, project, who, selfId, Date.now(), picked, labels) : { active: 0, backlog: 0, all: 0, archived: 0 }), [board, project, who, selfId, picked, labels]);
+  // A filter changed: the tasks it brings open in top to bottom, the ones it hides fold away. Another
+  // tab (Active, Backlog…) is another page: it just shows.
+  const moving = useFilterMotion(issues, `${who}|${picked.join(',')}|${labels.join(',')}|${hidden.join(',')}|${worktree}`, `${project}|${prefs.display}|${prefs.scope}`, useReducedMotion() ?? false);
+  const counts = useMemo(() => (project ? scopeCounts(board, project, who, selfId, Date.now(), picked, labels, hidden) : { active: 0, backlog: 0, all: 0, archived: 0 }), [board, project, who, selfId, picked, labels, hidden]);
   const pipeline = usePipeline(project);
   const stages = useMemo(() => stagesFor(pipeline, statusesFor(prefs.scope)), [pipeline, prefs.scope]);
   const archive = prefs.scope === 'archived';
@@ -187,18 +196,20 @@ export function TasksView() {
             options={[{ value: '', label: 'Everyone' }, ...people.map((p) => ({ value: p.key, label: p.label })), { value: 'nobody', label: 'No one yet' }, ...(hasPrivate ? [{ value: 'private', label: 'Private (only you see them)' }] : [])]}
           />
         ) : null}
-        {/* Only some labels: bugs, features… (the menu stays open as you tick them). */}
+        {/* Every label is ticked; untick the ones to leave out, or keep only one (the menu stays open as you tick them). */}
         <PickMenu<string>
           label="Labels"
           multiple
-          choices={labelChoices.map((l) => ({ value: l, label: labelTitle(l), mark: <LabelMark def={labelDef(board, here.id, l)} label={l} />, ...(labelDef(board, here.id, l)?.hint ? { hint: labelDef(board, here.id, l)!.hint! } : {}) }))}
-          chosen={labels}
-          onPick={(l) => setTasksPrefs({ labels: labels.includes(l) ? labels.filter((x) => x !== l) : [...labels, l] })}
-          actions={labels.length ? [{ label: 'Show All Labels', icon: 'eye', onSelect: () => setTasksPrefs({ labels: [] }) }] : []}
+          choices={labelChoices.map((l) => ({ value: l, label: labelTitle(l), mark: <LabelMark def={labelDef(board, here.id, l)} label={l} /> }))}
+          chosen={checkedLabels(labelChoices, labels, hidden)}
+          onPick={(l) => setTasksPrefs(toggleLabel(labelChoices, labels, hidden, l))}
+          refill
+          only={{ label: 'Only This', onOnly: (l) => setTasksPrefs({ labels: [l], hiddenLabels: [] }) }}
+          actions={labelsOn ? [{ label: 'All Labels', icon: 'eye', onSelect: () => setTasksPrefs({ labels: [], hiddenLabels: [] }) }] : []}
         >
-          <button type="button" className={cx(t.repoFilter, labels.length > 0 && t.repoFilterOn)} aria-label={`Labels: ${labelsFilterLabel(labels, labelTitle)}`}>
+          <button type="button" className={cx(t.repoFilter, labelsOn && t.repoFilterOn)} aria-label={`Labels: ${labelsFilterLabel(labels, labelTitle, hidden)}`}>
             {labels.length === 1 ? <LabelMark def={labelDef(board, here.id, labels[0]!)} label={labels[0]!} /> : <Icon name="tag" size={12} />}
-            <span>{labelsFilterLabel(labels, labelTitle)}</span>
+            <span>{labelsFilterLabel(labels, labelTitle, hidden)}</span>
             <Icon name="chevronDown" size={9} />
           </button>
         </PickMenu>
@@ -296,14 +307,14 @@ export function TasksView() {
               </EmptyActions>
             }
           />
-        ) : !issues.length ? (
+        ) : !moving.issues.length ? (
           archive && !query ? (
             <Empty icon="archive" title="The Archive is empty" detail="Archive Done tasks from the Done group: they come here, their words kept and their screenshots kept small." />
           ) : (
             <Empty icon="task" title={query ? 'Nothing matches' : worktree ? 'Nothing from this worktree here' : labels.length ? (labels.length === 1 ? `No ${labelTitle(labels[0]!).toLowerCase()} tasks here` : 'Nothing with these labels here') : who ? 'Nothing for them here' : 'Nothing here'} detail={query ? 'Try fewer words.' : SCOPES.find((s) => s.value === prefs.scope)?.hint} />
           )
         ) : display === 'board' ? (
-          <TaskBoard issues={issues} stages={stages} pipeline={pipeline} projectId={project} sort={prefs.sort} {...(newTask.projectId ? { repo: newTask.projectId } : {})} />
+          <TaskBoard issues={moving.issues} entering={moving.entering} leaving={moving.leaving} stages={stages} pipeline={pipeline} projectId={project} sort={prefs.sort} {...(newTask.projectId ? { repo: newTask.projectId } : {})} />
         ) : display === 'graph' && !graph ? (
           <Empty icon="graph" title="Nothing waits on anything here" detail="Mark what blocks what, or add sub-tasks, on a task’s page: they show up here as a graph." />
         ) : display === 'graph' && graph ? (
@@ -313,7 +324,7 @@ export function TasksView() {
             </Suspense>
           </div>
         ) : (
-          <TaskList issues={issues} stages={stages} pipeline={pipeline} emptyGroups={prefs.scope === 'active' || prefs.scope === 'backlog'} projectId={project} {...(newTask.projectId ? { repo: newTask.projectId } : {})} archived={archive} />
+          <TaskList issues={moving.issues} entering={moving.entering} leaving={moving.leaving} stages={stages} pipeline={pipeline} emptyGroups={prefs.scope === 'active' || prefs.scope === 'backlog'} projectId={project} {...(newTask.projectId ? { repo: newTask.projectId } : {})} archived={archive} />
         )}
       </div>
       </ShowingBoardProvider>
@@ -331,16 +342,19 @@ export function TasksView() {
         </div>
       ) : null}
       {/* The board's projects' tasks on your computers (BLG-785). */}
-      {here ? <RemoteTasks projects={here.repos.map(repoName).filter((n): n is string => Boolean(n))} /> : null}
+      {here ? <RemoteTasks projects={here.repos.flatMap((id) => projects.filter((p) => p.id === id).map((p) => ({ name: p.name, ...(p.origin ? { origin: p.origin } : {}) })))} known={board.issues} /> : null}
     </div>
   );
 }
 
-/** Tasks of these projects (by name) on your computers, tagged. */
-function RemoteTasks({ projects }: { projects: readonly string[] }) {
+/** Tasks of these projects on your computers, tagged: matched by git origin, else by name; none this Mac has itself (BLG-1468). */
+function RemoteTasks({ projects, known }: { projects: readonly LocalProject[]; known: ReadonlyArray<{ readonly id: string }> }) {
   const sources = useRemoteSources();
-  const names = projects.join('\n');
-  const rows = useMemo(() => remoteTasks(sources).filter((t) => t.item.project !== undefined && names.split('\n').includes(t.item.project)).map((t) => ({ ...t, item: { id: t.item.id, title: t.item.title, sub: `${t.item.key} · ${t.item.status.replace('_', ' ')}`, page: { kind: 'task' as const, id: t.item.id } } })), [sources, names]);
+  const key = projects.map((p) => `${p.name}\t${p.origin ?? ''}`).join('\n');
+  // The same projects as a new array each draw: kept while they say the same.
+  const locals = useMemo(() => projects, [key]);
+  const here = useMemo(() => new Set(known.map((i) => i.id)), [known]);
+  const rows = useMemo(() => remoteTasksIn(locals, sources, here).map((t) => ({ ...t, item: { id: t.item.id, title: t.item.title, sub: `${t.item.key} · ${t.item.status.replace('_', ' ')}`, page: { kind: 'task' as const, id: t.item.id } } })), [sources, locals, here]);
   return <RemoteList title="Tasks on your computers" rows={rows} />;
 }
 

@@ -1,4 +1,5 @@
 import { type RuntimeChoice, runtimeChoices } from '../shared/agent-runtimes.js';
+import type { PromptState } from '../shared/editable-prompts.js';
 import type { NoticeKind, NoticeTag } from './notify.js';
 import type { ArchivePhase } from '../workspaces/archive.js';
 import type { Settings } from './settings.js';
@@ -7,6 +8,8 @@ import { type EnvKeys, NO_ENV_KEYS } from '../shared/env-vars.js';
 import type { ShellChoice } from '../shared/shells.js';
 import type { TermVisual } from '../shared/term-visuals.js';
 import type { AskedBy } from '../shared/asked-by.js';
+import type { FactoryView } from '../shared/factory.js';
+import type { SetupProgress } from '../shared/setup-progress.js';
 
 /** Something that happened while you were looking elsewhere (the inbox). */
 export interface Notice {
@@ -149,6 +152,10 @@ export interface SetupRun {
   readonly status: 'running' | 'done' | 'failed';
   readonly command: string;
   readonly detail?: string;
+  /** How it's going (BLG-1457): the step running, since when, its last lines and its log on disk. */
+  readonly progress?: SetupProgress;
+  /** Waiting for the main folder's setup on this computer first (it was just made ready). */
+  readonly waiting?: boolean;
 }
 
 /** Where a word is in a text: [start, end). */
@@ -189,15 +196,6 @@ export interface SearchState {
   readonly searched: number;
 }
 
-/** A saved way to start a task. */
-export interface Template {
-  readonly id: string;
-  readonly name: string;
-  readonly prompt: string;
-  /** Plan first. */
-  readonly plan?: boolean;
-  readonly builtIn?: boolean;
-}
 
 /** Who drives a conversation from its terminal (BLG-534). */
 export interface AgentTermState {
@@ -219,6 +217,8 @@ export interface WorkState {
    * this computer rings for it after all.
    */
   readonly askers: Readonly<Record<string, boolean>>;
+  /** The factories this app is a member of, each as it last showed itself to you (BLG-1569). */
+  readonly factories: readonly FactoryView[];
   readonly models: readonly ModelChoice[];
   /** The agent picker's runtimes (BLG-446): which run on this Mac, and why the others don't. */
   readonly runtimes: readonly RuntimeChoice[];
@@ -231,7 +231,6 @@ export interface WorkState {
   readonly prs: Readonly<Record<string, PullRequest>>;
   readonly setup: Readonly<Record<string, SetupRun>>;
   readonly search: SearchState;
-  readonly templates: readonly Template[];
   /** Terminal programs running or kept after they ended (id → its title). */
   readonly terminals: Readonly<Record<string, string>>;
   /** Terminal programs that ended (id → exit code; null: killed or couldn't start). */
@@ -252,6 +251,8 @@ export interface WorkState {
   readonly envKeys: EnvKeys;
   /** You customized the pull request instructions. */
   readonly prCustom: boolean;
+  /** Each editable prompt: built-in, or your copy (stale: the built-in text changed since) (BLG-1509). */
+  readonly prompts: readonly PromptState[];
   /** The GitHub CLI is installed and signed in (undefined: not checked yet). */
   readonly gh?: boolean;
   /** People you picked a trust level for in earlier sessions. */
@@ -264,6 +265,8 @@ export type WorkAction =
   | { type: 'notice_read'; channel?: string; id?: number }
   /** Which askers are around (BLG-1341, src/machines/asker-presence.ts). */
   | { type: 'askers'; askers: Readonly<Record<string, boolean>> }
+  /** The factories you're in, as each last showed itself (BLG-1569). */
+  | { type: 'factories'; factories: readonly FactoryView[] }
   /** Mark one notice unread again. */
   | { type: 'notice_unread'; id: number }
   /** Clear one notice, or all of them. */
@@ -277,7 +280,6 @@ export type WorkAction =
   | { type: 'pr'; id: string; pr?: PullRequest }
   | { type: 'setup'; id: string; run?: SetupRun }
   | { type: 'search'; search: Partial<SearchState> }
-  | { type: 'templates'; templates: readonly Template[] }
   | { type: 'terminal'; id: string; title?: string }
   | { type: 'terminal_exit'; id: string; code: number | null }
   /** Name a terminal (no name: back to Shell N). */
@@ -291,6 +293,7 @@ export type WorkAction =
   | { type: 'font_choices'; fonts: readonly string[] }
   | { type: 'env_keys'; keys: EnvKeys }
   | { type: 'pr_custom'; custom: boolean }
+  | { type: 'prompts'; prompts: readonly PromptState[] }
   | { type: 'gh'; ok: boolean }
   | { type: 'remembered'; people: Settings['people'] };
 
@@ -304,6 +307,7 @@ export const FALLBACK_MODELS: readonly ModelChoice[] = [
 export const initialWork: WorkState = {
   inbox: [],
   askers: {},
+  factories: [],
   models: FALLBACK_MODELS,
   runtimes: runtimeChoices((id) => (id === 'claude' ? {} : undefined)),
   subscriptionState: {},
@@ -312,7 +316,6 @@ export const initialWork: WorkState = {
   prs: {},
   setup: {},
   search: { query: '', hits: [], searched: 0 },
-  templates: [],
   terminals: {},
   termExits: {},
   termNames: {},
@@ -323,6 +326,7 @@ export const initialWork: WorkState = {
   fontChoices: [],
   envKeys: NO_ENV_KEYS,
   prCustom: false,
+  prompts: [],
   remembered: {},
 };
 
@@ -341,6 +345,8 @@ export function reduceWork(state: WorkState, action: WorkAction): WorkState {
     }
     case 'askers':
       return { ...state, askers: action.askers };
+    case 'factories':
+      return { ...state, factories: action.factories };
     case 'notice_read':
       return {
         ...state,
@@ -367,10 +373,10 @@ export function reduceWork(state: WorkState, action: WorkAction): WorkState {
       return { ...state, setup: action.run ? { ...state.setup, [action.id]: action.run } : without(state.setup, action.id) };
     case 'search':
       return { ...state, search: { ...state.search, ...action.search } };
-    case 'templates':
-      return { ...state, templates: action.templates };
     case 'pr_custom':
       return { ...state, prCustom: action.custom };
+    case 'prompts':
+      return { ...state, prompts: action.prompts, prCustom: action.prompts.some((p) => p.id === 'pull-request' && p.custom) };
     case 'gh':
       return { ...state, gh: action.ok };
     case 'remembered':

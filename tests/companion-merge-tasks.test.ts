@@ -44,6 +44,13 @@ function book(): MergeBook & { seen: MergeView[] } {
 }
 
 describe('merging from the phone', () => {
+  it('names a Plastic branch by its own name on the phone’s merge card, never by its full path (B2-110)', () => {
+    const card = MergeCheckView.parse(mergeCheckOf({ ...preview, from: '/main/dev/jump', into: '/main/dev', folderOn: '/main/dev' }));
+    expect(card.into).toBe('/dev');
+    // A git branch is left as it is.
+    expect(MergeCheckView.parse(mergeCheckOf({ ...preview, conflicts: [] })).into).toBe('main');
+  });
+
   it('says what the Mac’s Merge sheet says, with files by name and no folders', () => {
     const check = MergeCheckView.parse(mergeCheckOf(preview));
     expect(check).toMatchObject({ from: 'beluga/auth', into: 'main', commits: 1, files: 3, canMerge: false, conflicts: ['store.ts', 'Home.tsx'], subjects: ['Protect the payment routes'] });
@@ -61,11 +68,28 @@ describe('merging from the phone', () => {
     await expect(merge(session({ ok: true }).s, b, 'conv:ws:main')).rejects.toThrow(/worktree/);
   });
 
-  it('asks Claude to resolve the conflicts in that worktree', () => {
+  it('says why a merge was refused, in the PC’s words, when it throws (a Plastic merge) (B2-83)', async () => {
+    const { s } = session({ ok: true });
+    s.workspaces!.merge = async () => { throw new Error('world.bin is locked by another user\nat cm'); };
+    expect(await merge(s, book(), 'conv:ws:w1')).toMatchObject({ phase: 'blocked', why: 'It couldn’t merge: world.bin is locked by another user' });
+  });
+
+  it('asks Claude to resolve the conflicts in that worktree', async () => {
     const b = book();
     const { s, ask } = session({ ok: true }, { w1: ['src/a.ts'] });
-    expect(resolve(s, b, 'conv:ws:w1')).toMatchObject({ phase: 'resolving', conflicts: ['a.ts'] });
+    expect(await resolve(s, b, 'conv:ws:w1')).toMatchObject({ phase: 'resolving', conflicts: ['a.ts'] });
     expect(ask).toHaveBeenCalledWith('w1', ['src/a.ts']);
+  });
+
+  it('says why when the agent couldn’t be asked (a Plastic task whose branch can’t be brought in), instead of "resolving"', async () => {
+    const b = book();
+    const { s, ask } = session({ ok: true }, { w1: ['Assets/a.prefab'] });
+    ask.mockResolvedValue('a.prefab can’t be merged as text: merge it in the Plastic client');
+    expect(await resolve(s, b, 'conv:ws:w1')).toMatchObject({ phase: 'blocked', why: expect.stringContaining('Plastic client') });
+    expect(b.seen.at(-1)?.phase).toBe('blocked');
+    expect(await branchStep(s, 'conv:ws:w1', 'merge_claude')).toMatchObject({ ok: false, message: expect.stringContaining('Plastic client') });
+    ask.mockResolvedValue(undefined);
+    expect(await branchStep(s, 'conv:ws:w1', 'merge_claude')).toMatchObject({ ok: true });
   });
 
   it('takes only a worktree’s conversation, and a draft as the phone sends it', () => {
@@ -96,7 +120,7 @@ describe('a branch’s steps from the phone', () => {
 
   it('does them the Mac’s way and says how it went', async () => {
     const { s, archive, mergePr, fixChecks } = steps();
-    expect(await branchStep(s, 'conv:ws:w1', 'archive')).toEqual({ ok: true, message: 'auth is archived: its branch and conversation are kept' });
+    expect(await branchStep(s, 'conv:ws:w1', 'archive')).toEqual({ ok: true, message: 'auth is archived: its work and conversation are kept' });
     expect(archive).toHaveBeenCalledWith('w1');
     expect(await branchStep(s, 'conv:ws:w1', 'merge_auto')).toEqual({ ok: false, message: 'An approving review is required' });
     expect(mergePr).toHaveBeenCalledWith('w1', { method: 'squash', auto: true });

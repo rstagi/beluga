@@ -179,8 +179,16 @@ describe('response size', () => {
     const answer = await raw(port, { headers: bearer(access), body: call('beluga_chat_read') });
     const out = JSON.parse(toolText(answer)) as { truncated: boolean; partial: string; note: string };
     expect(out.truncated).toBe(true);
-    expect(out.partial.length).toBe(LIMITS.remote.responseChars);
+    expect(out.partial.length).toBeGreaterThan(LIMITS.remote.responseChars * 0.9);
     expect(out.note).toMatch(/narrower/);
+  });
+
+  it('a cut result full of quotes still fits the limit (B2-131)', async () => {
+    const { service, port } = await started({ tools: [tool('beluga_chat_read', { run: () => ({ text: '"\\'.repeat(LIMITS.remote.responseChars) }) })] });
+    const { access } = remoteGrant(service);
+    const text = toolText(await raw(port, { headers: bearer(access), body: call('beluga_chat_read') }));
+    expect(text.length).toBeLessThanOrEqual(LIMITS.remote.responseChars);
+    expect(JSON.parse(text)).toMatchObject({ truncated: true });
   });
 
   it('leaves a short result as it was', async () => {
@@ -547,7 +555,7 @@ describe('refusals with no agent behind them, in the raw audit file', () => {
 describe('a call that waits for the owner', () => {
   const WAIT = 30;
   const toolOut = (a: Answer): { error?: string; message?: string; ok?: boolean } => JSON.parse(toolText(a)) as never;
-  const setup = async (answers: Promise<'yes' | 'no' | 'always'>[], keep = 5000) => {
+  const setup = async (answers: Promise<'yes' | 'no' | 'always' | 'full'>[], keep = 5000) => {
     const ran = vi.fn(() => ({ ok: true }));
     const cards: string[] = [];
     const { service, port } = await started({
@@ -596,6 +604,16 @@ describe('a call that waits for the owner', () => {
     const { go, ran, cards } = await setup([Promise.resolve('yes'), held().promise]);
     expect(toolOut(await go())).toEqual({ ok: true });
     expect(toolOut(await go()).error).toBe('waiting_for_owner');
+    expect(cards).toHaveLength(2);
+    expect(ran).toHaveBeenCalledTimes(1);
+  });
+
+  it('too many cards waiting is no person\'s no: the call hears it, and the next one asks again', async () => {
+    const { go, ran, cards, service, grant } = await setup([Promise.resolve('full'), Promise.resolve('yes')]);
+    const out = toolOut(await go());
+    expect(out).toMatchObject({ error: 'rate_limited', message: expect.stringMatching(/Too many cards.*Wait for those answers/) });
+    expect(service.activity({ agent: grant.id })[0]).toMatchObject({ result: 'rate_limited', decidedBy: 'rule' });
+    expect(toolOut(await go())).toEqual({ ok: true });
     expect(cards).toHaveLength(2);
     expect(ran).toHaveBeenCalledTimes(1);
   });
@@ -885,5 +903,37 @@ describe('concurrent runs', () => {
   it('under the cap it runs', async () => {
     const control = sessionControl(session(['ws:a']), { runCap: () => 2 });
     await expect(control.send({ by, chatId: 'c', message: 'm', mode: 'auto' })).resolves.toMatchObject({ delivery: 'started' });
+  });
+
+  it('calls at once cannot pass the cap together, and one past it makes no worktree', async () => {
+    const running: string[] = [];
+    let made = 0;
+    const startWorktree = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      return { id: `w${++made}` };
+    });
+    const s = {
+      host: { externalLevel: () => 'full', externalRunChannels: () => running, mayRestartExternal: () => true, runningIn: () => false, runExternal: (_r: string, channel: string) => (running.push(channel), 'started') },
+      agentRef: { runtime: 'claude' },
+      sendChat: () => undefined,
+      toast: () => undefined,
+      runsAgent: () => true,
+      workspaces: { agentIn: () => undefined, ensureLoaded: () => undefined, refresh: async () => undefined, show: () => undefined, startWorktree, manager: { setStartedBy: () => undefined } },
+      store: { getState: () => ({ questions: [], projects: [] }) },
+    } as unknown as Session;
+    const control = sessionControl(s, { runCap: () => 2 });
+    const calls = await Promise.allSettled([1, 2, 3].map(() => control.launch({ by, projectId: 'p', message: 'm', strategy: 'worktree' })));
+    expect(calls.filter((c) => c.status === 'fulfilled')).toHaveLength(2);
+    expect(calls.find((c) => c.status === 'rejected')).toMatchObject({ reason: { denial: 'rate_limited', message: expect.stringMatching(/2 runs at once.*Nothing was made/) } });
+    expect(startWorktree).toHaveBeenCalledTimes(2);
+    // A full scan of every workspace can take minutes: the launch does not wait for it.
+    (s.workspaces as unknown as { refresh: () => Promise<void> }).refresh = () => new Promise(() => undefined);
+    running.length = 0;
+    await expect(control.launch({ by, projectId: 'p', message: 'm', strategy: 'worktree' })).resolves.toMatchObject({ delivery: 'started' });
+    // Beluga's own runs and queue are full: nothing is made either.
+    running.length = 0;
+    (s.host as { takesNewRun?: () => boolean }).takesNewRun = () => false;
+    await expect(control.launch({ by, projectId: 'p', message: 'm', strategy: 'worktree' })).rejects.toMatchObject({ denial: 'rate_limited', message: expect.stringContaining('nothing was made') });
+    expect(startWorktree).toHaveBeenCalledTimes(3);
   });
 });

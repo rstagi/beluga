@@ -22,11 +22,13 @@ interface Place {
 export interface ChipPeekProps {
   readonly text: string;
   readonly label: string;
+  /** Words to read (a starter prompt), wrapped in the app's font; unset: text as it is, in mono (a terminal's). */
+  readonly prose?: boolean;
   /** The chip, drawn as it is; the panel opens over it. */
   readonly children: (hover: { readonly onMouseEnter: () => void; readonly onMouseLeave: () => void }) => ReactNode;
 }
 
-export function ChipPeek({ text, label, children }: ChipPeekProps) {
+export function ChipPeek({ text, label, prose = false, children }: ChipPeekProps) {
   const [place, setPlace] = useState<Place | undefined>();
   const anchor = useRef<HTMLSpanElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -50,18 +52,18 @@ export function ChipPeek({ text, label, children }: ChipPeekProps) {
   return (
     <span ref={anchor} className={s.anchor}>
       {children(hover)}
-      {place ? createPortal(<Peek text={text} label={label} place={place} hover={hover} />, document.body) : null}
+      {place ? createPortal(<Peek text={text} label={label} prose={prose} place={place} hover={hover} />, document.body) : null}
     </span>
   );
 }
 
-function Peek({ text, label, place, hover }: { readonly text: string; readonly label: string; readonly place: Place; readonly hover: { readonly onMouseEnter: () => void; readonly onMouseLeave: () => void } }) {
+function Peek({ text, label, prose, place, hover }: { readonly text: string; readonly label: string; readonly prose: boolean; readonly place: Place; readonly hover: { readonly onMouseEnter: () => void; readonly onMouseLeave: () => void } }) {
   // Cut once per text: a huge one is never drawn whole.
   const { shown, moreLines } = useState(() => peekOf(text))[0];
   return (
     <div className={s.peek} role="tooltip" aria-label={label} style={{ left: place.left, bottom: place.bottom, maxWidth: WIDTH }} data-no-selection-bar="" {...hover}>
       <div className={s.head}>{label}</div>
-      <pre className={s.text}>{shown}</pre>
+      <pre className={prose ? s.prose : s.text}>{shown}</pre>
       {moreLines ? (
         <div className={s.more}>
           … {moreLines.toLocaleString('en-US')} more {moreLines === 1 ? 'line' : 'lines'}, all sent with the message

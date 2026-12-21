@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/Icon.js';
 import { cx } from '../components/ui.js';
-import { type SettingsPane, useApp } from '../lib/beluga.js';
+import { type SettingsPane, useApp, useBeluga, useUi } from '../lib/beluga.js';
 import { type PaneResults, SETTINGS_FIND_EVENT, type SettingHit, flatHits, hitAnchors, searchSettings } from '../lib/settings-search.js';
 import { PANES, SETTINGS, THREAD_LIMITS_GROUP } from './settings-index.js';
 import s from './settings.module.css';
@@ -68,6 +68,16 @@ export function useSettingsSearch(panes: readonly Pane[], pane: SettingsPane, op
     document.addEventListener(SETTINGS_FIND_EVENT, find);
     return () => document.removeEventListener(SETTINGS_FIND_EVENT, find);
   }, []);
+
+  // Opened at a row (a notice's own switch): the same jump as picking it here.
+  const { ui } = useBeluga();
+  const at = useUi((u) => u.settingAt);
+  useEffect(() => {
+    if (!at) return;
+    const entry = SETTINGS.find((e) => e.pane === pane && e.label === at);
+    if (entry) setJump({ hit: { key: `at:${at}`, pane, label: at, entry, score: 0 }, at: Date.now() });
+    ui.patch({ settingAt: undefined });
+  }, [at]);
 
   useEffect(() => {
     if (!jump || jump.hit.pane !== pane || !scroll.current) return;

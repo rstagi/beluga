@@ -82,7 +82,7 @@ test('merge into main here, then the missing half leads', async ({ page }) => {
   await hereOnly.hover();
   await shot(page, '01-create-pr-menu.png');
 
-  // 2. The merge sheet, then Merged on this Mac with Push main leading.
+  // 2. The merge sheet, then Not on origin/main yet (BLG-1390), with Push main leading.
   await hereOnly.click();
   const panel = page.getByRole('dialog', { name: /^Merge/ });
   await expect(panel).toBeVisible();
@@ -90,7 +90,7 @@ test('merge into main here, then the missing half leads', async ({ page }) => {
   await lookAgain(page, 'webhook-retries');
   await expect(pill(page)).toHaveAttribute('data-branch-state', 'merged', { timeout: 20_000 });
   await expect(mainStep(page)).toHaveAttribute('data-branch-step', 'push_main');
-  await expect(branchGroup(page)).toHaveAttribute('aria-label', 'Branch: Merged on this Mac');
+  await expect(branchGroup(page)).toHaveAttribute('aria-label', /^Branch: Not on .* yet$/);
   await shot(page, '02-merged-here-push-main.png');
 
   // 3. Pushed: in both places, so Merged and Archive stay. Push main can't be taken back: a click does nothing, holding runs it.

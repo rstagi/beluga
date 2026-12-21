@@ -7,7 +7,8 @@ import type { View } from '@beluga/core/store.js';
 import type { Method } from '@beluga/ipc/api.js';
 import type { Notice } from '@beluga/core/work-store.js';
 import { dndActive, dndLabel } from '@beluga/shared/quiet.js';
-import { type NoticeFilter, type NoticeLook, NOTICE_FILTERS, filterNotices, foldPlanNotices, groupNotices, noticeAgo, noticeLook } from '@beluga/ui/notice-models.js';
+import { type NoticeFilter, type NoticeLook, NOTICE_FILTERS, filterNotices, foldPlanNotices, groupNotices, noticeAgo, noticeLook, noticeSetting } from '@beluga/ui/notice-models.js';
+import { notifyKindLabel } from '../dialogs/NotificationSettings.js';
 import { planTitle } from '@beluga/core/plans/model.js';
 import { Icon, type IconName } from '../components/Icon.js';
 import { Button, Empty as EmptyState, IconButton, Tip, cx } from '../components/ui.js';
@@ -70,12 +71,18 @@ function useNow(): number {
 
 function Row({ n, now, onOpen }: { n: Notice; now: number; onOpen: (n: Notice) => void }) {
   const api = useApi();
+  const { ui } = useBeluga();
   const { look, tone } = noticeLook(n);
   const shown = brandNotice(n);
+  // The switch in Settings › Notifications that stops this kind (none: no link).
+  const setting = noticeSetting(n);
+  const settingLabel = setting ? notifyKindLabel(setting) : undefined;
+  const turnOff = settingLabel ? (): void => ui.patch({ notices: false, settings: 'notifications', settingAt: settingLabel }) : undefined;
   const items: ActionItem[] = [
     { label: 'Open', onSelect: () => onOpen(n) },
     { label: n.read ? 'Mark as Unread' : 'Mark as Read', onSelect: () => void (n.read ? api.inbox.unread(n.id) : api.inbox.read({ id: n.id })) },
     { label: 'Copy', icon: 'copy', separate: true, onSelect: () => void copyText(n.body ? `${n.title}\n${n.body}` : n.title) },
+    ...(turnOff ? [{ label: 'Turn Off Notifications Like This…', separate: true, onSelect: turnOff }] : []),
     { label: 'Clear', danger: true, onSelect: () => void api.inbox.clear({ id: n.id }) },
   ];
   return (
@@ -97,6 +104,13 @@ function Row({ n, now, onOpen }: { n: Notice; now: number; onOpen: (n: Notice) =
             <span className={cx(s.readDot, !n.read && s.readDotOn)} />
           </button>
         </Tip>
+        {turnOff ? (
+          <Tip label={`Turn off: ${settingLabel}`}>
+            <button type="button" className={s.rowAction} aria-label={`Turn off notifications like this: ${settingLabel}`} onClick={turnOff}>
+              <Icon name="gear" size={11} />
+            </button>
+          </Tip>
+        ) : null}
         <Tip label="Clear">
           <button type="button" className={s.rowAction} aria-label="Clear" onClick={() => void api.inbox.clear({ id: n.id })}>
             <Icon name="x" size={11} />

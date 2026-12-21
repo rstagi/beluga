@@ -70,7 +70,7 @@ export function createMacToolDefs(mac: MacTools) {
     ),
     tool(
       'archive_worktree',
-      'Archive a worktree the owner asked you to, as the app’s Archive does: its branch, conversation and uncommitted work are kept and it can be restored any time; its dependencies and builds are freed. The threads that it started are archived with it. Only worktrees (not a project’s main folder or a chat). If its Claude is still working, it refuses: ask the owner, then call again with confirmed: true.',
+      'Archive a worktree the owner asked you to, as the app’s Archive does: its conversation, its uncommitted work and a branch with work on it are kept and it can be restored any time (a branch with nothing on it is removed, and restoring makes it again); its dependencies and builds are freed. The threads that it started are archived with it. Only worktrees (not a project’s main folder or a chat). If its Claude is still working, it refuses: ask the owner, then call again with confirmed: true.',
       {
         worktree: z.string().min(1).max(200).describe('The worktree’s id from list_work (or its exact name)'),
         confirmed: z.boolean().optional().describe('true only after the owner said yes to stopping a Claude still working in it'),

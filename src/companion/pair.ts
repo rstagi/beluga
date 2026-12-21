@@ -41,6 +41,8 @@ export interface DevicePairingOptions {
   /** The DHT node to listen on (the companion host's). */
   readonly node: () => Promise<DHT>;
   readonly identity: Identity;
+  /** The key a phone's certificate is signed with (your account's, BLG-1486); left out: `identity`. */
+  readonly signer?: () => Identity | undefined;
   readonly devices: DeviceBook;
   /** The Mac's companion address (hex) and name, for the phone to keep. */
   readonly address: () => string;
@@ -157,7 +159,8 @@ export class DevicePairing {
     const o = this.open;
     const w = o?.waiting;
     if (!o || !w) throw new Error('No phone is waiting to be paired');
-    const { identity } = this.opts;
+    const identity = this.opts.signer ? this.opts.signer() : this.opts.identity;
+    if (!identity) throw new Error('This computer doesn’t keep a copy of your account’s key, so it can’t sign a phone in');
     const unsigned: Omit<DeviceCert, 'sig'> = {
       v: 1,
       owner: identity.peerId,

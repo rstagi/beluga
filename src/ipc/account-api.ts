@@ -25,6 +25,8 @@ export const ACCOUNT_API = {
   'account.switch': { args: z.tuple([peerId]) },
   // Signed out: start a new account on this device (a new identity, nobody's friends yet): → AccountStatus.
   'account.startNew': { args: z.tuple([]) },
+  // Signed out, I Already Use Beluga (BLG-1402): get ready to join your devices, without a new account on the network: → AccountStatus.
+  'account.startToJoin': { args: z.tuple([]) },
   // Remove an account kept on this device (not the one signed in): → AccountStatus.
   'account.forget': { args: z.tuple([peerId]) },
 } as const;

@@ -27,18 +27,16 @@ function board(initial?: Lease) {
   return { read: async () => lease, set: (l: Lease | undefined) => void (lease = l) };
 }
 
-/** Stands in for enrol-self.ts (BLG-1335): it reads the lease the same way and enrols as a peer. */
+/** Stands in for enrol-self.ts (BLG-1335): it reads the lease the same way and enrols as one more computer of yours. */
 function fakeEnrol(home: string, calls: EnrolRequest[]) {
   return async (req: EnrolRequest) => {
     calls.push(req);
     const lease = await req.lease();
     const live = lease && NOW - lease.at < TAKEOVER_MS ? lease : undefined;
-    if (!live) return { network: 'here' as const };
-    // As enrol-self does: your identity stays as the standby copy, identity.json is this device's own key.
+    // As enrol-self does since BLG-1486: your identity is this computer's own now, and its copy kept beside it.
     writeFileSync(path.join(home, 'identity-standby.json'), `${JSON.stringify({ privateKey: identityPem(req.identity) })}\n`);
-    writeFileSync(path.join(home, 'identity.json'), `${JSON.stringify({ privateKey: identityPem(generateIdentity()) })}\n`);
-    writeFileSync(path.join(home, 'always-on.json'), JSON.stringify({ v: 1, at: { id: live.holder, name: live.name }, since: NOW }));
-    return { network: { id: live.holder, name: live.name } };
+    writeFileSync(path.join(home, 'identity.json'), `${JSON.stringify({ privateKey: identityPem(req.identity) })}\n`);
+    return live ? { next: { id: live.holder, name: live.name } } : {};
   };
 }
 
@@ -53,7 +51,7 @@ describe('signing in where the account already lives elsewhere (BLG-1347)', () =
     const roster = rosterOf(me, [cert(MAC_A, 'Mac mini', 'macos'), cert(PHONE, 'Pixel', 'android'), cert(HERE, 'This Mac', 'macos')]);
     expect(otherDevices(roster, HERE).map((d) => d.name)).toEqual(['Mac mini']);
     expect(otherDevices(rosterOf(me, [cert(MAC_A, 'Mac mini', 'macos')], [{ device: MAC_A, at: NOW, by: 'identity', sig: 's' }]))).toEqual([]);
-    expect(freshLease(leaseOf(MAC_A, NOW - 60_000), NOW)).toBeDefined();
+    expect(freshLease(leaseOf(MAC_A, NOW - 15_000), NOW)).toBeDefined();
     expect(freshLease(leaseOf(MAC_A, NOW - TAKEOVER_MS - 1), NOW)).toBeUndefined();
   });
 
@@ -70,7 +68,7 @@ describe('signing in where the account already lives elsewhere (BLG-1347)', () =
     await expect(placeSignedIn(deps, me, undefined)).rejects.toThrow(/live on Kayra’s Mac mini.*second you/);
   });
 
-  it('with the account live elsewhere, sign in from a file ends with this device a peer and the holder as it was', async () => {
+  it('with the account live elsewhere, sign in from a file ends with this device one more computer of yours, the other as it was', async () => {
     // Device A holds the account, with a fresh lease. Device B signs in with the account file.
     const a = mkdtempSync(path.join(os.tmpdir(), 'beluga-2nd-a-'));
     const b = mkdtempSync(path.join(os.tmpdir(), 'beluga-2nd-b-'));
@@ -98,16 +96,15 @@ describe('signing in where the account already lives elsewhere (BLG-1347)', () =
     const done = await onB.signIn({ file });
 
     expect(done).toMatchObject({ signedIn: true, peerId: me.peerId, from: 'file', placed: { kind: 'peer', holder: { name: 'Kayra’s Mac mini' } } });
-    expect(done.said).toMatch(/This Mac is one more device of yours\. Your account stays on Kayra’s Mac mini/);
+    expect(done.said).toMatch(/This Mac is one more computer of yours, next to Kayra’s Mac mini/);
     // Enrolled with the identity and device set from the file, before the network started.
     expect(calls).toHaveLength(1);
     expect(calls[0]?.identity.peerId).toBe(me.peerId);
     expect(calls[0]?.devset?.roster.devices.map((d) => d.name)).toEqual(['Mac mini']);
-    // One holder: the lease still names A, and A's identity is as it was. B runs on its own key, yours kept as the standby copy.
+    // A is as it was. B runs your network too (BLG-1486), with the account's own key: never a key of its own.
     expect((await lease.read())?.holder).toBe(MAC_A.slice(0, 16));
     expect(readFileSync(path.join(a, 'identity.json'), 'utf8')).toBe(aBefore);
-    expect(started).toHaveLength(1);
-    expect(started[0]).not.toBe(me.peerId);
+    expect(started).toEqual([me.peerId]);
     expect(JSON.parse(readFileSync(path.join(b, 'identity-standby.json'), 'utf8')).privateKey).toBe(identityPem(me));
     // The account is still you here: its status, a save, and a sign out and back in keep its own identity.
     expect(onB.status()).toMatchObject({ signedIn: true, peerId: me.peerId });

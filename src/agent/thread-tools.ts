@@ -9,7 +9,7 @@ import { ASSISTANT_TITLE } from '../shared/assistant.js';
  * harness. The server is bound to the calling chat, so no argument names the caller.
  */
 
-export const THREAD_TOOL_NAMES = ['thread_start', 'thread_status', 'thread_message', 'thread_stop'].map((n) => `mcp__beluga_threads__${n}`);
+export const THREAD_TOOL_NAMES = ['thread_start', 'thread_status', 'thread_message', 'thread_stop', 'thread_archive', 'thread_delete'].map((n) => `mcp__beluga_threads__${n}`);
 
 const THREAD_ID = z.string().min(1).max(80).describe('The id that thread_start or thread_status returned');
 const TEXT_MAX = 32_000;
@@ -24,7 +24,7 @@ export function createThreadToolDefs(threads: ThreadTools) {
   return [
     tool(
       'thread_start',
-      'Start a child thread: a new chat where another agent does one task. Use a thread to change files in a project: Beluga makes a git worktree and a branch there. Do not run git worktree add by hand. The thread belongs to this chat: the Threads panel shows it, and it is archived, restored and deleted with this chat. The result comes back to this chat when the turn of the child ends. You can end your turn after this call. The task must hold all the context that the child needs, because the child does not see this chat.',
+      'Start a child thread: a new chat where another agent does one task. Use a thread to change files in a project: Beluga makes a git worktree and a branch there. Do not run git worktree add by hand. The thread belongs to this chat: the Threads panel shows it, and it is archived, restored and deleted with this chat (or on its own with thread_archive and thread_delete). The result comes back to this chat when the turn of the child ends. You can end your turn after this call. The task must hold all the context that the child needs, because the child does not see this chat.',
       {
         task: z.string().min(1).max(TEXT_MAX).describe('The full task for the child'),
         title: z.string().min(1).max(80).optional().describe('A short name for the chat'),
@@ -57,7 +57,7 @@ export function createThreadToolDefs(threads: ThreadTools) {
     ),
     tool(
       'thread_message',
-      'Send a message to a thread under this chat. The result of that turn comes back to this chat. mode "queue" (default): the agent reads the message when its current turn ends. mode "steer": the agent gets the message now. A harness without steer support refuses steer.',
+      'Send a message to a thread under this chat. The result of that turn comes back to this chat. mode "queue" (default): the agent reads the message when its current turn ends. mode "steer": the agent gets the message now. A harness without steer support refuses steer. An archived thread is restored first.',
       {
         id: THREAD_ID,
         text: z.string().min(1).max(TEXT_MAX),
@@ -68,12 +68,29 @@ export function createThreadToolDefs(threads: ThreadTools) {
     ),
     tool(
       'thread_stop',
-      'Stop a thread under this chat and all threads under it, deepest first. A stopped chat stays. Use thread_message to continue it. No tool archives or deletes a thread. It goes when a person archives or deletes it, or archives or deletes this chat.',
+      'Stop a thread under this chat and all threads under it, deepest first. A stopped chat stays. Use thread_message to continue it. To put it away, use thread_archive or thread_delete.',
       {
         id: THREAD_ID,
         reason: z.string().min(1).max(500).optional().describe('Why you stop it. The chat of the thread shows this'),
       },
       (a) => guarded(() => threads.stop({ id: a.id, ...(a.reason ? { reason: a.reason } : {}) })),
+      CHANGES_ONLY_CHATS,
+    ),
+    tool(
+      'thread_archive',
+      'Archive a thread under this chat, with all threads under it, as the app\'s Archive does. Its branch, chat and uncommitted work are kept. A thread still working stops. thread_message restores it.',
+      { id: THREAD_ID },
+      (a) => guarded(() => threads.archive({ id: a.id })),
+      CHANGES_ONLY_CHATS,
+    ),
+    tool(
+      'thread_delete',
+      'Delete a thread under this chat for good, with all threads under it, as the app\'s Delete does: its chat, worktree and branch go. Work that a delete would lose (uncommitted files, commits on no remote) refuses it. Then archive it, merge it first, or set discard true to lose that work.',
+      {
+        id: THREAD_ID,
+        discard: z.boolean().optional().describe('true: delete also when that loses work. Only when the user said so'),
+      },
+      (a) => guarded(() => threads.remove({ id: a.id, ...(a.discard ? { discard: true } : {}) })),
       CHANGES_ONLY_CHATS,
     ),
   ];

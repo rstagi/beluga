@@ -19,13 +19,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* A narrow box (Ask Sentinel's panel): the effort alone; the model is in the tooltip and the popover. */
-@container composer (max-width: 440px) {
-  .chipModel {
-    display: none;
-  }
+/* How hard it thinks, as rising bars beside the model (its name is in the tooltip and the popover). */
+.effortBars {
+  fill: currentColor;
 }
-/* Narrower still (the chat beside a tab in a small window): its icon alone, never a word cut to a letter. */
+/* A narrow box (the chat beside a tab in a small window): its icon alone, never a word cut to a letter. */
 @container composer (max-width: 360px) {
   .chipText {
     display: none;
@@ -94,6 +92,28 @@
 }
 .scroll {
   flex: 1 1 auto;
+}
+/* On a factory: a list under each account. The lists share the height and scroll, so Thinking stays below;
+   in a very short window the accounts scroll as a whole rather than draw over it. */
+.accounts {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.accounts > .section {
+  flex: none;
+}
+.accounts > .section:has(.scroll) {
+  flex: 1 1 auto;
+  min-height: min(140px, 22vh);
+}
+/* Over .popover:has(.subs) .scrollTall too: the account holds the floor, not its list. */
+.popover .accounts .scroll.scrollTall {
+  min-height: 0;
 }
 /* A searchable list keeps its height as matches come and go (the popover doesn't jump). */
 .scrollTall {

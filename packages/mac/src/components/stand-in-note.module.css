@@ -1,0 +1,70 @@
+.row {
+  padding: 0 14px 12px;
+}
+.note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.field {
+  width: 100%;
+  min-height: 72px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: var(--text-bg);
+  box-shadow: inset 0 0 0 0.5px var(--hairline-strong);
+  color: var(--text);
+  line-height: 1.45;
+  resize: vertical;
+  user-select: text;
+}
+.field:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--accent) 70%, var(--hairline-strong)), var(--focus-ring);
+}
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-3);
+  font-size: 0.86rem;
+}
+.inline {
+  padding: 4px 0 0 22px;
+  font-size: 0.88rem;
+}
+.line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.quote {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.link {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: default;
+}
+.link:hover {
+  text-decoration: underline;
+}
+.small {
+  min-height: 52px;
+  font-size: 0.92rem;
+}
+.hint {
+  margin-top: 4px;
+  color: var(--text-3);
+}

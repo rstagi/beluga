@@ -174,6 +174,8 @@ function sedPrints(args: readonly string[]): boolean {
   return script;
 }
 
+const CM_READS = new Set(['status', 'log', 'find', 'cat', 'history', 'ls', 'wi', 'workspaceinfo', 'getstatus', 'version']);
+
 function simpleReads(segment: string): boolean {
   const all = words(segment);
   const start = all.findIndex((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
@@ -183,6 +185,8 @@ function simpleReads(segment: string): boolean {
   const [program, ...args] = all.slice(start);
   if (!program) return true;
   if (program === 'git') return gitReads(args);
+  // Plastic's cm, only what looks (never diff: with two revisions it opens a window).
+  if (program === 'cm') return CM_READS.has(args[0] ?? '') && !args.some((a) => a.startsWith('--file') || a.startsWith('--download'));
   if (program === 'npm' || program === 'pnpm' || program === 'yarn') return npmReads(args);
   if (program === 'node' || program === 'python3' || program === 'python') return args.length === 1 && (args[0] === '--version' || args[0] === '-v' || args[0] === '-V');
   if (program === 'sed') return sedPrints(args);

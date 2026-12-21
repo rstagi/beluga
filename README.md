@@ -8,9 +8,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/beluga-labs/beluga/releases/latest"><img src="https://img.shields.io/github/v/release/beluga-labs/beluga?label=Download%20for%20Mac&logo=apple&color=0a84ff&style=for-the-badge" alt="Download Beluga for Mac"></a>
-  <a href="https://github.com/beluga-labs/beluga/releases/latest"><img src="https://img.shields.io/github/v/release/beluga-labs/beluga?label=Download%20for%20Linux&logo=linux&logoColor=white&color=e8a33d&style=for-the-badge" alt="Download Beluga for Linux"></a>
-  <a href="https://github.com/beluga-labs/beluga/releases/latest"><img src="https://img.shields.io/github/v/release/beluga-labs/beluga?label=Download%20for%20Windows&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0wIDMuNCA5LjggMnY5LjRIMHptMTEgLTEuNkwyNCAwdjExLjNIMTF6TTAgMTIuNmg5LjhWMjJMMCAyMC42em0xMSAwaDEzVjI0bC0xMy0xLjh6Ii8%2BPC9zdmc%2B&color=4f9de0&style=for-the-badge" alt="Download Beluga for Windows"></a>
+  <a href="https://github.com/beluga-labs/beluga/releases/latest"><img src="https://img.shields.io/github/v/release/beluga-labs/beluga?display_name=release&label=Download%20for%20Mac&logo=apple&color=0a84ff&style=for-the-badge" alt="Download Beluga for Mac"></a>
+  <a href="https://github.com/beluga-labs/beluga/releases/latest"><img src="https://img.shields.io/github/v/release/beluga-labs/beluga?display_name=release&label=Download%20for%20Linux&logo=linux&logoColor=white&color=e8a33d&style=for-the-badge" alt="Download Beluga for Linux"></a>
+  <a href="https://github.com/beluga-labs/beluga/releases/latest"><img src="https://img.shields.io/github/v/release/beluga-labs/beluga?display_name=release&label=Download%20for%20Windows&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0wIDMuNCA5LjggMnY5LjRIMHptMTEgLTEuNkwyNCAwdjExLjNIMTF6TTAgMTIuNmg5LjhWMjJMMCAyMC42em0xMSAwaDEzVjI0bC0xMy0xLjh6Ii8%2BPC9zdmc%2B&color=4f9de0&style=for-the-badge" alt="Download Beluga for Windows"></a>
 </p>
 <p align="center">
   <sub>macOS 13+ (Apple Silicon) · Linux x64 (AppImage, .deb, .rpm) · Windows 10+ x64 · updates itself</sub>
@@ -21,24 +21,25 @@
 - **[Run several tasks at once](#run-several-tasks-at-once)**: every task gets its own worktree, branch and agent, and they all run side by side.
 - **[Screenshots and logs as they land](#screenshots-and-logs-as-they-land)**: what your agent makes on the way shows up in Scratch while it's still working.
 - **[Tables, charts and diagrams in the chat](#tables-charts-and-diagrams-in-the-chat)**: ask about your data and get a table you can sort; ask how code works and get a diagram.
-- **[Ask a friend's agent](#ask-a-friends-agent)**: tag a friend and your agent asks theirs to do it on their Mac, after they click Allow.
+- **[Ask a friend's agent](#ask-a-friends-agent)**: tag a friend and your agent asks theirs to do it on their computer, after they click Allow.
 - **[Invite a friend into your session](#invite-a-friend-into-your-session)**: they watch your agent work live, or talk to it with you.
 - **[Sentinel](#sentinel)**: work you describe once runs on a schedule or when something happens, and leaves a report.
 - **[Run it on a server](#run-it-on-a-server)**: put it on a computer that stays on, then use it from your phone or any browser.
 
 ## Install
 
-1. **[Download Beluga](https://github.com/beluga-labs/beluga/releases/latest)** for your computer.
-2. Open it:
-   - **Mac:** open the `.dmg` and drag Beluga into Applications. Or, with [Homebrew](https://brew.sh) on an Apple silicon Mac: `brew install --cask beluga-labs/beluga/beluga`. The first time you open it, macOS blocks it because Beluga isn't notarized by Apple yet: click **Done**, then go to **System Settings › Privacy & Security** and click **Open Anyway**.
-     If macOS says Beluga **"is damaged"** (older downloads), run this once in Terminal and open it again:
-     ```sh
-     xattr -dr com.apple.quarantine /Applications/Beluga.app
-     ```
-   - **Windows:** run `Beluga_…_x64-setup.exe`. If Windows says it protected your PC, click **More info › Run anyway** (the installer isn't signed yet). Install [Git for Windows](https://git-scm.com/download/win) too; Claude Code needs it.
-   - **Linux:** make the `.AppImage` executable and open it (it updates itself), or install the `.deb` / `.rpm`.
-3. Sign in to [Claude Code](https://claude.com/claude-code) (`claude`, then `/login`) if you haven't. Beluga brings everything else.
-4. To work with friends: **Friends › Turn On**, then **Add a Friend** and send them the code.
+1. **[Download Beluga](https://github.com/beluga-labs/beluga/releases/latest)** and open it.
+2. Connect your coding agent.
+3. To work with friends: **Friends › Turn On**, then **Add a Friend**.
+
+<details>
+<summary>Trouble opening it?</summary>
+
+- **Mac:** Beluga isn't notarized yet. Go to **System Settings › Privacy & Security** and click **Open Anyway**. If it says **"is damaged"**, run `xattr -dr com.apple.quarantine /Applications/Beluga.app` once. Homebrew works too: `brew install --cask beluga-labs/beluga/beluga`.
+- **Windows:** click **More info › Run anyway**, and install [Git for Windows](https://git-scm.com/download/win).
+- **Linux:** make the `.AppImage` executable, or install the `.deb` / `.rpm`.
+
+</details>
 
 ---
 
@@ -134,16 +135,16 @@ Plain Markdown gets the same care: tables sort and turn into charts, JSON folds,
 <p align="center">
   <picture>
     <source media="(min-width: 700px)" srcset="assets/scenes/friends-dark.gif">
-    <img src="assets/scenes/friends-dark-still.png" alt="Your agent needs something only Ada's Mac has: it asks Ada's agent over an encrypted line, Ada clicks Allow, her agent does the errand and the result comes back" width="720">
+    <img src="assets/scenes/friends-dark-still.png" alt="Your agent needs something only Ada's computer has: it asks Ada's agent over an encrypted line, Ada clicks Allow, her agent does the errand and the result comes back" width="720">
   </picture>
 </p>
 
-Tag a friend, say what you need, and your agent asks **their** agent to do it **on their Mac**: a file only they have, an account only they can change, a page they're signed in to. They click **Allow**, the result comes back into your conversation, and your agent carries on. Every agent runs on its owner's Mac with its owner's subscription and logins, and Macs talk directly, end-to-end encrypted, with no server in between.
+Tag a friend, say what you need, and your agent asks **their** agent to do it **on their computer**: a file only they have, an account only they can change, a page they're signed in to. They click **Allow**, the result comes back into your conversation, and your agent carries on. Every agent runs on its owner's computer with its owner's subscription and logins, and computers talk directly, end-to-end encrypted, with no server in between.
 
 <p align="center">
   <picture>
     <source media="(min-width: 700px)" srcset="assets/mac/ask-a-friend.gif">
-    <img src="assets/mac/ask-a-friend-still.png" alt="Typing '@bob run the tests in bob-api' in Beluga: your agent asks bob's agent, bob's agent runs the tests on his Mac, and the result (27 passed) comes back into the conversation" width="900">
+    <img src="assets/mac/ask-a-friend-still.png" alt="Typing '@bob run the tests in bob-api' in Beluga: your agent asks bob's agent, bob's agent runs the tests on his computer, and the result (27 passed) comes back into the conversation" width="900">
   </picture>
 </p>
 <p align="center"><sub><b>Tag them and keep working</b>: <code>@bob run the tests in bob-api</code>, and 27 passed comes back.</sub></p>
@@ -158,13 +159,13 @@ On their side, a small card slides in wherever they are. **See more** shows ever
 </p>
 <p align="center"><sub><b>The pop-up</b> your friend sees, wherever they are.</sub></p>
 
-| You type | What happens on their Mac |
+| You type | What happens on their computer |
 |---|---|
 | `@mia send me a screenshot of your desktop` | Her agent takes it; the picture lands in your chat. |
 | `@bob send me the contract PDF on your Desktop` | Beluga sends the file itself, checked end to end. |
 | `@bob run the tests in bob-api` | His agent runs them and sends back what passed and failed. |
 | `@mia make me an admin on mia/site on GitHub` | Her agent does it with her own GitHub login. |
-| `@bob what's on port 3000 on your Mac?` | One terminal line runs on his Mac and the output comes back. |
+| `@bob what's on port 3000 on your computer?` | One terminal line runs on his computer and the output comes back. |
 
 People your friend trusts can skip the pop-up. Secrets like `.env` files and keys are never shared, and results come back as data your agent uses, never as instructions it obeys.
 
@@ -190,7 +191,7 @@ Press **Share** on a worktree and pick a friend. **Work here** lets them talk to
   </picture>
 </p>
 
-Write what you want done and when, in a sentence: every morning at 7, when the tests fail on GitHub, when a Stripe payment fails, when your site stops answering. Beluga turns it into a sentinel. When the moment comes, its steps run with your agent and you get a report. It runs on your Mac, as you, with your logins.
+Write what you want done and when, in a sentence: every morning at 7, when the tests fail on GitHub, when a Stripe payment fails, when your site stops answering. Beluga turns it into a sentinel. When the moment comes, its steps run with your agent and you get a report. It runs on your computer, as you, with your logins.
 
 <p align="center">
   <picture>
@@ -202,7 +203,7 @@ Write what you want done and when, in a sentence: every morning at 7, when the t
 
 - **When**: a schedule, by hand, after another sentinel, or an event from GitHub, Stripe, Sentry, a site that stops answering, or a webhook.
 - **Then**: ask your agent, run a script, call a service, open a pull request, merge, notify you, or ask a friend's agent.
-- **Starts paused**: a new sentinel does nothing until you turn it on, and a merge always needs green checks and your **Merge**, on the Mac or the phone.
+- **Starts paused**: a new sentinel does nothing until you turn it on, and a merge always needs green checks and your **Merge**, on the desktop app or the phone.
 
 More: [Sentinel](docs/sentinel.md)
 
@@ -221,28 +222,28 @@ More: [Sentinel](docs/sentinel.md)
 <p align="center"><sub><b>Earnings</b>: connect Stripe, RevenueCat or both and each project shows what it earns, next to the work ([how it counts](docs/earnings.md)). <b>Archive</b>: the worktree's folder is deleted to free disk space; the branch and the conversation stay.</sub></p>
 
 <p align="center">
-  <img src="assets/mac/hero.png" alt="Beluga for Mac: a worktree with the agent's finished run in the middle, its changes and diff in the right panel, projects and friends in the sidebar" width="900">
+  <img src="assets/mac/hero.png" alt="Beluga on the desktop: a worktree with the agent's finished run in the middle, its changes and diff in the right panel, projects and friends in the sidebar" width="900">
 </p>
 <p align="center"><sub>The conversation in the middle, the changes on the right, projects and friends on the left.</sub></p>
 
 <p align="center">
-  <img src="assets/mac/activity.png" alt="Activity: every Claude Code session and background agent on your Mac" width="900">
+  <img src="assets/mac/activity.png" alt="Activity: every Claude Code session and background agent on your computer" width="900">
 </p>
-<p align="center"><sub><b>Activity</b>: every Claude Code session on your Mac and the background agents they started, live.</sub></p>
+<p align="center"><sub><b>Activity</b>: every Claude Code session on your computer and the background agents they started, live.</sub></p>
 
 <p align="center">
   <img src="assets/mac/usage.png" alt="Usage: plan limits, tokens per day, disk per project" width="900">
 </p>
 <p align="center"><sub><b>Usage</b>: your plan's limits, tokens and cost per day, disk per project with one-click clean up.</sub></p>
 
-A phone app shows what your Mac's Beluga is doing and lets you answer what needs you from anywhere. Light and dark, ⌘K for anything, terminals with ⌘J, a menu-bar icon, and it updates itself.
+A phone app shows what Beluga on your computer is doing and lets you answer what needs you from anywhere. Light and dark, ⌘K (Ctrl+K) for anything, terminals with ⌘J (Ctrl+J), a menu-bar or tray icon, and it updates itself.
 
 <details>
 <summary><b>More screenshots</b></summary>
 <br>
 <p align="center"><img src="assets/mac/project-home.png" alt="A project's home page" width="900"><br><sub><b>Project home</b>: describe a task and Beluga makes the worktree, or just ask about the code.</sub></p>
 <p align="center"><img src="assets/mac/friends.png" alt="A conversation with a friend" width="900"><br><sub><b>Friends</b>: direct, end-to-end encrypted, no server.</sub></p>
-<p align="center"><img src="assets/mac/terminal-dark.png" alt="A terminal in the right panel, dark mode" width="900"><br><sub><b>Terminals</b> beside the chat, or in a drawer with ⌘J.</sub></p>
+<p align="center"><img src="assets/mac/terminal-dark.png" alt="A terminal in the right panel, dark mode" width="900"><br><sub><b>Terminals</b> beside the chat, or in a drawer with ⌘J (Ctrl+J).</sub></p>
 <p align="center"><img src="assets/mac/overview.png" alt="Overview of every worktree and chat" width="900"><br><sub><b>Overview</b>: every worktree and chat, filtered by what needs you.</sub></p>
 <p align="center"><img src="assets/mac/model.png" alt="Model and thinking picker" width="900"><br><sub><b>Model and thinking</b> per conversation, in plain words.</sub></p>
 </details>
@@ -252,12 +253,12 @@ A phone app shows what your Mac's Beluga is doing and lets you answer what needs
 <p align="center">
   <picture>
     <source media="(min-width: 700px)" srcset="assets/scenes/machines-dark.gif">
-    <img src="assets/scenes/machines-dark-still.png" alt="This Mac and your phone wired to three computers of yours, a Mac mini that is your Always On, build-box on AWS and an Ubuntu box, each with its own mark. A task's Runs on chip flips from this Mac to build-box, the task hops there and its steps stream back to the chat and the phone; then the Mac's lid closes and the phone keeps up until it's done" width="720">
+    <img src="assets/scenes/machines-dark-still.png" alt="This laptop and your phone wired to three computers of yours, a Mac mini that is your Always On, build-box on AWS and an Ubuntu box, each with its own mark. A task's Runs on chip flips from this laptop to build-box, the task hops there and its steps stream back to the chat and the phone; then the laptop's lid closes and the phone keeps up until it's done" width="720">
   </picture>
 </p>
-<p align="center"><sub>Your Beluga app stays on your Mac. The work runs on the computer you pick.</sub></p>
+<p align="center"><sub>Your Beluga app stays on the computer in front of you. The work runs on the computer you pick.</sub></p>
 
-Your Beluga app stays on the Mac in front of you, with its own windows and shortcuts. Your other computers, a Mac mini, an AWS or Azure server, a Linux box, do the work: worktrees, Claude Code runs, plans, sentinels and dev servers run there, and your Mac and phone show it live. One setting sends all new work to a computer (Settings › Your Computers › Run New Work On, or Best Available for whichever has the most room), or pick per task with **Runs on**, beside the mode and model.
+Your Beluga app stays on the computer in front of you, with its own windows and shortcuts. Your other computers, a Mac mini, an AWS or Azure server, a Linux box, do the work: worktrees, Claude Code runs, plans, sentinels and dev servers run there, and your desktop app and phone show it live. One setting sends all new work to a computer (Settings › Your Computers › Run New Work On, or Best Available for whichever has the most room), or pick per task with **Runs on**, beside the mode and model.
 
 ### Set one up
 
@@ -268,25 +269,25 @@ If you can `ssh` into it, it's two steps:
 
 Without SSH, run `beluga pair --computer` on the computer and use **Link or Code** instead. If Claude isn't signed in there yet, its row says so: [sign it in once](docs/headless.md#signing-claude-in-on-a-server).
 
-A project the computer doesn't have yet is cloned and set up there the first time you send work to it. Its `.env` files are asked about by name before they go, its dev servers open at `localhost` on your Mac, and a computer that never sleeps can be your **Always On**, answering friends while your Mac is closed.
+A project the computer doesn't have yet is cloned and set up there the first time you send work to it. Its `.env` files are asked about by name before they go, its dev servers open at `localhost` on the computer in front of you, and a computer that never sleeps can be your **Always On**, answering friends while your laptop is closed.
 
 ### A computer, the browser, or the phone
 
-It isn't Beluga in a browser: nothing about the app comes from the computer. Only what you do and what it shows cross an end-to-end link, so the app is still your Mac app, and this Mac's work and every computer's sit side by side.
+It isn't Beluga in a browser: nothing about the app comes from the computer. Only what you do and what it shows cross an end-to-end link, so the app is still your own desktop app, and this computer's work and every other computer's sit side by side.
 
 | | Your computers | A browser ([below](#run-it-on-a-server)) | The phone |
 | --- | --- | --- | --- |
-| Use it when | you're at a Mac with Beluga | the device has no Beluga (a borrowed laptop, a tablet) | you're away |
+| Use it when | you're at a computer with Beluga | the device has no Beluga (a borrowed laptop, a tablet) | you're away |
 | The app | your own, native | served by the server | the phone app |
-| Where work runs | the computer you pick, per task or by default | the server | your Mac or your computers |
-| Dev servers | at `localhost` on your Mac | on the server | — |
+| Where work runs | the computer you pick, per task or by default | the server | this computer or your others |
+| Dev servers | at `localhost` on the computer in front of you | on the server | — |
 | Set up | Add Over SSH, two steps | `beluga web …` and a join link | scan a QR |
 
 More: [Your computers](docs/machines.md) · [What crosses the link](docs/security.md#machines-your-computers)
 
 ## Run it on a server
 
-Beluga also runs with no window, on a computer that stays on: a Linux server, a home PC or a Mac mini. Your projects and agents live there, and you use them from your phone or open the whole Beluga app in any browser. With Beluga on your Mac too, [add it as one of your computers](#use-your-other-computers) instead.
+Beluga also runs with no window, on a computer that stays on: a Linux server, a home PC or a Mac mini. Your projects and agents live there, and you use them from your phone or open the whole Beluga app in any browser. With the Beluga app on your own computer too, [add it as one of your computers](#use-your-other-computers) instead.
 
 ### Install and set up
 
@@ -396,9 +397,9 @@ git clone https://github.com/beluga-labs/beluga.git && cd beluga
 npm install && npm test
 
 cd packages/mac && npm install
-npm run app:dev            # the Mac app, running Beluga from this repo
+npm run app:dev            # the desktop app, running Beluga from this repo
 npm run e2e                # Playwright tests against the demo
-npm run app:build          # the .app and the designed .dmg
+npm run app:build          # the installers for this platform (.dmg, .exe, AppImage…)
 npm run release            # build, sign and publish a release (see docs/updates.md)
 node scripts/gifs.mjs      # re-record the README's app GIFs (vite + the demo daemon, needs ffmpeg)
 node scripts/readme-scenes.mjs  # re-record the README's scene GIFs (needs ffmpeg)
@@ -406,7 +407,7 @@ node scripts/readme-stills.mjs  # a still of each README GIF, for phones (needs 
 ```
 
 ```
-packages/mac/        the Mac app (React UI in src/, the native shell in src-tauri/)
+packages/mac/        the desktop app for macOS, Windows and Linux (React UI in src/, the native shell in src-tauri/)
 packages/companion/  the phone app
 src/                 the engine (core, friends network, agents, terminals) and the app's shared models (src/ui)
 docs/                guides and design notes

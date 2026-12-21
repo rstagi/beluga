@@ -9,7 +9,6 @@ export type WorkMenuKind =
   /** A project's setup and run commands. */
   | { readonly kind: 'scripts'; readonly projectId: string; readonly tab?: 'general' | 'environment' | 'worktrees' }
   /** Start from a template (fills the box), or manage them. */
-  | { readonly kind: 'templates'; readonly manage?: boolean }
   /** Pick who takes over a workspace. */
   /** Pick a project on a friend's computer to start a worktree in. */
   | { readonly kind: 'remote_ws'; readonly peerId: string }
@@ -64,23 +63,6 @@ function scriptsMenu(state: AppState, projectId: string): MenuSpec | undefined {
   };
 }
 
-function templatesMenu(state: AppState, manage: boolean): MenuSpec {
-  return {
-    title: manage ? 'Templates' : 'Start from a template',
-    intro: [manage ? 'Your own templates can be removed here. Save new ones with /template save <name>: <what to do>.' : 'Pick one: it fills the box below, ready to finish and send.', ''],
-    options: [
-      ...state.templates.map((t) =>
-        manage && !t.builtIn
-          ? { id: `tpl-del:${t.id}`, label: `Remove "${t.name}"`, hint: t.prompt.slice(0, 60) }
-          : { id: `tpl:${t.id}`, label: t.name, hint: `${t.plan ? 'plans first · ' : ''}${t.prompt.slice(0, 70)}${t.prompt.length > 70 ? '…' : ''}` },
-      ),
-      { id: 'tpl-save', label: '+ Save a new template…', hint: 'name: what your agent should do' },
-      ...(manage ? [] : [{ id: 'tpl-manage', label: 'Manage templates…', hint: '' }]),
-      { id: 'close', label: 'Close', hint: 'Esc' },
-    ],
-  };
-}
-
 function remoteWsMenu(state: AppState, peerId: string): MenuSpec | undefined {
   const peer = state.peers.find((p) => p.peerId === peerId);
   if (!peer) return undefined;
@@ -95,7 +77,7 @@ function remoteWsMenu(state: AppState, peerId: string): MenuSpec | undefined {
   };
 }
 
-/** Menus for workspace features (PR, scripts, templates, remote worktrees); null when it's not one of these. */
+/** Menus for workspace features (PR, scripts, remote worktrees); null when it's not one of these. */
 export function workMenuSpec(state: AppState, menu: { readonly kind: string }): MenuSpec | undefined | null {
   const m = menu as WorkMenuKind;
   switch (m.kind) {
@@ -103,8 +85,6 @@ export function workMenuSpec(state: AppState, menu: { readonly kind: string }): 
       return prMenu(state, m.id);
     case 'scripts':
       return scriptsMenu(state, m.projectId);
-    case 'templates':
-      return templatesMenu(state, Boolean(m.manage));
     case 'remote_ws':
       return remoteWsMenu(state, m.peerId);
     case 'ws_more':

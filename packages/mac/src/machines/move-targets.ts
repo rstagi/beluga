@@ -4,7 +4,10 @@ import type { MovePlace } from '@beluga/machines/move-plan.js';
 import { sameRepo } from '@beluga/shared/repo-key.js';
 import { useBeluga } from '../lib/beluga.js';
 import { thisComputer, upFirst } from '../lib/os-words.js';
-import { clientOf, projectReadyOn } from './start-there.js';
+import { useMemo } from 'react';
+import { useFactories } from '../factory/join/factories.js';
+import { type HeldTarget, type MoveTarget, movePlaces } from './move-targets-model.js';
+import { clientOf, plasticReady, projectReadyOn, reachNow } from './start-there.js';
 import { useMachines } from './use-machines.js';
 
 /**
@@ -13,11 +16,7 @@ import { useMachines } from './use-machines.js';
  * work's project there (by origin, else name), getting it ready on a computer that lacks it.
  */
 
-export interface MoveTarget {
-  readonly place: MovePlace;
-  /** The computer (none: This Mac). */
-  readonly machine?: MachineView;
-}
+export type { HeldTarget, MoveTarget } from './move-targets-model.js';
 
 export interface MoveTargets {
   /** No computer is paired: there's nowhere to move to. */
@@ -27,13 +26,19 @@ export interface MoveTargets {
   /** That computer's client (the page's). */
   readonly fromClient: SocketClient;
   readonly targets: readonly MoveTarget[];
+  /** Your computers that don't answer now: only a started worktree's Runs on offers them (it wakes them on Send). */
+  readonly asleep: readonly MoveTarget[];
+  /** Your computers on another version: shown, not pickable. */
+  readonly held: readonly HeldTarget[];
+  /** Wakes a sleeping computer (machines.reach, a few tries) and checks it can run `runtime`; throws the no-answer words. */
+  readonly reach: (t: MoveTarget, runtime: string) => Promise<MoveTarget>;
   readonly clientFor: (t: MoveTarget) => Promise<SocketClient>;
   /** The project's id there; `say` hears each step of getting it ready. */
   readonly projectOn: (t: MoveTarget, client: SocketClient, project: { readonly name: string; readonly origin?: string }, say: (words: string) => void) => Promise<string>;
 }
 
 /** A project on This Mac: the one with the same origin, else the same name. */
-async function projectHere(home: SocketClient, project: { readonly name: string; readonly origin?: string }): Promise<string> {
+export async function projectHere(home: SocketClient, project: { readonly name: string; readonly origin?: string }): Promise<string> {
   const mine = home.store.getState().projects.filter((p) => p.root && !p.error);
   if (project.origin) {
     for (const p of mine) {
@@ -49,18 +54,26 @@ async function projectHere(home: SocketClient, project: { readonly name: string;
 export function useMoveTargets(): MoveTargets {
   const { home, client, machine, ui } = useBeluga();
   const machines = useMachines(home);
+  const factories = useFactories();
   const hereName = upFirst(thisComputer());
-  const from: MovePlace = machine ? { id: machine, name: machines.find((m) => m.id === machine)?.name ?? 'that computer' } : { name: hereName };
-  const targets: MoveTarget[] = [
-    ...(machine ? [{ place: { name: hereName } }] : []),
-    ...machines.filter((m) => m.id !== machine && m.status !== 'offline' && !m.readOnly).map((m) => ({ place: { id: m.id, name: m.name }, machine: m })),
-  ];
+  // Your computers and the factories you're in: a member's factory isn't one of their computers.
+  const p = useMemo(() => movePlaces(machines, factories, machine, hereName), [machines, factories, machine, hereName]);
+  const at = (m: MachineView): MoveTarget => ({ place: { id: m.id, name: m.name }, machine: m });
   return {
-    none: !machines.length,
-    from,
+    none: p.none,
+    from: p.from,
     fromClient: client,
-    targets,
+    targets: p.targets,
+    asleep: p.asleep,
+    held: p.held,
+    reach: async (t, runtime) => (t.machine && t.asleep ? at(await reachNow(home, t.machine, runtime)) : t),
     clientFor: async (t) => (t.machine ? clientOf(t.machine, { home, windowUi: ui.windowStore }) : home),
-    projectOn: (t, to, project, say) => (t.machine ? projectReadyOn(to, t.machine, project, () => say(`Getting ${project.name} ready on ${t.place.name}…`)) : projectHere(home, project)),
+    projectOn: async (t, to, project, say) => {
+      if (!t.machine) return projectHere(home, project);
+      // A Plastic project: made there on the branch it's on where it comes from, code only when it is there.
+      const from = project.origin?.startsWith('plastic:') ? client.store.getState().projects.find((p) => p.name === project.name && p.root) : undefined;
+      const plastic = from ? await plasticReady(client, from.id) : undefined;
+      return projectReadyOn(to, t.machine, { ...project, ...(plastic ? { plastic } : {}) }, () => say(`Getting ${project.name} ready on ${t.place.name}…`));
+    },
   };
 }

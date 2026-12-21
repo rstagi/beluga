@@ -18,6 +18,7 @@ import { WorkspaceManager } from '../src/workspaces/manager.js';
 import { WorkspaceStore } from '../src/workspaces/store.js';
 import type { Project, Workspace } from '../src/workspaces/types.js';
 import { waitFor } from './helpers.js';
+import { STEERED_IN } from '../src/shared/claude-notices.js';
 
 const ME = 'me';
 const PROJECT = { id: 'p1', name: 'app', root: '/code/app', base: 'main' };
@@ -501,6 +502,59 @@ describe('thread_message', () => {
     expect(t.asks[1]!.urgent).toBe(true);
   });
 
+  it('B2-158: a message read mid-turn ends with that turn, with its answer, and nothing stays owed', async () => {
+    const t = setup();
+    const child = idOf(await t.tools().start({ task: 'one' }));
+    const [turn, chan] = [t.asks[0]!.id, `ws:${child}`];
+    t.event(chan, turn, 'started');
+    t.tools().message({ id: child, text: 'Stop that', mode: 'steer' });
+    t.finish(chan, t.asks[1]!.id, 'done', STEERED_IN);
+    expect(t.chats.get(child)!.thread!.outcome).toBeUndefined();
+    expect(t.chats.get(child)!.thread!.owed).toEqual([turn, t.asks[1]!.id]);
+    t.finish(chan, turn, 'done', 'Both done.');
+    expect(t.chats.get(child)!.thread!.outcome).toMatchObject({ state: 'done', summary: 'Both done.' });
+    expect(t.chats.get(child)!.thread!.owed).toEqual([]);
+  });
+
+  it('BLG-1619: a steer read mid-turn, then one steered after the turn, each leave owed with their turn', async () => {
+    const t = setup();
+    const child = idOf(await t.tools().start({ task: 'one' }));
+    const [turn, chan] = [t.asks[0]!.id, `ws:${child}`];
+    t.event(chan, turn, 'started');
+    t.tools().message({ id: child, text: 'Design notes', mode: 'steer' });
+    const read = t.asks[1]!.id;
+    t.event(chan, read, 'started');
+    t.finish(chan, read, 'done', STEERED_IN);
+    t.finish(chan, turn, 'done', 'Built and committed.');
+    expect(t.chats.get(child)!.thread!.owed).toEqual([]);
+    t.tools().message({ id: child, text: 'News from the other thread', mode: 'steer' });
+    const next = t.asks[2]!.id;
+    t.event(chan, next, 'started');
+    t.finish(chan, next, 'done', 'Merged it in.');
+    expect(t.chats.get(child)!.thread).toMatchObject({ owed: [], outcome: { state: 'done', summary: 'Merged it in.' } });
+    expect(JSON.parse(await t.tools().status({ id: child })).state).toBe('done');
+  });
+
+  it('BLG-1619: an owed turn nothing carries any more settles at the next final event: covered by its answer, or interrupted', async () => {
+    const t = setup();
+    const child = idOf(await t.tools().start({ task: 'one' }));
+    const [turn, chan] = [t.asks[0]!.id, `ws:${child}`];
+    t.finish(chan, turn, 'done', 'All green.');
+    const owe = (owed: string[]) => t.chats.set(child, { ...t.chats.get(child)!, thread: { ...t.chats.get(child)!.thread!, owed } });
+    // Its card ended with the answer on the record: only the owed entry goes.
+    owe([turn]);
+    t.finish('ws:root', 'elsewhere', 'done', 'x');
+    expect(t.chats.get(child)!.thread).toMatchObject({ owed: [], outcome: { summary: 'All green.' } });
+    // Never sent from here and no card (a restart's leftover): interrupted, and the parent hears it.
+    owe(['lost']);
+    t.finish('ws:root', 'elsewhere-2', 'done', 'x');
+    expect(t.chats.get(child)!.thread).toMatchObject({ owed: [], outcome: { state: 'interrupted' } });
+    // A message just sent stays owed until its run starts.
+    t.tools().message({ id: child, text: 'more' });
+    t.finish('ws:root', 'elsewhere-3', 'done', 'x');
+    expect(t.chats.get(child)!.thread!.owed).toEqual([t.asks[1]!.id]);
+  });
+
   it('refuses a steer on a runtime that cannot steer, and says so', async () => {
     const t = setup({ canSteer: () => false });
     const child = idOf(await t.tools().start({ task: 'one', agent: { runtime: 'codex' } }));
@@ -509,14 +563,21 @@ describe('thread_message', () => {
     expect(t.chats.get(child)!.thread!.owed).toHaveLength(1);
   });
 
-  it('refuses an archived thread, and clears an old stop on a new message', async () => {
-    const t = setup();
+  it('restores an archived thread before its message (refused where it cannot), and clears an old stop on a new message', async () => {
+    const restored: string[] = [];
+    const t = setup({ restore: async (id) => void (restored.push(id), t.chats.set(id, { ...t.chats.get(id)!, archived: false })) });
     const child = idOf(await t.tools().start({ task: 'one' }));
     t.tools().stop({ id: child });
     t.tools().message({ id: child, text: 'Carry on' });
     expect(t.chats.get(child)!.thread!.stopped).toBeUndefined();
     t.chats.set(child, { ...t.chats.get(child)!, archived: true });
-    expect(() => t.tools().message({ id: child, text: 'x' })).toThrow(/archived/);
+    expect(await t.tools().message({ id: child, text: 'x' })).toMatch(/Queued/);
+    expect(restored).toEqual([child]);
+    expect(t.asks.at(-1)!.channel).toBe(`ws:${child}`);
+    const without = setup();
+    const other = idOf(await without.tools().start({ task: 'one' }));
+    without.chats.set(other, { ...without.chats.get(other)!, archived: true });
+    await expect(without.tools().message({ id: other, text: 'x' })).rejects.toThrow(/archived/);
   });
 });
 
@@ -564,6 +625,20 @@ describe('thread_stop', () => {
 });
 
 describe('scope', () => {
+  it('thread_archive archives the thread it names, and thread_delete keeps its work unless discard', async () => {
+    const archived: string[] = [];
+    const removed: Array<readonly [string, readonly string[]]> = [];
+    const t = setup({ archive: async (id) => (archived.push(id), true), remove: async (id, told) => (removed.push([id, told]), true), deleteLoss: async () => ({ files: 2, unpushed: 0 }) });
+    const child = idOf(await t.tools().start({ task: 'one' }));
+    const grand = idOf(await t.tools(`ws:${child}`).start({ task: 'two' }));
+    expect(await t.tools().archive({ id: child })).toMatch(/Archived/);
+    expect(archived).toEqual([child]);
+    await expect(t.tools().remove({ id: child })).rejects.toThrow(/2 uncommitted files/);
+    expect(removed).toEqual([]);
+    await t.tools().remove({ id: child, discard: true });
+    expect(removed).toEqual([[child, [grand]]]);
+  });
+
   it('a chat cannot read, message or stop a thread outside its subtree', async () => {
     const t = setup();
     t.add('stranger');
@@ -573,6 +648,8 @@ describe('scope', () => {
     await expect(outside.status({ id: child })).rejects.toThrow(/not under this chat/);
     expect(() => outside.message({ id: child, text: 'x' })).toThrow(/not under this chat/);
     expect(() => outside.stop({ id: child })).toThrow(/not under this chat/);
+    await expect(outside.archive({ id: child })).rejects.toThrow(/not under this chat/);
+    await expect(outside.remove({ id: child, discard: true })).rejects.toThrow(/not under this chat/);
     // Nor up or across its own tree.
     const inside = t.tools(`ws:${child}`);
     await expect(inside.status({ id: sibling })).rejects.toThrow(/not under this chat/);
@@ -751,8 +828,8 @@ describe('who gets the tools', () => {
     for (const def of createThreadToolDefs(threadTools as never)) expect(def.annotations).toMatchObject({ destructiveHint: false, openWorldHint: false });
   });
 
-  it('the policy allows the four tools without a prompt', () => {
-    expect(THREAD_TOOL_NAMES).toEqual(['thread_start', 'thread_status', 'thread_message', 'thread_stop'].map((n) => `mcp__beluga_threads__${n}`));
+  it('the policy allows the tools without a prompt', () => {
+    expect(THREAD_TOOL_NAMES).toEqual(['thread_start', 'thread_status', 'thread_message', 'thread_stop', 'thread_archive', 'thread_delete'].map((n) => `mcp__beluga_threads__${n}`));
     expect(createThreadToolDefs(threadTools as never).map((d) => `mcp__beluga_threads__${d.name}`)).toEqual(THREAD_TOOL_NAMES);
     for (const name of THREAD_TOOL_NAMES) expect(decideTool(name, {}, { cwd: '/x', roots: ['/x'], autoEdit: true })).toBe('allow');
   });

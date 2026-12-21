@@ -633,9 +633,11 @@ button.head:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
   margin-left: auto;
   padding: 0 7px;
   height: 18px;
+  white-space: nowrap;
   border-radius: 9px;
   color: var(--text-3);
   font-size: 0.8rem;
@@ -734,3 +736,23 @@ button.head:focus-visible {
     transition: none;
   }
 }
+
+/* The turn's now row: how long the whole turn has run, after the step's own time ("58s of 7m47s"). */
+.turnTime {
+  color: var(--text-3);
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Background work, still going: separate work on the side, not what the turn is doing now. No
+   Claude tint; an outline that says "apart" and a grey live dot (no words needed). */
+.side[data-running] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+.side[data-running] [class*='subTitle'] {
+  color: var(--text-2);
+  font-weight: 450;
+}
+

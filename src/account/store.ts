@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { CARRIED_SETTINGS } from '../machines/always-on-bundle.js';
+import { CARRIED_SETTINGS } from '../machines/network-files.js';
 import { readJson, writeJson } from '../net/mesh/files.js';
 import { ACCOUNT_ENTRIES, CARRIED_FILE, MANIFEST_FILE, avatarsDir, checkPeerId, entryPath, journalFile, listFile, parkStaging, parkedDir, restoreStaging, settingsFile } from './paths.js';
 
@@ -13,7 +13,7 @@ import { ACCOUNT_ENTRIES, CARRIED_FILE, MANIFEST_FILE, avatarsDir, checkPeerId, 
  * account without opening its files.
  *
  * Park and restore copy first and check the copy, then write a journal, then commit with renames,
- * as the Always On handover stages and checks before it swaps. A crash before the journal leaves the
+ * staged and checked before anything swaps. A crash before the journal leaves the
  * account where it was (the copy is dropped at next start); a crash after it is finished at next
  * start. Either way the account is whole in one place, never half in each.
  */

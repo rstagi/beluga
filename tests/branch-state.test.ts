@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { branchState } from '../src/core/branch-state.js';
+import { branchState, worktreeTasks } from '../src/core/branch-state.js';
+import type { PlanDone } from '../src/shared/plan-done.js';
 import type { PullRequest } from '../src/core/work-store.js';
 import { status } from '../src/workspaces/git.js';
 import type { Project, Workspace } from '../src/workspaces/types.js';
@@ -75,6 +76,27 @@ describe('branchState', () => {
     expect([local.label, local.steps[0]?.id]).toEqual(['Ready to merge', 'merge']);
   });
 
+  it('a git project’s buttons ignore “When a plan is ready”: that lead button is for Plastic projects only', () => {
+    const lead = (planDone: PlanDone, task = false, gh = true, changed = 0) => {
+      const w = ws({ status: { changed, ahead: 1, behind: 0 } });
+      const b = branchState({ projects: [{ ...project(w), scripts: { planDone } }], gh, prs: {}, conflicts: {} }, w, { task })!;
+      return b.steps.map((s) => s.id);
+    };
+    const before = lead({ do: 'pr' });
+    expect(before[0]).toBe('pr');
+    for (const planDone of [{ do: 'merge' }, { do: 'status', status: 'done' }, { do: 'agent', prompt: 'x' }] as const) {
+      expect(lead(planDone, true)).toEqual(before);
+      expect(lead(planDone, true, false)).toEqual(lead({ do: 'pr' }, true, false));
+      expect(lead(planDone, true, true, 2)).toEqual(lead({ do: 'pr' }, true, true, 2));
+    }
+  });
+
+  it('a worktree’s tasks to move are the unfinished ones it does or carries', () => {
+    const t = (key: string, status: string, over: { worktrees?: string[]; carriedBy?: string } = {}) => ({ key, status, worktrees: over.worktrees ?? [], ...(over.carriedBy ? { carriedBy: over.carriedBy } : {}) });
+    const issues = [t('A', 'in_progress', { worktrees: ['w1'] }), t('B', 'done', { worktrees: ['w1'] }), t('C', 'todo', { carriedBy: 'w1' }), t('D', 'todo', { worktrees: ['w2'] })];
+    expect(worktreeTasks(issues, 'w1').map((i) => i.key)).toEqual(['A', 'C']);
+  });
+
   it('nothing for the main folder or an archived worktree', () => {
     expect(at(ws({ kind: 'main' }))).toBeUndefined();
     expect(at(ws({ archived: true }))).toBeUndefined();
@@ -131,15 +153,16 @@ describe('merging into main here and on GitHub (BLG-1201)', () => {
     expect(branchState({ projects: [project(w, sync())], gh: true, prs: { [w.id]: pr() }, conflicts: {} }, w, { pins: { unshipped: 'merge_push' } })!.steps[0]?.id).toBe('merge_pr');
   });
 
-  it('the pin for a finished worktree picks Archive, Delete or Continue After Merge, even while main has work to update or push', () => {
+  it('the pin for a finished worktree picks Archive, Delete or Continue After Merge, even while main has work to update', () => {
     const w = ws({ base: 'origin/main', status: { changed: 0, ahead: 2, behind: 0, landed: true } });
     const ids = (done: 'archive' | 'delete' | 'continue_after_merge', s = sync()) => branchState({ projects: [project(w, s)], gh: true, prs: {}, conflicts: {} }, w, { pins: { merged: done } })!.steps.map((x) => x.id);
     expect(ids('archive')).toEqual(['archive', 'continue_after_merge', 'delete']);
     expect(ids('delete')).toEqual(['delete', 'archive', 'continue_after_merge']);
     expect(ids('continue_after_merge')[0]).toBe('continue_after_merge');
-    // Main to update or push: the work is in main already, so archiving or deleting loses nothing and your pin leads.
+    // Main to update: the work is in main already, so archiving or deleting loses nothing and your pin leads.
     expect(ids('delete', sync({ behind: 2 }))[0]).toBe('delete');
-    expect(ids('archive', sync({ ahead: 1 }))[0]).toBe('archive');
+    // Main to push (BLG-1390): the work is only here, so Push leads over the pin, which stays in the menu.
+    expect(ids('archive', sync({ ahead: 1 }))[0]).toBe('push_main');
     // No pin: updating or pushing main leads.
     expect(branchState({ projects: [project(w, sync({ behind: 2 }))], gh: true, prs: {}, conflicts: {} }, w)!.steps[0]?.id).toBe('update_main');
   });
@@ -180,7 +203,7 @@ describe('merging into main here and on GitHub (BLG-1201)', () => {
   it('merged here only: Push main leads; merged in both places: Archive stays', () => {
     const w = ws({ base: 'origin/main', status: { changed: 0, ahead: 2, behind: 0, landed: true } });
     const local = atSync(w, sync({ ahead: 1 }))!;
-    expect(local.label).toMatch(/^Merged on this /);
+    expect(local.label).toBe('Not on origin/main yet');
     expect(local.steps[0]?.id).toBe('push_main');
     const done = atSync(w, sync())!;
     expect([done.label, done.steps[0]?.id]).toEqual(['Merged', 'archive']);

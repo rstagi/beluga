@@ -26,7 +26,7 @@ for (const BUTTONS_W of [120, 0]) {
     await page.mouse.down();
     await page.mouse.move(1080, box.y + 300, { steps: 8 });
     await page.mouse.up();
-    await page.keyboard.press('ControlOrMeta+Alt+2');
+    await page.keyboard.press('ControlOrMeta+Alt+3');
     await expect(tab(page, 'Files')).toHaveAttribute('aria-selected', 'true');
     // Closed, then Info's key opens it: the panel slides in with Info picked.
     await page.keyboard.press('ControlOrMeta+Alt+0');

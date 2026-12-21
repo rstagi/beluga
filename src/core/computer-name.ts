@@ -10,7 +10,7 @@ export function computerName(): string {
   named = loadSettings().computerName;
   if (named) return named;
   try {
-    if (process.platform === 'darwin') named = execFileSync('scutil', ['--get', 'ComputerName'], { encoding: 'utf8', timeout: 2_000 }).trim() || undefined;
+    if (process.platform === 'darwin') named = execFileSync('scutil', ['--get', 'ComputerName'], { windowsHide: true, encoding: 'utf8', timeout: 2_000 }).trim() || undefined;
   } catch {
     // no scutil: the host name will do
   }

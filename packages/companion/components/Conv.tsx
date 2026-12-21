@@ -284,11 +284,12 @@ const STATUS: Record<string, { Icon: typeof Bot; tone: Tone }> = {
 export const statusIcon = (s: string) => STATUS[s] ?? STATUS.idle!;
 
 /** A conversation in a list (Home's Running now). */
-export function ConvCard({ c }: { readonly c: ConvSummary }) {
+/** One conversation as a card; `on`: it runs on that computer of yours (BLG-1432), named in its line, and opens there. */
+export function ConvCard({ c, on }: { readonly c: ConvSummary; readonly on?: { readonly id: string; readonly name: string } }) {
   const st = statusIcon(c.needsYou ? 'waiting' : c.status);
   const working = c.status === 'working';
   return (
-    <Press scaleTo={0.985} onPress={() => router.push(convHref(c.topic))} style={{ marginHorizontal: 16 }}>
+    <Press scaleTo={0.985} onPress={() => router.push(convHref(c.topic, on?.id) as never)} style={{ marginHorizontal: 16 }}>
       <Card style={{ padding: 14, gap: 8 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           {c.project && c.projectId ? (
@@ -307,7 +308,7 @@ export function ConvCard({ c }: { readonly c: ConvSummary }) {
               {c.title}
             </T>
             <T v="caption" numberOfLines={1}>
-              {[c.project, c.needsYou ? 'needs you' : undefined, ago(c.lastAt)].filter(Boolean).join(' · ')}
+              {[on?.name, c.project, c.needsYou ? 'needs you' : undefined, ago(c.lastAt)].filter(Boolean).join(' · ')}
             </T>
           </View>
           {c.fresh ? (

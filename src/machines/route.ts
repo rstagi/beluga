@@ -1,4 +1,5 @@
 import { sameRepo } from '../shared/repo-key.js';
+import type { FactoryView } from '../shared/factory.js';
 import type { MachineView } from './machines.js';
 import { placeNewWork } from './placement.js';
 
@@ -28,6 +29,8 @@ export interface RouteInput {
   readonly runtime: string;
   /** The project the work is in (none: work outside a project, a sentinel on the computer itself). */
   readonly project?: { readonly name: string; readonly origin?: string };
+  /** The factories you're in (BLG-1530): a pick of one goes there while it's online. */
+  readonly factories?: readonly Pick<FactoryView, 'id' | 'queue' | 'limits'>[];
 }
 
 /** The project on a computer: the one with the same origin, else the same name. */
@@ -38,9 +41,9 @@ export function projectThere(m: MachineView, project: { readonly name: string; r
 }
 
 export function routeWork(input: RouteInput): Route {
-  const { runsOn, machines, hereName, runtime, project } = input;
+  const { runsOn, machines, hereName, runtime, project, factories } = input;
   if (runsOn === 'here') return { where: 'here' };
-  const placed = placeNewWork(runsOn, machines, { name: hereName }, { runtime, ...(project?.origin ? { origin: project.origin } : {}) });
+  const placed = placeNewWork(runsOn, machines, { name: hereName }, { runtime, ...(project?.origin ? { origin: project.origin } : {}), ...(factories ? { factories } : {}) });
   if (placed.where === 'here') return { where: 'here', why: placed.why };
   // Placement already judged the computer for this runtime (a named one, and Best Available alike).
   const machine = machines.find((m) => m.id === placed.id)!;

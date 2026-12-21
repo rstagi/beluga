@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './fixtures.js';
+import { newWorktreeNoChat } from './helpers.js';
 
 /**
  * A worktree on Antigravity: the demo's Antigravity is the real Antigravity runtime over a scripted
@@ -36,7 +37,7 @@ test('start a worktree on Antigravity, approve a command, answer its question, s
 
   // 1. A new worktree, on Antigravity's Gemini (the picker's agent rail), with its first task.
   await sidebar(page).getByRole('button', { name: 'bob-api' }).first().hover();
-  await sidebar(page).getByRole('button', { name: 'New worktree in bob-api', exact: true }).click();
+  await newWorktreeNoChat(page, 'bob-api');
   await page.getByLabel('Worktree name').fill('e2e-antigravity');
   await chip(page).click();
   await page.getByRole('tab', { name: 'Antigravity' }).click();
@@ -99,7 +100,7 @@ test('its question pops up in English and in Chinese, titled for Antigravity, an
   await expect(sidebar(page)).toBeVisible();
   // A worktree on Antigravity whose first task is a question in Chinese.
   await sidebar(page).getByRole('button', { name: 'bob-api' }).first().hover();
-  await sidebar(page).getByRole('button', { name: 'New worktree in bob-api', exact: true }).click();
+  await newWorktreeNoChat(page, 'bob-api');
   await page.getByLabel('Worktree name').fill('e2e-antigravity-zh');
   await chip(page).click();
   await page.getByRole('tab', { name: 'Antigravity' }).click();

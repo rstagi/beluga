@@ -4,8 +4,8 @@ import type { DomainState } from '../store.js';
 import type { Workspace } from '../../workspaces/types.js';
 
 /**
- * Whose row stands for a conversation that has none of its own: a thread's, and a worktree made by
- * hand in a chat's folder, are part of the chat they came from. The sidebar, the categories, the
+ * Whose row stands for a conversation that has none of its own: a thread's, a worktree a chat works
+ * in, and a worktree made by hand in a chat's folder, are part of the chat they came from. The sidebar, the categories, the
  * badges and the phone's Work list all read this one rule. Pure and browser-safe.
  */
 
@@ -60,7 +60,8 @@ function work(state: HolderSource, on: boolean): Pick<Held, 'holders' | 'held'> 
   const ofSentinel = (id: string): boolean => sentinelOfChannel(state.sentinel, `${WS}${id}`) !== undefined;
   const chatOf = (w: Workspace): Workspace | undefined => {
     const thread = on ? parentIdOf(w) : undefined;
-    const id = thread ?? w.inChat;
+    // A worktree a chat works in is part of that chat (it has no conversation of its own).
+    const id = thread ?? w.chat ?? w.inChat;
     const chat = id === undefined || w.archived ? undefined : byId.get(id);
     if (!chat || chat.archived || chat.kind === 'main' || ofPlan(w.id) || ofSentinel(chat.id)) return undefined;
     // A worktree its agent made by hand (a milestone check's temporary one) stays inside a plan's chat too: the plan stands for both (BLG-1377).

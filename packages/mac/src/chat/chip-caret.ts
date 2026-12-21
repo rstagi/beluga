@@ -51,6 +51,22 @@ export function chipToDelete(spans: readonly ChipSpan[], start: number, end: num
   return spans.find((s) => (key === 'Backspace' ? s.start < start && start <= s.end : s.start <= start && start < s.end));
 }
 
+/** Next to a chip, these keep it whole: a space, or the end of a sentence or a bracket. */
+const KEEPS_APART = /[\s.,;:!?)\]}'"’”]/u;
+
+/**
+ * Words typed at a chip's edge would join its words and break it ("$API_KEY" then "x" is
+ * "$API_KEYx", no longer a key). What to type instead: the words with a space between them and
+ * the chip. Undefined: type them as they are (BLG-1395).
+ */
+export function apartFromChips(spans: readonly ChipSpan[], start: number, end: number, typed: string, before: string): string | undefined {
+  if (start !== end || !typed) return undefined;
+  const after = spans.some((s) => s.end === start) && !/\s$/u.test(before) && !KEEPS_APART.test(typed[0]!);
+  const ahead = spans.some((s) => s.start === start) && !/\s$/u.test(typed);
+  if (!after && !ahead) return undefined;
+  return `${after ? ' ' : ''}${typed}${ahead ? ' ' : ''}`;
+}
+
 /** The selection as the box keeps it (start before end, and which way it runs). */
 export function boxRange(sel: BoxSelection): { start: number; end: number; direction: 'forward' | 'backward' } {
   return sel.focus < sel.anchor ? { start: sel.focus, end: sel.anchor, direction: 'backward' } : { start: sel.anchor, end: sel.focus, direction: 'forward' };

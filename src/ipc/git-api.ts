@@ -8,7 +8,8 @@ import { z } from 'zod';
 
 const id = z.string().min(1).max(200);
 const name = z.string().max(200);
-const hash = z.string().regex(/^[0-9a-f]{4,64}$/i);
+// A git hash, or a Plastic changeset's number (git refuses a plain number as an unknown commit).
+const hash = z.string().regex(/^(?:[0-9a-f]{4,64}|\d{1,10})$/i);
 const LogOptions = z
   .object({
     branch: z.string().min(1).max(250).optional(),
@@ -28,6 +29,8 @@ export const GIT_API = {
   'git.updateMain': { args: z.tuple([id]) },
   // Push main: the default branch's own commits (Straight to main's) go to its remote, on top of anything new there, never forced → PushMainOutcome. A project id or one of its worktrees'.
   'git.pushMain': { args: z.tuple([id]) },
+  // Request (or Update) Plastic Review: a Plastic project's worktree checked in to its own Plastic child branch, with a code review on it → { ok, message }.
+  'git.plasticReview': { args: z.tuple([id]) },
   // Uncommitted changes in the way: stash, update, put them back → the outcome, plus restored / conflicts.
   'git.stashAndUpdate': { args: z.tuple([id]) },
   // Or move them to a new worktree first, then update → { wsId, outcome }.
@@ -48,6 +51,8 @@ export const GIT_API = {
   'git.log': { args: z.tuple([id, LogOptions.optional()]) },
   // Before merging a worktree: where it goes, its commits and files, and what would stop it → MergePreview.
   'git.mergePreview': { args: z.tuple([id]) },
+  // A Plastic task's Merge sheet: the agent's ship or hold on its branch → { verdict, line } | null (it couldn't).
+  'git.agentReview': { args: z.tuple([id]) },
   // One commit: message, files with +/− and their diffs.
   'git.commit': { args: z.tuple([id, hash]) },
   // History's filter choices: branches, tags, recent authors, what's checked out.

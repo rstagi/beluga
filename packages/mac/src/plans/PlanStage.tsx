@@ -1,3 +1,5 @@
+import { shortBranch } from '@beluga/shared/branch-label.js';
+import { useRunAllOnItem } from './MilestoneRunsOn.js';
 import { type ReactElement, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AUTONOMIES, AUTONOMY_INFO, type Autonomy, FULL_AUTOPILOT_INFO, type Plan, type PlanRole, TESTS_AT, TESTS_AT_INFO, filedUnder, planMainMerge, planPlaces, planProjects, planPrs, planSubscriptionProject, reviewState, shownBody, startsByItself } from '@beluga/core/plans/model.js';
 import { type PlanView, tidyOffer } from '@beluga/core/plans/progress.js';
@@ -39,6 +41,8 @@ import { useActions } from '../lib/actions.js';
 import { onMachine } from '../machines/pane-model.js';
 import { useMoveTo } from './move-to.js';
 import { PlanAgentsButton } from './AgentRoles.js';
+import { planWayOutItems } from './plan-way-out.js';
+import { planRequestCount } from '@beluga/core/triage/facts.js';
 
 const PlanCanvas = lazy(() => import('./PlanCanvas.js'));
 
@@ -212,6 +216,8 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
   const showChat = useCallback((open: boolean) => (show ? show(open) : open ? decide?.() : undefined), [show, decide]);
   const { api, act, openList, openWorktree } = usePlanActions();
   const { client } = useBeluga();
+  // What it asks of you, paused or not: Clear Requests is offered while there's any (BLG-75).
+  const requests = useApp((st) => planRequestCount(st, plan.id));
   const startWith = useStartWith(planSubscriptionProject(plan));
   const mine = useMyAgent();
   // The plan's conversation (its chat, the head Claude's last turn) loads with the page, the chat shown or not.
@@ -258,8 +264,16 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
   const mergeNow = (auto: boolean): void =>
     void step.run(auto ? `turn on Merge When Checks Pass for ${numbers}` : `merge ${numbers} on GitHub`, auto ? 'Turning On…' : 'Merging…', () => api.mergePr(plan.id, auto ? { auto: true } : {}), auto ? `${numbers} ${many ? 'merge' : 'merges'} once ${many ? 'their' : 'its'} checks pass` : `Merged ${numbers}: ${several ? 'their' : 'the plan’s'} tasks are Done`);
   const openPr = (): void => void step.run(many ? 'open the plan’s pull requests' : 'open the plan’s pull request', many ? 'Opening PRs…' : 'Opening PR…', () => api.openPr(plan.id), many ? 'Opened a pull request in each project' : 'Opened the plan’s pull request');
-  const mergeHere = (branch: string): void =>
+  // A Plastic-mode project's plan merges into the branch it was made under, on Plastic, or goes to a Plastic review (its board's Finished tasks).
+  const soleProject = several ? undefined : planProjects(plan)[0];
+  const plastic = useApp((s) => soleProject !== undefined && s.projects.find((x) => x.id === soleProject)?.plastic?.native === true);
+  const plasticReview = useApp((s) => soleProject !== undefined && s.board.projects[soleProject]?.plasticFinish === 'review');
+  const mergeHere = (branch: string): void => {
+    const into = branch.slice(0, branch.lastIndexOf('/'));
+    if (plastic && plasticReview) return openSheet({ kind: 'confirm', title: `Request a Plastic review of ${branch}?`, message: `The plan’s tasks go to Done once it’s merged into ${into} in Plastic.`, confirm: 'Request Review', run: () => void step.run(`request a Plastic review of ${branch}`, 'Requesting…', () => api.mergeLocal(plan.id), 'Plastic review requested') });
+    if (plastic) return openSheet({ kind: 'confirm', title: `Merge ${branch} into ${into}?`, message: 'It merges on Plastic. The plan’s tasks go to Done.', confirm: 'Merge', run: () => void step.run(`merge ${branch} into ${into}`, 'Merging…', () => api.mergeLocal(plan.id), `Merged into ${into}: the plan’s tasks are Done`) });
     openSheet({ kind: 'confirm', title: `Merge ${branch} into main here?`, message: `${several ? 'Each project’s main folder' : 'The main folder'} must be on main with no uncommitted changes. The plan’s tasks go to Done.`, confirm: 'Merge', run: () => void step.run(`merge ${branch} into main here`, 'Merging…', () => api.mergeLocal(plan.id), 'Merged into main: the plan’s tasks are Done') });
+  };
 
   // Start with ▸ (BLG-506): "Your agent" over a plan with its own agent is yours by name (none would mean the plan's again).
   const startTasks = (tasks: readonly { readonly task: { readonly id: string } }[], agent?: AgentRef): void => tasks.forEach((t) => void act(() => api.startTask(plan.id, t.task.id, agent)));
@@ -332,7 +346,7 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
         if (!a) return undefined;
         switch (a.kind) {
           case 'local':
-            return { label: 'Merge into Main', icon: 'merge', run: () => mergeHere(next.branch) };
+            return { label: plastic ? (plasticReview ? 'Request Plastic Review' : `Merge into ${shortBranch(next.branch.slice(0, next.branch.lastIndexOf('/')))}`) : 'Merge into Main', icon: 'merge', run: () => mergeHere(next.branch) };
           case 'status': {
             const to = a.status === 'done' ? 'Done' : 'In Review';
             return { label: `Move Tasks to ${to}`, icon: 'check', run: () => void step.run(`move the plan’s tasks to ${to}`, 'Moving…', async () => api.finish(plan.id), `The plan’s tasks are ${to}`) };
@@ -372,6 +386,11 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
   const teamItems = usePlanTeamItems(plan.id, planPlaces(plan));
   // Move To ▸ another computer of yours (BLG-806): Pause and Move To while something runs in it.
   const moveTo = useMoveTo(plan, view, step);
+  // Every milestone not started yet built there (BLG-1559); the plan stays here.
+  const runAllOn = useRunAllOnItem(plan, (where) => {
+    const ids = (plan.draft ?? plan.body)?.milestones.filter((m) => !plan.runs[m.id]?.agent && !plan.runs[m.id]?.away && !plan.runs[m.id]?.passedAt).map((m) => m.id) ?? [];
+    if (ids.length) void act(() => api.edit(plan.id, ids.map((id) => ({ op: 'update_milestone' as const, id, runsOn: where }))));
+  });
   // Who plans, builds and checks it (BLG-982), from the header's Agents: from now on; milestones at work keep theirs (the toast says so).
   const roleAgent = (role: PlanRole, agent: AgentRef | null): void =>
     void act(() => api.setRoleAgent(plan.id, role, agent)).then((said) => {
@@ -388,7 +407,8 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
   const own: ActionItem[] = readOnly
     ? [...links, { label: 'Copy as Markdown', onSelect: () => void copyText(markdownOf(view)) }]
     : [
-    ...(plan.body && plan.status === 'active' ? [{ label: plan.paused ? 'Resume' : 'Pause', onSelect: () => void act(() => api.setPaused(plan.id, !plan.paused)) }] : []),
+    // Pause, Clear Requests, Archive (BLG-75): ways out short of Delete.
+    ...planWayOutItems(plan, requests, { api, act }),
     // Many at once warns (BLG-1366): it can use your limits fast and slow or freeze this computer.
     { label: 'Run at Once', submenu: parallelOptions(plan.maxParallel).map(({ value, label }) => ({ label, ...(parallelWarning(Number(value)) ? { hint: 'A lot at once: may slow or freeze this computer' } : {}), checked: plan.maxParallel === Number(value), onSelect: () => void act(() => api.setParallel(plan.id, Number(value)), parallelWarning(Number(value))) })), onSelect: () => undefined },
     { label: 'When to Run Tests', submenu: TESTS_AT.map((t) => ({ label: TESTS_AT_INFO[t].label, hint: TESTS_AT_INFO[t].hint, checked: plan.testsAt === t, onSelect: () => void act(() => api.setTestsAt(plan.id, t), t === 'end' ? 'From now on, milestone checks skip the test suites; they all run once, in the final step' : 'From now on, each milestone’s check runs the full suites once, on its combined work') })), onSelect: () => undefined },
@@ -415,12 +435,13 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
     ...(plan.status === 'active' ? [taskChatsItem(plan.id, uiPrefs)] : []),
     ...teamItems,
     ...(moveTo ? [moveTo] : []),
+    ...(runAllOn && !readOnly ? [runAllOn] : []),
     { label: 'Copy as Markdown', separate: true, onSelect: () => void copyText(markdownOf(view)) },
     { label: 'Planning Style…', onSelect: () => openSheet({ kind: 'plan_style' }) },
     // How it runs and when its tests run, in one sheet (plans/PlanSettingsSheet.tsx).
     ...(plan.status !== 'done' ? [{ label: 'Plan Settings…', onSelect: () => openSheet({ kind: 'plan_settings', planId: plan.id }) }] : []),
     ...(plan.draft ? [{ label: plan.body ? 'Discard Changes' : 'Discard Draft', danger: true, separate: true, onSelect: () => openSheet({ kind: 'confirm', title: plan.body ? 'Discard the proposed changes?' : 'Discard this draft?', message: plan.body ? 'The plan stays as you approved it.' : 'Nothing was put on the board, so nothing else changes.', confirm: 'Discard', destructive: true, run: () => void act(() => api.discard(plan.id)) }) }] : []),
-    ...(plan.body ? [{ label: 'Delete Plan…', danger: true, separate: !plan.draft, onSelect: () => openSheet({ kind: 'confirm', title: `Delete “${titleOf(plan)}”?`, message: 'Its tasks stay on the board; only the plan goes.', confirm: 'Delete', destructive: true, run: () => void act(() => api.remove(plan.id)).then(() => openList(filedUnder(plan))) }) }] : []),
+    ...(plan.body ? [{ label: 'Delete Plan…', danger: true, separate: !plan.draft, hint: 'Archive it instead to keep it', onSelect: () => openSheet({ kind: 'confirm', title: `Delete “${titleOf(plan)}”?`, message: 'Its tasks stay on the board; only the plan goes.', confirm: 'Delete', destructive: true, run: () => void act(() => api.remove(plan.id)).then(() => openList(filedUnder(plan))) }) }] : []),
   ];
   const more = tab ? [...tab.menu, ...own.map((item, i) => (i === 0 && tab.menu.length ? { ...item, separate: true } : item))] : own;
 
@@ -494,12 +515,15 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
             {/* The plan's pull requests, always one click from GitHub, with what stands in their way. */}
             <PlanPrChips plan={plan} />
             {/* How it runs: nothing to run while Claude writes it. A real decision: its sheet says what changes. */}
-            {drafting || readOnly ? null : (
-              <Button size="small" variant="quiet" icon={plan.fullAuto ? 'bot' : 'gauge'} title={plan.fullAuto ? FULL_AUTOPILOT_INFO.hint : AUTONOMY_INFO[plan.autonomy].hint} onClick={() => openSheet({ kind: 'plan_mode', planId: plan.id })}>
-                Runs on {plan.fullAuto ? FULL_AUTOPILOT_INFO.label : AUTONOMY_INFO[plan.autonomy].label}
-                {!plan.fullAuto && view.milestones.some((m) => m.milestone.autonomy && m.milestone.autonomy !== plan.autonomy) ? ' (mixed)' : ''}
-              </Button>
-            )}
+            {/* The mode's name alone beside where it runs (BLG-1441); "Runs on …" stays what a screen reader says. */}
+            {drafting || readOnly ? null : (() => {
+              const mode = `${plan.fullAuto ? FULL_AUTOPILOT_INFO.label : AUTONOMY_INFO[plan.autonomy].label}${!plan.fullAuto && view.milestones.some((m) => m.milestone.autonomy && m.milestone.autonomy !== plan.autonomy) ? ' (mixed)' : ''}`;
+              return (
+                <Button size="small" variant="quiet" icon={plan.fullAuto ? 'bot' : 'gauge'} title={plan.fullAuto ? FULL_AUTOPILOT_INFO.hint : AUTONOMY_INFO[plan.autonomy].hint} aria-label={`Runs on ${mode}`} onClick={() => openSheet({ kind: 'plan_mode', planId: plan.id })}>
+                  {mode}
+                </Button>
+              );
+            })()}
             {/* Who plans, builds and checks it (BLG-982): one name, or how many; each part changed from its menu. */}
             {plan.status !== 'done' && !readOnly ? <PlanAgentsButton plan={plan} pick={roleAgent} /> : null}
             {/* The orchestrator's chat beside the plan, in and out: always here, whichever way it is. */}

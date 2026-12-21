@@ -81,7 +81,7 @@ export function readConductorWorkspaces(db = conductorDb()): Promise<ConductorWo
   // immutable=1: sqlite never writes, locks or touches the WAL; mode=ro on top, to be sure.
   const uri = `file:${encodeURI(db).replace(/\?/g, '%3f').replace(/#/g, '%23')}?mode=ro&immutable=1`;
   return new Promise((resolve) => {
-    execFile('sqlite3', ['-readonly', '-json', uri, QUERY], { timeout: 5000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
+    execFile('sqlite3', ['-readonly', '-json', uri, QUERY], { windowsHide: true, timeout: 5000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
       const list = err ? [] : parseConductorRows(stdout);
       cached = { db, at: Date.now(), list };
       resolve(list);

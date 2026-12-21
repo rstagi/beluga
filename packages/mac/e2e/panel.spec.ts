@@ -3,7 +3,7 @@ import { termText } from './helpers.js';
 
 /**
  * The workspace screen: the conversation stays in the center, and the right panel has the
- * Changes, Files, Terminal and Info tabs (⌥⌘0 hides it, ⌥⌘1…4 pick a tab). ⌘J's terminal can
+ * Scratch, Changes, Files and Info tabs, and Terminal below (⌥⌘0 hides it, ⌥⌘1…5 pick a tab). ⌘J's terminal can
  * also be a drawer under the chat. A diff or a file can take the center for a while (Esc goes back).
  */
 
@@ -50,9 +50,11 @@ test.beforeEach(async ({ page }) => {
 
 test('a workspace has what Claude made on top and what runs below; the keys pick them and each workspace keeps its own', async ({ page }) => {
   await openWorkspace(page);
-  await expect(panel(page).getByRole('tablist', { name: 'Panel', exact: true }).getByRole('tab')).toHaveText([/^Changes/, 'Files', 'Scratch', 'Info']);
+  await expect(panel(page).getByRole('tablist', { name: 'Panel', exact: true }).getByRole('tab')).toHaveText(['Scratch', /^Changes/, 'Files', 'Info']);
   await expect(panel(page).getByRole('tablist', { name: 'Panel bottom' }).getByRole('tab')).toHaveText(['Terminal', 'Background']);
-  // It has commits ahead: Changes is where it starts.
+  // Scratch is where it starts.
+  await expect(tab(page, 'Scratch')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Meta+Alt+2');
   await expect(tab(page, 'Changes')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Meta+Alt+4');
   await expect(tab(page, 'Info')).toHaveAttribute('aria-selected', 'true');
@@ -60,7 +62,7 @@ test('a workspace has what Claude made on top and what runs below; the keys pick
   await page.keyboard.press('Meta+Alt+7');
   await expect(tab(page, 'Background')).toHaveAttribute('aria-selected', 'true');
   await expect(panel(page)).toContainText('No background commands');
-  await page.keyboard.press('Meta+Alt+2');
+  await page.keyboard.press('Meta+Alt+3');
   await expect(tab(page, 'Files')).toHaveAttribute('aria-selected', 'true');
   // Another workspace has its own tab; coming back finds Files again.
   await openWorkspace(page, 'webhook-retries');
@@ -285,7 +287,7 @@ test('a tab moves beside the chat and back; the chat keeps what you were typing'
   await center.getByRole('tab', { name: 'Files', exact: true }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Move to the Panel' }).click();
   await expect(center).toHaveCount(0);
-  await expect(panel(page).getByRole('tablist', { name: 'Panel', exact: true }).getByRole('tab')).toHaveText([/^Changes/, 'Files', 'Scratch', 'Info']);
+  await expect(panel(page).getByRole('tablist', { name: 'Panel', exact: true }).getByRole('tab')).toHaveText(['Scratch', /^Changes/, 'Files', 'Info']);
   await composer(page).fill('');
 });
 
@@ -303,7 +305,7 @@ test('drag a tab to the other group and it stays there; right-click moves it bac
   await expect(bottom.getByRole('tab')).toHaveText(['Terminal', 'Info', 'Background']);
   await bottom.getByRole('tab', { name: 'Info' }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Move to Top' }).click();
-  await expect(top.getByRole('tab')).toHaveText([/^Changes/, 'Files', 'Scratch', 'Info']);
+  await expect(top.getByRole('tab')).toHaveText(['Scratch', /^Changes/, 'Files', 'Info']);
   // The dock folds to its tabs, and opens again from any of them.
   await panel(page).getByRole('button', { name: 'Hide the terminal dock' }).click();
   await expect(panel(page).locator('[data-panel-dock="true"]:visible')).toHaveCount(0);
@@ -312,5 +314,5 @@ test('drag a tab to the other group and it stays there; right-click moves it bac
   // Reset Panel Layout puts everything back.
   await top.getByRole('tab', { name: 'Files' }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Reset Panel Layout' }).click();
-  await expect(top.getByRole('tab')).toHaveText([/^Changes/, 'Files', 'Scratch', 'Info']);
+  await expect(top.getByRole('tab')).toHaveText(['Scratch', /^Changes/, 'Files', 'Info']);
 });

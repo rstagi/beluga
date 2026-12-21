@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { gitEnv } from './git.js';
 
 /**
  * A project's GitHub repository: where it is on the web (from the origin remote, ssh or https,
@@ -86,7 +87,7 @@ const readText = (file: string): string | undefined => {
 /** The git folder of the checkout in `dir`: `.git`, or for a linked worktree (whose `.git` is a file) the folder it points at. */
 export function gitDirOf(dir: string): string {
   const link = readText(path.join(dir, '.git'))?.match(/^gitdir:\s*(.+)$/m)?.[1]?.trim();
-  return link ? path.resolve(dir, link) : path.join(dir, '.git');
+  return link ? path.resolve(dir, link) : (gitEnv(dir).GIT_DIR ?? path.join(dir, '.git'));
 }
 
 /** The git folder a checkout shares its config and refs from: its own, or a linked worktree's `commondir`. */
@@ -269,7 +270,7 @@ export type GhRunner = (args: readonly string[]) => Promise<string>;
 
 export const runGh: GhRunner = (args) =>
   new Promise((resolve, reject) => {
-    execFile('gh', [...args], { timeout: 20_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' } }, (err, stdout, stderr) =>
+    execFile('gh', [...args], { windowsHide: true, timeout: 20_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' } }, (err, stdout, stderr) =>
       err ? reject(new Error((stderr || err.message).trim())) : resolve(stdout),
     );
   });

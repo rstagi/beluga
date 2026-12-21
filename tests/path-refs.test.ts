@@ -4,6 +4,12 @@ import { linkPaths, parsePathHref, pathHref, readPath, relativeCandidates, scrat
 const link = (text: string, relative = true): string => linkPaths(text, { relative });
 
 describe('readPath', () => {
+  it('reads an agent on Windows: "src\\app.ts" relative, and Git Bash "/c/…" (BLG-1426)', () => {
+    expect(readPath('src\\app.ts:12')).toEqual({ path: 'src/app.ts', line: 12, dir: false, relative: true });
+    expect(readPath('/c/Users/me/app/a.ts')).toEqual({ path: '/c/Users/me/app/a.ts', dir: false, relative: false });
+    expect(readPath('/c/about')).toBeUndefined();
+    expect(readPath('line\\nmore')).toBeUndefined();
+  });
   it('reads files and folders from a root, from home and relative to the worktree', () => {
     expect(readPath('/Users/me/Desktop/a.txt')).toEqual({ path: '/Users/me/Desktop/a.txt', dir: false, relative: false });
     expect(readPath('/tmp/')).toEqual({ path: '/tmp/', dir: true, relative: false });

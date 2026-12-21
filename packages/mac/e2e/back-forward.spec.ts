@@ -74,7 +74,7 @@ test('back and forward go between pages and bring back the sidebar and the panel
 
 test('Scratch and a closed panel come back with their worktree, and going somewhere new clears forward', async ({ page }, info) => {
   await openWorkspace(page, 'add-auth');
-  await page.keyboard.press('Meta+Alt+6');
+  await page.keyboard.press('Meta+Alt+1');
   await expect(tab(page, 'Scratch')).toHaveAttribute('aria-selected', 'true');
 
   // Another worktree, with the panel hidden.

@@ -10,6 +10,7 @@ import { createBoardToolDefs, BOARD_TOOL_NAMES } from '../src/agent/board-tools.
 import { decideTool } from '../src/agent/policy.js';
 import type { AskedFrom } from '../src/shared/chat-work.js';
 import type { TaskRunMark } from '../src/shared/task-run-notice.js';
+import { STEERED_IN } from '../src/shared/claude-notices.js';
 
 /** The board at work: worktrees open tasks, pull requests move them, Claude keeps them true. */
 
@@ -149,6 +150,16 @@ describe('worktrees and their tasks', () => {
     // Defined again in the same run: rewritten, not a second task.
     expect(tools.define({ ...def, title: 'Rate-limit sign-in' })).toBe('BOB-1 “Rate-limit sign-in” is defined');
     expect(store.getState().board.issues).toHaveLength(1);
+  });
+
+  it('a Plastic task renamed with its branch: its task follows the new branch, so a plan merges that one', async () => {
+    const { store, board, work, open } = setup();
+    open({ ...ws('w1', 'api', 'quick'), branch: '/main/beluga-quick', plasticTask: { rep: 'game@local', baseCs: 1, workspace: 'w1' } } as Workspace);
+    const t = board.create({ projectId: 'api', title: 'Jump higher' }, work.me());
+    board.linkWorktree(t.id, 'w1', { branch: '/main/beluga-quick', name: 'quick' }, work.me());
+    store.dispatch({ type: 'projects', projects: store.getState().projects.map((p) => ({ ...p, workspaces: p.workspaces.map((w) => (w.id === 'w1' ? { ...w, name: 'jump-higher', branch: '/main/beluga-jump-higher' } : w)) })) });
+    await tick();
+    expect(board.need(t.id).branch).toBe('/main/beluga-jump-higher');
   });
 
   it('follows the worktree’s new name until you rename the task (an older automatic one)', async () => {
@@ -610,20 +621,23 @@ describe('a chat that starts tasks hears when each one ends or asks', () => {
     const again = new BoardWork({ store, board, controller, selfId: () => 'p-me', selfName: () => 'Kay', askClaude: (prompt) => void asked.push(prompt), notifyStarter: (prompt, channel, mark) => void told.push([prompt, channel, mark]) });
 
     const event = (channel: string, ev: 'done' | 'error', text: string, owner = 'p-me'): void => store.dispatch({ type: 'agent_event', owner, requestId: `r-${channel}-${ev}`, requester: owner, event: ev, text, ts: 1, channel });
+    // B2-158: a message read mid-turn is no end of the run; the turn's own end tells, once, with its answer.
+    event(`ws:${wa}`, 'done', STEERED_IN);
     event(`ws:${wa}`, 'done', 'Alpha is built and tested.');
     store.dispatch({ type: 'question_add', question: { qid: 'q1', requestId: 'q1', owner: 'p-me', channel: `ws:${wb}`, question: { kind: 'question', questions: [{ question: 'Which colour?', header: 'Colour', options: [], multiSelect: false }] }, picked: {} } });
     event(`ws:${wb}`, 'error', 'Stopped by you');
     // Not a task's run: the coordinating chat's own turn, a friend's turn, a progress event.
     event('ws:wc', 'done', 'I started both.');
     event(`ws:${wa}`, 'done', 'Their turn.', 'p-bob');
+    await tick();
     store.dispatch({ type: 'agent_event', owner: 'p-me', requestId: 'r-x', requester: 'p-me', event: 'started', text: '', ts: 1, channel: `ws:${wa}` } as never);
     await tick();
 
-    // Beluga's notices, each with its task, worktree and outcome: never a message in your name (BLG-1258).
+    // Beluga's notices, each with its task, worktree, outcome and what its agent said: never a message in your name (BLG-1258, BLG-1422).
     expect(told.map(([, channel, mark]) => [channel, mark])).toEqual([
-      ['ws:wc', { key: a.key, worktree: wa, outcome: 'done' }],
-      ['ws:wc', { key: b.key, worktree: wb, outcome: 'question' }],
-      ['ws:wc', { key: b.key, worktree: wb, outcome: 'stopped' }],
+      ['ws:wc', { key: a.key, worktree: wa, outcome: 'done', said: 'Alpha is built and tested.' }],
+      ['ws:wc', { key: b.key, worktree: wb, outcome: 'question', said: 'Which colour?' }],
+      ['ws:wc', { key: b.key, worktree: wb, outcome: 'stopped', said: 'Stopped by you' }],
     ]);
     expect(asked).toEqual([]);
     expect(told[0]![0]).toMatch(/^\[Beluga: an automatic notice about a task this chat started\. Beluga wrote it, not your user\.\]/);
@@ -631,6 +645,24 @@ describe('a chat that starts tasks hears when each one ends or asks', () => {
     expect(told[0]![0]).toContain('Alpha is built and tested.');
     expect(told[1]![0]).toContain('Which colour?');
     again.stop();
+  });
+
+  it('a message steered into the task’s run does not wake the chat as if the run ended; the run’s own end does', async () => {
+    const { store, board, work, open, asked } = setup();
+    open(ws('wc', 'api', 'coordinate'));
+    const t = board.create({ projectId: 'api', title: 'Alpha' }, work.me());
+    await work.forRun('ws:wc', 'p-me')!.tools!.start(t.key);
+    const channel = `ws:${board.need(t.key).worktrees[0]!}`;
+    asked.length = 0;
+    const event = (requestId: string, ev: 'started' | 'done', text = ''): void => store.dispatch({ type: 'agent_event', owner: 'p-me', requestId, requester: 'p-me', event: ev, text, ts: 1, channel });
+    event('run', 'started');
+    event('steer', 'started');
+    event('steer', 'done', STEERED_IN);
+    await tick();
+    expect(asked).toEqual([]);
+    event('run', 'done', 'Alpha is built.');
+    await tick();
+    expect(asked.map(([, to]) => to)).toEqual(['ws:wc']);
   });
 
   it('an archived starting chat is not woken, and a task nobody started with task_start tells no one', async () => {
@@ -761,6 +793,22 @@ describe('work that ships from another task’s worktree (BLG-29)', () => {
     expect(asked).toEqual(['beluga/gone']);
     expect(board.need(gone.key)).toMatchObject({ status: 'done', pr: { number: 4 } });
     expect(board.need(live.key).status).toBe('in_review');
+    work.stop();
+  });
+
+  it('the sweep finishes a task whose branch was merged by hand and pushed, with no pull request (BLG-1428)', async () => {
+    const store = new Store(initialState('room'));
+    const sync = { branch: 'main', upstream: 'origin/main', remote: 'origin', local: true, ahead: 0, behind: 0 };
+    store.dispatch({ type: 'projects', projects: [{ ...project('api', 'bob-api'), sync } as Project] });
+    const board = new Board({ store, dir: null, projectName: () => 'bob-api' });
+    const work = new BoardWork({ store, board, selfId: () => 'p-me', selfName: () => 'Kay', askClaude: () => undefined, sweepMs: 0, findPr: async () => undefined, branchOnOrigin: async (_root, branch, upstream) => branch === 'beluga/merged' && upstream === 'origin/main' });
+    const merged = board.create({ projectId: 'api', title: 'Merged by hand', status: 'in_progress' }, work.me());
+    board.linkWorktree(merged.key, 'w-gone', { branch: 'beluga/merged' }, work.me());
+    const open = board.create({ projectId: 'api', title: 'Not merged', status: 'in_progress' }, work.me());
+    board.linkWorktree(open.key, 'w-gone-2', { branch: 'beluga/open' }, work.me());
+    expect(await work.sweepShipped()).toBe(1);
+    expect(board.need(merged.key).status).toBe('done');
+    expect(board.need(open.key).status).toBe('in_progress');
     work.stop();
   });
 

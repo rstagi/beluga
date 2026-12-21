@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { onPlastic } from '@beluga/core/branch-state.js';
 import type { GhIssueState } from '@beluga/core/issues/model.js';
 import { repoSlug } from '@beluga/core/issues/model.js';
 import { Icon } from '../components/Icon.js';
@@ -130,7 +131,7 @@ export function IssuesView() {
         ) : !list ? (
           <Empty icon="issue" title="Asking GitHub…" detail={`For ${here.name}’s issues`} />
         ) : list.kind === 'none' ? (
-          <Empty icon="issue" title="This project isn’t on GitHub" detail="Issues come from the GitHub repository a project’s origin remote points to. Push it to GitHub, or pick another project." />
+          <Empty icon="issue" title="This project isn’t on GitHub" detail={onPlastic(here) ? 'Issues come from a GitHub repository, and this project has none. Its tasks live on the board.' : 'Issues come from the GitHub repository a project’s origin remote points to. Push it to GitHub, or pick another project.'} />
         ) : list.kind === 'no_gh' ? (
           <Empty
             icon="issue"

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { belugaEnv } from '../../core/beluga-env.js';
+import { TAILSCALE_UP } from '../../external/adapters/reach.js';
 import { hostName, isLoopbackAddress } from '../web.js';
 
 /**
@@ -15,7 +16,7 @@ import { hostName, isLoopbackAddress } from '../web.js';
  * tailscaled itself (loopback), under the ts.net name, and only while Serve is on.
  */
 
-export const INSTALL_TAILSCALE = process.platform === 'darwin' ? 'Install Tailscale from https://tailscale.com/download/mac (or `brew install tailscale`) and log in.' : 'Install it with `curl -fsSL https://tailscale.com/install.sh | sh`, then `sudo tailscale up`.';
+export const INSTALL_TAILSCALE = process.platform === 'win32' ? 'Install Tailscale from https://tailscale.com/download/windows and log in.' : process.platform === 'darwin' ? 'Install Tailscale from https://tailscale.com/download/mac (or `brew install tailscale`) and log in.' : 'Install it with `curl -fsSL https://tailscale.com/install.sh | sh`, then `sudo tailscale up`.';
 
 /** The Mac app's own command line, when `tailscale` isn't on PATH. */
 const MAC_APP_CLI = '/Applications/Tailscale.app/Contents/MacOS/Tailscale';
@@ -37,7 +38,7 @@ type Run = (bin: string, args: readonly string[]) => Promise<{ code: number; out
 
 const run: Run = (bin, args) =>
   new Promise((resolve, reject) => {
-    execFile(bin, [...args], { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, (err, out, errOut) => {
+    execFile(bin, [...args], { windowsHide: true, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, (err, out, errOut) => {
       if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') return reject(Object.assign(new Error('not found'), { code: 'ENOENT' }));
       const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? ((err as { code: number }).code) : 1) : 0;
       resolve({ code, out: String(out), err: String(errOut) });
@@ -52,7 +53,7 @@ export function readSelf(json: string): TailscaleSelf {
   } catch {
     throw new Error('Tailscale said something this Beluga can’t read. Is it up to date?');
   }
-  if (status.BackendState !== 'Running') throw new Error(`Tailscale isn’t connected here (${status.BackendState ?? 'not running'}). Log in with \`sudo tailscale up\` (or the Tailscale app), then try again.`);
+  if (status.BackendState !== 'Running') throw new Error(`Tailscale isn’t connected here (${status.BackendState ?? 'not running'}). Log in with ${TAILSCALE_UP} (or the Tailscale app), then try again.`);
   const name = (status.Self?.DNSName ?? '').replace(/\.$/, '').toLowerCase();
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(name)) throw new Error('Tailscale gave this machine no name: turn on MagicDNS in the admin console (DNS), then try again.');
   const login = status.User?.[String(status.Self?.UserID)]?.LoginName;
@@ -101,6 +102,11 @@ export class TailscaleReach {
       }
     }
     throw new Error(`Tailscale isn’t installed here. ${INSTALL_TAILSCALE}`);
+  }
+
+  /** Run the tailscale program with these arguments (the factory's lock asks whois and status, BLG-1582). */
+  ask(args: readonly string[]): Promise<{ code: number; out: string; err: string }> {
+    return this.tailscale(args);
   }
 
   /** Who this machine is on the tailnet. */

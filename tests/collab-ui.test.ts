@@ -27,6 +27,7 @@ describe('worktree names', () => {
     expect(cleanName('!!')).toBeUndefined();
     expect(slugify('Please add a dark mode toggle to the settings page')).toBe('add-dark-mode-toggle');
     expect(slugify('???')).toMatch(/^task-/);
+    expect(slugify('Ağaç şekli çöl dosyasını düzelt')).toBe('agac-sekli-col-dosyasini');
   });
 });
 

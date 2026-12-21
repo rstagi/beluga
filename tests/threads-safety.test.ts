@@ -309,7 +309,7 @@ describe('links that go round in a circle', () => {
       await ctl.restore(a.id);
       expect([a, b, c].map((w) => Boolean(now(w.id)!.archived))).toEqual([false, false, false]);
     }
-  }, 20_000);
+  });
 });
 
 describe('a thread still being made while its chat goes', () => {

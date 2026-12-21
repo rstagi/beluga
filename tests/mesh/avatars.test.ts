@@ -76,4 +76,27 @@ describe('profile pictures over the network', () => {
     ann.mesh.setAvatar(undefined);
     await settle(() => bob.friend(ann.identity.peerId)?.avatar === undefined);
   }, 60_000);
+
+  it('asks again for a picture whose answer was lost (BLG-1469)', async () => {
+    const cy = await net.add('cy');
+    const dee = await net.add('dee');
+    await befriend(cy, dee);
+    // Cy's first answer goes missing (a link that dropped as their network changed).
+    const book = (dee.mesh as unknown as { avatars: { receive: (peerId: string, sha: string, bytes: Uint8Array) => boolean } }).avatars;
+    const receive = book.receive.bind(book);
+    let dropped = 0;
+    book.receive = (peerId, sha, bytes) => (dropped++ === 0 ? false : receive(peerId, sha, bytes));
+    const face = png('cy-face');
+    const set = cy.mesh.setAvatar(face)!;
+    await settle(() => dropped > 0);
+    expect(dee.friend(cy.identity.peerId)?.avatar).toBeUndefined();
+    // Cy says hello again at once: Dee waits (it asked a moment ago)…
+    cy.mesh.setAvatar(face);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(dee.friend(cy.identity.peerId)?.avatar).toBeUndefined();
+    // …and a while later asks once more, and gets it.
+    await new Promise((r) => setTimeout(r, 2_000));
+    cy.mesh.setAvatar(face);
+    await settle(() => dee.friend(cy.identity.peerId)?.avatar === set);
+  }, 60_000);
 });

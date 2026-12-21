@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './fixtures.js';
+import { newWorktreeNoChat } from './helpers.js';
 
 /**
  * A new worktree's page starts as Settings says (Start new work in, its model and effort): what you
@@ -11,7 +12,7 @@ const agentChip = (page: Page) => page.getByRole('button', { name: 'Agent, model
 
 async function newWorktree(page: Page, project: string): Promise<void> {
   await sidebar(page).getByRole('button', { name: project }).first().hover();
-  await sidebar(page).getByRole('button', { name: `New worktree in ${project}`, exact: true }).click();
+  await newWorktreeNoChat(page, project);
   await expect(page.getByRole('group', { name: 'New worktree' })).toBeVisible();
 }
 

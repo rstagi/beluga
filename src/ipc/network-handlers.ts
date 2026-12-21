@@ -78,6 +78,9 @@ export const NETWORK_HANDLERS = {
   'network.friends.accept': (s, text) => net(s).accept(text),
   'network.friends.cancelInvite': (s, id) => net(s).cancelInvite(id),
   'network.friends.remove': (s, peerId) => net(s).removeFriend(peerId),
+  'network.friends.olderChats': (s) => net(s).olderChats(),
+  'network.friends.mergeChat': (s, from, to) => net(s).mergeOlderChat(from, to),
+  'network.friends.holdUpdates': (s, peerId, on) => net(s).holdUpdatesFor(peerId, on),
   'network.friends.addFromRoom': (s, peerId) => sendFriendOffer(s, net(s), peerId),
   // Not Now needs no network (a room's request), but says it back when there is one.
   'network.friends.answerOffer': (s, peerId, accept) => answerFriendOffer(s, accept ? net(s) : maybeNet(s), peerId, accept),
@@ -102,6 +105,7 @@ export const NETWORK_HANDLERS = {
   'network.groups.decline': (s, groupId, peerId) => net(s).decline(groupId, peerId),
   'network.presence.set': (s, presence) => net(s).setPresence({ state: presence.state, ...(presence.note !== undefined ? { note: presence.note } : {}), ...(presence.emoji !== undefined ? { emoji: presence.emoji } : {}), ...(presence.until !== undefined ? { until: presence.until } : {}) }),
   'network.presence.get': (s) => net(s).getPresence(),
+  'network.presence.used': (s, use) => net(s).noteUse(use.idleMs),
   'network.avatar.set': (s, b64) => net(s).setAvatar(b64 === null ? undefined : Buffer.from(b64, 'base64')),
   'network.avatar.get': (s, sha) => net(s).avatar(sha),
   // Read on a screen of yours (the phone's open conversation): read, and Seen unless you turned that off (BLG-798).

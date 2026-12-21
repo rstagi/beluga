@@ -120,7 +120,7 @@ describe('Let My Other Devices Run Work Here', () => {
     const ready = { ...view, status: 'online', info: { at: Date.now(), cpus: 4, loadPerCore: 0, memory: { freeGB: 8, totalGB: 16 }, runtimes: [{ id: 'claude', state: 'ready' }] } } as MachineView;
     const row = runsOnRows([ready], 'claude', 'Studio').find((r) => r.value === view.id)!;
     expect(row.disabled).toBe(true);
-    expect(row.line).toMatch(/doesn’t run work from your other devices/);
+    expect(row.line).toMatch(/doesn’t take work from your other devices/);
 
     const socket = link(studio, air);
     const said = new Promise<string>((resolve) => socket.once('message', (t) => resolve(String(t))));
@@ -137,7 +137,7 @@ describe('Let My Other Devices Run Work Here', () => {
   });
 
   it('a closed device says so whatever else is true of it', () => {
-    expect(whyNot({ status: 'online', closed: true, info: { memory: { freeGB: 8 }, runtimes: [{ id: 'claude', state: 'ready' }] } }, 'claude')).toMatch(/doesn’t run work/);
+    expect(whyNot({ status: 'online', closed: true, info: { memory: { freeGB: 8 }, runtimes: [{ id: 'claude', state: 'ready' }] } }, 'claude')).toMatch(/doesn’t take work/);
     expect(whyNot({ status: 'online', info: { memory: { freeGB: 8 }, runtimes: [{ id: 'claude', state: 'ready' }] } }, 'claude')).toBeUndefined();
   });
 });

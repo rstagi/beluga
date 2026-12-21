@@ -68,10 +68,12 @@ const tailOf = (output: string): string => output.replace(ANSI, '').slice(-OUTPU
  * A worktree's setup failed: a model looks at the project's files (read-only, no commands) and
  * the failure, and says what the setup should be, or that it needs none. Undefined on any trouble.
  */
-export async function fixSetup(dir: string, failed: string, output: string, opts: { complete: Complete; model?: string }): Promise<SetupFix | undefined> {
+export async function fixSetup(dir: string, failed: string, output: string, opts: { complete: Complete; model?: string; system?: string }): Promise<SetupFix | undefined> {
+  // The computer it runs on (a Windows one may have no make, a Mac no apt): the answer has to work there.
+  const on = opts.system ? `\n\nIt runs on this computer: ${opts.system}. The command must work there with what it has (a tool the error says is missing isn't there).` : '';
   const said = await ask(
     dir,
-    `The setup command for new worktrees of this project failed.\n\nCommand: ${failed}\nOutput (end):\n"""\n${tailOf(output)}\n"""\n\nLook at the project's files and decide the right setup command (installing dependencies so the project can run), or that it needs no setup.`,
+    `The setup command for new worktrees of this project failed.\n\nCommand: ${failed}\nOutput (end):\n"""\n${tailOf(output)}\n"""${on}\n\nLook at the project's files and decide the right setup command (installing dependencies so the project can run), or that it needs no setup.`,
     `You fix the setup command a git worktree runs once when it's created. ${LOOK} If nothing needs installing, the answer is none. End with exactly one line: \`SETUP: <one shell command>\` or \`SETUP: none\`.`,
     opts,
   );

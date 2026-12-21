@@ -281,14 +281,14 @@ export class TriageService {
     if (then === 'end' && canSettleNow(state, key)) this.apply(key, { kind: 'settle', at: this.now(), why: 'you' });
   }
 
-  /** A hand went up just now: it ends a snooze or a settle (what was already up doesn't). */
+  /** A hand went up just now: it ends a settle (what was already up doesn't). A snooze waits for its time (BLG-74). */
   private handCheck(channel: string | undefined, prev: DomainState): void {
     if (!channel) return;
     const state = this.state();
     const key = triageKey(state, channel);
     if (!key) return;
     const record = state.triage[key];
-    if (!record?.snoozed && !(this.on && record?.settled)) return;
+    if (record?.snoozed || !(this.on && record?.settled)) return;
     if (handRaisedOf(record, handSourceOf(state, key)) && !handRaisedOf(record, handSourceOf(prev, key))) this.apply(key, { kind: 'hand_raised', at: this.now() });
   }
 

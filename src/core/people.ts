@@ -84,6 +84,15 @@ export class People {
     this.deps.store.dispatch({ type: 'trust_level', peerId });
   }
 
+  /** A friend's identity moved (BLG-1477): the level you chose for them follows them to the new id. */
+  movePeer(from: string, to: string): void {
+    this.refresh();
+    const level = this.saved[from];
+    if (!level) return;
+    this.persist(({ [from]: _old, ...rest }) => (rest[to] ? rest : { ...rest, [to]: level }));
+    this.deps.store.dispatch({ type: 'trust_level', peerId: to, level: this.saved[to]!.trust });
+  }
+
   dismissPrompt(peerId: string): void {
     this.deps.store.dispatch({ type: 'trust_prompt', peerId, show: false });
   }

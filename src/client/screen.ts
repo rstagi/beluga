@@ -181,6 +181,16 @@ export function attentionOf(screen: ScreenState, domain?: HolderSource): Attenti
   return { shown: shown ? [shown, ...threads].slice(0, PAGE_SHOWN) : [], visible: screen.away || !shown ? [] : [shown], files: view.kind === 'files', front: !screen.away };
 }
 
+/**
+ * The same, with conversations on screen beside the page (the Mac's chats side by side): each is
+ * shown and visible too, so what's new there is seen and doesn't notify.
+ */
+export function withBeside(attention: Attention, beside: readonly string[]): Attention {
+  const more = beside.filter((c) => !attention.shown.includes(c));
+  if (!more.length) return attention;
+  return { ...attention, shown: [...attention.shown, ...more].slice(0, PAGE_SHOWN), visible: attention.front ? [...attention.visible, ...more.filter((c) => !attention.visible.includes(c))] : attention.visible };
+}
+
 /** The screen action that shows an intent from the core. */
 export function intentToScreen(intent: Intent, screen: ScreenState): ScreenAction | undefined {
   switch (intent.type) {

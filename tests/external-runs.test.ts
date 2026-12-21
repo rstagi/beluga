@@ -393,9 +393,10 @@ describe('level ask needs a runtime that asks before each step', () => {
       toast: () => undefined,
       runsAgent: () => true,
       host: { externalLevel: () => level, runExternal: () => 'started', runningIn: () => false, mayRestartExternal: () => true },
-      workspaces: { ensureLoaded: () => undefined, agentIn: () => chatAgent, newChat, startWorktree, refresh: async () => undefined, manager: { find: (id: string) => ({ id }), setStartedBy: () => undefined, setAgent: () => undefined, setModel: () => undefined } },
+      workspaces: { ensureLoaded: () => undefined, agentIn: () => chatAgent, newChat, startWorktree, refresh: async () => undefined, show: () => undefined, manager: { find: (id: string) => ({ id }), setStartedBy: () => undefined, setAgent: () => undefined, setModel: () => undefined } },
     } as unknown as Session;
-    return { control: sessionControl(session), sendChat, newChat, startWorktree };
+    // Ready whatever is installed on the computer that runs the tests.
+    return { control: sessionControl(session, { stateOf: async () => ({ state: 'ready' }) }), sendChat, newChat, startWorktree };
   };
 
   it('refuses launch and send on Codex at ask, and posts and makes nothing', async () => {

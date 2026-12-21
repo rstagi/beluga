@@ -97,7 +97,7 @@ describe('a plan that gave up on something by itself', () => {
     const s = { ...base(), plans: { enabled: true, plans: [stuck], style: '' } };
     expect(planSignal(s, stuck)).toMatchObject({ level: 'needs', need: 'stuck', tip: 'KLD-12 stopped twice: it ended its turn without handing off', at: { ws: 't2', task: 'b' } });
     const rescued: Plan = { ...plan, rescue: { m: { sig: 's', tries: 6, at: 1, tried: [], yours: true } } };
-    expect(planSignal({ ...base(), plans: { enabled: true, plans: [rescued], style: '' } }, rescued)).toMatchObject({ level: 'needs', need: 'stuck', tip: 'Stuck on “M”' });
+    expect(planSignal({ ...base(), plans: { enabled: true, plans: [rescued], style: '' } }, rescued)).toMatchObject({ level: 'needs', need: 'stuck', tip: 'Stuck: nothing of “M” is running: Open the plan’s conversation, or Pass Anyway' });
     expect(planSignal(base(), plan).level).toBe('idle');
   });
 });

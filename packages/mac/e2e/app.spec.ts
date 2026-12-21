@@ -133,7 +133,7 @@ test('picks a model and how hard Claude thinks', async ({ page }) => {
   await page.getByRole('button', { name: 'Agent, model and effort' }).click();
   await page.getByRole('radio', { name: /Opus/ }).click();
   await page.getByRole('radio', { name: 'High', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Agent, model and effort' })).toHaveText(/Opus · High/);
+  await expect(page.getByRole('button', { name: 'Agent, model and effort' })).toHaveAttribute('title', /Opus · High/);
   await page.getByRole('radio', { name: 'Auto' }).click();
 });
 
@@ -487,12 +487,22 @@ async function emptyCentre(page: Page): Promise<void> {
 }
 
 async function sendTestNotification(page: Page): Promise<void> {
-  await page.keyboard.press('Meta+,');
+  await page.keyboard.press('ControlOrMeta+,');
   await page.getByRole('button', { name: 'Notifications', exact: true }).click();
   await page.getByRole('button', { name: 'Send Test Notification' }).click();
   await expect(page.getByRole('status', { name: 'Test result' })).toContainText('Sent');
   await page.keyboard.press('Escape');
 }
+
+test('a notification leads to the switch that turns its kind off (B2-67)', async ({ page }) => {
+  await bell(page).click();
+  // The demo's invitation: a People notice.
+  const row = history(page).filter({ hasText: 'invited you' }).first();
+  await row.hover();
+  await row.getByRole('button', { name: /Turn off notifications like this/ }).click();
+  await expect(centre(page)).toHaveCount(0);
+  await expect(page.getByRole('switch', { name: 'People come and go' })).toBeFocused();
+});
 
 test('the bell opens the notification centre, with filters', async ({ page }) => {
   await emptyCentre(page);
@@ -505,6 +515,9 @@ test('the bell opens the notification centre, with filters', async ({ page }) =>
   await expect(centre(page).getByText('No mentions')).toBeVisible();
   await centre(page).getByRole('tab', { name: 'All' }).click();
   await expect(centre(page).getByText('Notifications work')).toBeVisible();
+  // A test notification has no switch of its own to lead to.
+  await history(page).first().hover();
+  await expect(history(page).first().getByRole('button', { name: /Turn off/ })).toHaveCount(0);
 });
 
 test('marks everything read, one unread again, and clears', async ({ page }) => {
@@ -569,26 +582,26 @@ test('clicking a notification goes where it happened', async ({ page }) => {
 test('each chat keeps its own effort: Max in one leaves another as it was', async ({ page }) => {
   const chip = page.getByRole('button', { name: 'Agent, model and effort' });
   await openWorkspace(page, 'webhook-retries');
-  await expect(chip).not.toHaveText(/Max/);
+  await expect(chip).not.toHaveAttribute('title', /· Max/);
   await openWorkspace(page);
   await chip.click();
   await page.getByRole('radio', { name: 'Max', exact: true }).click();
-  await expect(chip).toHaveText(/Max/);
+  await expect(chip).toHaveAttribute('title', /· Max/);
   await page.keyboard.press('Escape');
   await openWorkspace(page, 'webhook-retries');
-  await expect(chip).not.toHaveText(/Max/);
+  await expect(chip).not.toHaveAttribute('title', /· Max/);
   await openWorkspace(page);
-  await expect(chip).toHaveText(/Max/);
+  await expect(chip).toHaveAttribute('title', /· Max/);
 });
 
 test('effort goes back to Auto, and Shift-Tab switches plan mode on and off', async ({ page }) => {
   await openWorkspace(page);
   await page.getByRole('button', { name: 'Agent, model and effort' }).click();
   await page.getByRole('radio', { name: 'Max', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Agent, model and effort' })).toHaveText(/Max/);
+  await expect(page.getByRole('button', { name: 'Agent, model and effort' })).toHaveAttribute('title', /· Max/);
   await page.getByRole('radio', { name: 'Auto' }).click();
   await expect(page.getByRole('radio', { name: 'Auto' })).toHaveAttribute('aria-checked', 'true');
-  await expect(page.getByRole('button', { name: 'Agent, model and effort' })).not.toHaveText(/Max/);
+  await expect(page.getByRole('button', { name: 'Agent, model and effort' })).not.toHaveAttribute('title', /· Max/);
   await page.keyboard.press('Escape');
   await composer(page).click();
   await page.keyboard.press('Shift+Tab');

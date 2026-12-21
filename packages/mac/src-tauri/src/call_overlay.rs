@@ -182,8 +182,10 @@ pub(crate) fn leave_out_of_captures<R: Runtime>(window: &tauri::WebviewWindow<R>
 /// Show the overlay with this state over what's being shared (`width`×`height` pixels; `surface`
 /// "window" for one window, titled `label`), or hide it (`None`). Over one window, the overlay
 /// covers that window and follows it; when it can't be found, only the chat shows.
+/// Async, as it may make the window: a sync command making one deadlocks the main thread on
+/// Windows (popup.rs set_request_popup).
 #[tauri::command]
-pub fn set_call_overlay(
+pub async fn set_call_overlay(
     app: AppHandle,
     state: Option<serde_json::Value>,
     width: f64,
@@ -215,7 +217,7 @@ pub fn set_call_overlay(
         *lock(&s.over) = None;
         if let Some(w) = app.get_webview_window(LABEL) {
             let _ = app.emit_to(LABEL, "call-overlay", serde_json::Value::Null);
-            let _ = w.hide();
+            crate::popup::hide_quietly(&w);
         }
         return;
     };
@@ -244,7 +246,7 @@ pub fn set_call_overlay(
     drop(was);
     let _ = app.emit_to(LABEL, "call-overlay", &state);
     if hidden {
-        let _ = w.show();
+        crate::popup::show_quietly(&w);
     }
 }
 

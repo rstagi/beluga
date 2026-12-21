@@ -26,13 +26,22 @@ import { SHOW_WELCOME } from '../onboarding/onboarding-model.js';
 import { pastePlain } from '../chat/paste-paths.js';
 import type { PlaceKind } from './go.js';
 import { throttle } from './throttle.js';
-import { fromMenu } from './shortcuts.js';
+import { fromMenu, shortcutKeys } from './shortcuts.js';
 import { windowActive } from './window-active.js';
 import { newChatProject } from './project-home.js';
 import { type MenuBarCounts, SPOUT_EVERY_MS, spoutStep, trayTitle } from '../menubar/menubar-look.js';
 import { shownState } from '../network/net-model.js';
 import { SHOW_TILE, boardLinkOf } from './widget-links.js';
 import { t } from '../i18n/index.js';
+import { closeFocused, pickBeside, stepFocus, toggleFull } from '../layout/split/split-actions.js';
+import { isSlackConnectLink } from '@beluga/core/slack/model.js';
+import { openSettings } from './native-routes.js';
+import { toast } from './beluga.js';
+import { openFactoryJoin } from '../factory/join/join-sheet.js';
+import { INVITE_LINK_RE } from '@beluga/shared/factory.js';
+
+/** A pane's key or menu item with no chats side by side. */
+const noSplitWords = (): string => `No chats side by side here. Open one beside this chat first${shortcutKeys('split-open') ? ` (${shortcutKeys('split-open')})` : ''}.`;
 
 const isCommand = (id: string): id is CommandId => (COMMAND_IDS as readonly string[]).includes(id);
 
@@ -95,13 +104,26 @@ export function runMenuItem(id: string, client: SocketClient, ui: UiStore, actio
       return ui.patch({ notices: true });
     case 'toggle-sidebar':
       return setPrefs({ sidebar: !getPrefs().sidebar });
+    // Chats side by side (BLG-1498).
+    case 'split-open':
+      return pickBeside(ui);
+    case 'split-next':
+    case 'split-prev':
+      if (!stepFocus(client, id === 'split-next' ? 1 : -1)) client.store.dispatch({ type: 'toast', text: noSplitWords(), level: 'info' });
+      return;
+    case 'split-close':
+      if (!closeFocused(client)) client.store.dispatch({ type: 'toast', text: noSplitWords(), level: 'info' });
+      return;
+    case 'split-full':
+      if (!toggleFull(client)) client.store.dispatch({ type: 'toast', text: noSplitWords(), level: 'info' });
+      return;
     case 'nav-back':
       return void navBack();
     case 'nav-forward':
       return void navForward();
     case 'sidebar-search':
-      // A hidden sidebar comes back first: the field is there a moment later.
-      setPrefs({ sidebar: true });
+      // A hidden sidebar comes back first, in Chats (the field is Chats'): the field is there a moment later.
+      setPrefs({ sidebar: true, sidebarMode: 'chats' });
       return void setTimeout(() => document.dispatchEvent(new CustomEvent(FOCUS_SIDEBAR_SEARCH)), 40);
     case 'toggle-dock':
       // ⌘J: the terminal, where you keep it (the drawer under the chat or the right panel).
@@ -162,6 +184,22 @@ export function useNative(client: SocketClient, ui: UiStore, actions: Actions, o
       const handled = new Set<string>();
       let lastClick: { url: string; at: number } | undefined;
       const open = (url: string): void => {
+        // A Connect link the Slack bot sent you: links you to your team's app, then shows Settings › Slack.
+        if (isSlackConnectLink(url)) {
+          if (handled.has(url)) return;
+        // beluga://factory#…: an invite to a factory (BLG-1527) opens Join a Factory with it filled in.
+        if (INVITE_LINK_RE.test(url)) {
+          handled.add(url);
+          return openFactoryJoin({ accept: url });
+        }
+          handled.add(url);
+          openSettings(ui, 'slack');
+          client.api.slack.connectLink(url).then(
+            (r) => (!r.ok ? toast(client, r.error, 'error') : r.confirm ? undefined : toast(client, `Connected to Slack: ${r.team}`, 'success')),
+            (err: unknown) => toast(client, err instanceof Error ? err.message : String(err), 'error'),
+          );
+          return;
+        }
         // A widget's link, clicked as often as you like (the same one twice in a second is one click).
         const board = boardLinkOf(url);
         if (board) {
@@ -242,9 +280,37 @@ const invokeTray = (cmd: string, args: Record<string, unknown>): void => {
   void import('@tauri-apps/api/core').then(({ invoke }) => invoke(cmd, args)).catch(() => undefined);
 };
 
-/** Windows: the menu bar's menus, opened at a place in the window (layout/AppMenu.tsx). */
-export function popupAppMenu(x: number, y: number): void {
-  invokeTray('popup_app_menu', { x, y });
+/**
+ * Windows: the menu bar's menus, opened at a place in the window (layout/AppMenu.tsx). False when
+ * they didn't open (the reason is logged, here and in Beluga's log), so the page opens its own.
+ */
+export async function popupAppMenu(x: number, y: number): Promise<boolean> {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('popup_app_menu', { x, y });
+    return true;
+  } catch (e) {
+    console.error('[beluga] the app menu did not open:', e);
+    return false;
+  }
+}
+
+/** What a window button does (src-tauri window_ctl.rs). */
+export type WindowAction = 'minimize' | 'toggle-maximize' | 'close' | 'is-maximized';
+
+/**
+ * Windows: the window's own buttons (layout/WindowControls.tsx), through the app's own command, not
+ * Tauri's window API, which a capability's scope can stop (BLG-1410). Whether it's maximized after;
+ * undefined when it failed, and why is logged (here, and by the app in Beluga's log).
+ */
+export async function windowControl(action: WindowAction): Promise<boolean | undefined> {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<boolean>('window_control', { action });
+  } catch (e) {
+    console.error(`[beluga] window ${action} failed:`, e);
+    return undefined;
+  }
 }
 
 /** Spout once in the real menu bar now (Settings' "Try It"). */

@@ -131,6 +131,42 @@ describe('who plans, builds and checks a plan (BLG-982)', () => {
     expect(t.store.getState().buildWith).toEqual({});
   });
 
+  it('a chat on your default makes a plan with no picks of its own (BLG-1593)', async () => {
+    const t = setup();
+    const chat = await (t.work as unknown as { deps: { controller: WorkspaceController } }).deps.controller.newChat('api', 'Ideas');
+    const plan = t.work.here(`ws:${chat!.id}`);
+    expect(plan.agent).toBeUndefined();
+    expect(plan.planner).toBeUndefined();
+    expect(plan.checker).toBeUndefined();
+  });
+
+  it('a chat on another agent and model: it plans, builds and checks the plan (BLG-1593)', async () => {
+    const t = setup();
+    const chat = await (t.work as unknown as { deps: { controller: WorkspaceController } }).deps.controller.newChat('api', 'Ideas');
+    t.patchWs(chat!.id, { agent: CODEX, model: 'gpt-5.5-pro' } as Partial<Workspace>);
+    const plan = t.work.here(`ws:${chat!.id}`);
+    const picked = { ...CODEX, model: 'gpt-5.5-pro' };
+    expect(plan).toMatchObject({ agent: picked, planner: picked, checker: picked });
+  });
+
+  it('a chat on your default agent with another model keeps that model (BLG-1593)', async () => {
+    const t = setup();
+    const chat = await (t.work as unknown as { deps: { controller: WorkspaceController } }).deps.controller.newChat('api', 'Ideas');
+    t.patchWs(chat!.id, { model: 'opus' } as Partial<Workspace>);
+    const plan = t.work.here(`ws:${chat!.id}`);
+    expect(plan).toMatchObject({ planner: { runtime: 'claude', model: 'opus' }, agent: { runtime: 'claude', model: 'opus' } });
+  });
+
+  it('a chat on another model that builds with another agent: the builder stays, the chat plans (BLG-1593)', async () => {
+    const t = setup();
+    const chat = await (t.work as unknown as { deps: { controller: WorkspaceController } }).deps.controller.newChat('api', 'Ideas');
+    t.patchWs(chat!.id, { agent: LOCAL } as Partial<Workspace>);
+    t.store.dispatch({ type: 'build_with', channel: `ws:${chat!.id}`, agent: CODEX });
+    const plan = t.work.here(`ws:${chat!.id}`);
+    expect(plan).toMatchObject({ agent: CODEX, planner: LOCAL });
+    expect(plan.checker).toBeUndefined();
+  });
+
   it('saves and reads back each part, and lets go of one that doesn’t read', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'plan-roles-'));
     try {

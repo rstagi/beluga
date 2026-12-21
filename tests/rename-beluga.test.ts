@@ -2,7 +2,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { belugaEnv, belugaEnvBoth } from '../src/core/beluga-env.js';
+import { belugaEnv, belugaEnvBoth, runnable } from '../src/core/beluga-env.js';
 import { belugaHome, migrateHome } from '../src/core/home.js';
 import { isSecretPath } from '../src/core/shares.js';
 import { renamedActors } from '../src/core/board/model.js';
@@ -100,6 +100,11 @@ describe('environment variables', () => {
     expect(belugaEnv('GH', { KLAUD_GH: 'old' })).toBe('old');
     expect(belugaEnv('GH', {})).toBeUndefined();
     expect(belugaEnvBoth('WORKTREE', '/w')).toEqual({ BELUGA_WORKTREE: '/w', KLAUD_WORKTREE: '/w' });
+  });
+
+  it('a stand-in written in JavaScript runs through node; a real program runs as it is', () => {
+    expect(runnable('/e2e/fake-gh.mjs', ['auth', 'token'])).toEqual([process.execPath, ['/e2e/fake-gh.mjs', 'auth', 'token']]);
+    expect(runnable('gh', ['pr', 'list'])).toEqual(['gh', ['pr', 'list']]);
   });
 });
 

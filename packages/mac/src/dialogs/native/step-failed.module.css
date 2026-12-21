@@ -1,0 +1,15 @@
+/* What a failed branch step said: git's own words, kept readable and never taller than the alert. */
+.said {
+  max-height: 160px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 7px;
+  color: var(--text-2);
+  font-size: 0.85rem;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--code-bg);
+  box-shadow: inset 0 0 0 0.5px var(--hairline);
+}

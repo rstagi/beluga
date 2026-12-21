@@ -36,8 +36,8 @@ describe('the Files page’s words (BLG-1313)', () => {
     expect(shareAt(mine, `${HOME}/Desktop/Other`)?.name).toBe('Desktop');
     expect(shareAt(mine, `${HOME}/Documents`)).toBeUndefined();
     expect(shareAt(mine, `${HOME}/Desktop/Key and Board 2`)?.name).toBe('Desktop');
-    const names: Record<string, string> = { b: 'Bran', m: 'Mia' };
-    expect(whoSees(mine[1]!, (id) => names[id]!)).toBe('Bran and Mia');
+    const names: Record<string, string> = { b: 'Theo', m: 'Mia' };
+    expect(whoSees(mine[1]!, (id) => names[id]!)).toBe('Theo and Mia');
     expect(whoSees(mine[0]!, () => '')).toBe('everyone in the room');
   });
 });

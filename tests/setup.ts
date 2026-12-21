@@ -14,16 +14,18 @@ const rm = fs.rmSync;
 fs.rmSync = ((p, o) => rm(p, o?.recursive ? { maxRetries: 10, retryDelay: 100, ...o } : o)) as typeof fs.rmSync;
 syncBuiltinESMExports();
 
-// Whether an install runs the app (join.ts hasScreen, BLG-1336) never depends on the Mac the tests run on:
-// headless, unless a test says otherwise.
-process.env.BELUGA_SCREEN ??= '0';
-
 // Never read or write the developer's real ~/.beluga (or an old ~/.klaud) during tests.
 // Workspace discovery and other tools also use the OS home directly. Without this, a fresh
 // WorkspaceStore scans the developer's real Projects/Repos folders, and git uses their signing
 // agent: a populated home makes unrelated tests time out (and exposes real data to fixtures).
 // Every home a test file gets sits in one folder, removed once the file's tests are done, so a run
 // doesn't leave a folder per test file behind.
+// Nothing of the Beluga a run was started from either (an agent's task worktree sets BELUGA_WORKTREE,
+// BELUGA_STOP_ON_INPUT_END…): a daemon a test spawns would take them as its own and stop or misplace itself.
+for (const name of Object.keys(process.env)) if (/^(BELUGA|KLAUD)_/.test(name)) delete process.env[name];
+// Whether an install runs the app (join.ts hasScreen, BLG-1336) never depends on the Mac the tests run on:
+// headless, unless a test says otherwise. Set after the line above, which would clear it.
+process.env.BELUGA_SCREEN = '0';
 const homes = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'beluga-test-')));
 const made = (name: string): string => {
   const dir = path.join(homes, name);
@@ -38,8 +40,9 @@ if (process.platform === 'win32') process.env.USERPROFILE = home;
 process.env.XDG_CONFIG_HOME = path.join(home, '.config');
 process.env.GIT_CONFIG_GLOBAL = path.join(home, '.gitconfig');
 // The tests read files byte for byte: without this, Git for Windows' own config (autocrlf=true)
-// checks every file out with CRLF. Harmless elsewhere, where it's already off.
-writeFileSync(process.env.GIT_CONFIG_GLOBAL, '[core]\n\tautocrlf = false\n');
+// checks every file out with CRLF. Harmless elsewhere, where it's already off. No background
+// maintenance either: a test's commits never start git's auto gc in its temp repos.
+writeFileSync(process.env.GIT_CONFIG_GLOBAL, '[core]\n\tautocrlf = false\n[maintenance]\n\tauto = false\n');
 process.env.BELUGA_HOME = made('beluga-home');
 // Nor the old name, for a test that clears BELUGA_HOME (an inherited KLAUD_HOME is real data).
 delete process.env.KLAUD_HOME;

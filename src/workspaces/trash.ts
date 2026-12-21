@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 const run = (cmd: string, args: readonly string[]): Promise<void> =>
-  new Promise((resolve, reject) => execFile(cmd, [...args], { timeout: 60_000 }, (err, _out, stderr) => (err ? reject(new Error(String(stderr).trim() || err.message)) : resolve())));
+  new Promise((resolve, reject) => execFile(cmd, [...args], { windowsHide: true, timeout: 60_000 }, (err, _out, stderr) => (err ? reject(new Error(String(stderr).trim() || err.message)) : resolve())));
 
 /**
  * Move a folder to the Trash, where you can put it back (never deleted outright). macOS's own

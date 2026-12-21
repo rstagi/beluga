@@ -1,5 +1,3 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
 import { expect, test, type Page } from './fixtures.js';
 
 /** The sidebar's chat filter: a two-pane menu beside the search, one sentence chip per group, rows that don't pass hidden. */
@@ -57,33 +55,21 @@ async function daemon<T>(page: Page, fn: string): Promise<T> {
   }, fn) as Promise<T>;
 }
 
-test('with the categories off, a filter that is on hides Activity and Requests too', async ({ page }) => {
+test('with the categories off, a filter that is on hides Requests too', async ({ page }) => {
   test.setTimeout(90_000);
   await page.goto('/');
   await expect(sidebar(page)).toBeVisible();
   await daemon(page, `(c) => c.api.session.setPrefs({ chatCategories: false })`);
-  // Activity: a Claude Code session at work outside Beluga, in the demo's landing project.
-  const cwd = await daemon<string>(page, `(c) => c.store.getState().projects.find((p) => p.name === 'landing').root`);
-  const sid = '5b1e0c2a-5b4f-4c3e-9a8b-0123456789cd';
-  const folder = path.join(process.env.BELUGA_CLAUDE_HOME!, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
-  mkdirSync(folder, { recursive: true });
-  const line = (o: unknown): string => `${JSON.stringify(o)}\n`;
-  const at = new Date().toISOString();
-  writeFileSync(path.join(folder, `${sid}.jsonl`), line({ type: 'user', timestamp: at, sessionId: sid, cwd, message: { role: 'user', content: 'Polish the hero' } }) + line({ type: 'assistant', timestamp: at, sessionId: sid, cwd, message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'r', name: 'Read', input: { file_path: `${cwd}/index.html` } }], stop_reason: 'tool_use', usage: { input_tokens: 1, output_tokens: 1 } } }));
   // Requests: your agent asks bob's, and the request waits.
   await daemon(page, `async (c) => { const w = c.store.getState().projects.flatMap((p) => p.workspaces).find((w) => w.name === 'webhook-retries').id; await c.api.session.submit('ask bob to run the tests in bob-api', { channel: 'ws:' + w }); }`);
-  const activity = sidebar(page).getByRole('button', { name: /^Activity/ });
   const requests = sidebar(page).getByRole('button', { name: /^Requests/ });
-  await expect(activity).toBeVisible({ timeout: 30_000 });
   await expect(requests).toBeVisible({ timeout: 30_000 });
   await sidebar(page).getByRole('button', { name: 'Filter chats', exact: true }).click();
   const menu = page.getByRole('dialog', { name: 'Filter chats' });
   await menu.getByRole('listbox', { name: 'Type' }).getByRole('option', { name: /^Worktree/ }).click();
   await page.keyboard.press('Escape');
-  await expect(activity).toHaveCount(0);
   await expect(requests).toHaveCount(0);
-  // Off again, both are back.
+  // Off again, it is back.
   await sidebar(page).getByRole('group', { name: 'Filters on' }).getByRole('button', { name: /^Remove the filter/ }).click();
-  await expect(activity).toBeVisible();
   await expect(requests).toBeVisible();
 });

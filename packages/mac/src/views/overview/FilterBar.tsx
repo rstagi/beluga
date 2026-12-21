@@ -16,7 +16,7 @@ const FILTER_HINTS: Record<OverviewFilter, string> = {
   active: 'Worktrees and chats you can work in',
   needs: 'Approvals, merge conflicts and failing checks',
   ready: 'Committed work that isn’t in main yet',
-  archived: 'Put away: the branch and conversation are kept, ready to restore',
+  archived: 'Put away: the work and conversation are kept, ready to restore',
 };
 
 const SORT_HINTS: Record<OverviewSort, string> = {

@@ -9,6 +9,7 @@ import type { Plan, PlanBody } from '../src/core/plans/model.js';
 import type { PeerInfo } from '../src/protocol.js';
 import type { Project } from '../src/workspaces/types.js';
 import type { PendingQuestion, SharedWorkspace } from '../src/core/collab-store.js';
+import { midStepStop } from '../src/shared/run-failure.js';
 
 const me: PeerInfo = { peerId: 'me', name: 'kay', agent: true, shares: [] };
 const bob: PeerInfo = { peerId: 'b', name: 'bob', agent: true, shares: [] };
@@ -89,7 +90,7 @@ describe('detectNotices: runs', () => {
 
   it('ignores quiet errors you caused yourself', () => {
     const running = apply(base(), ev('me', 'me', 'started'));
-    for (const text of ['Interrupted by a newer message', 'Cancelled by owner', 'Stopped by owner.', 'Stopped: its worktree was archived']) {
+    for (const text of ['Interrupted by a newer message', 'Cancelled by owner', 'Stopped by owner.', 'Stopped: its worktree was archived', midStepStop('Interrupted by a newer message'), midStepStop('Stopped by owner')]) {
       expect(detectNotices(running, apply(running, ev('me', 'me', 'error', text)))).toEqual([]);
     }
   });
@@ -583,7 +584,7 @@ describe('plans: you hear from the plan, not each task', () => {
     expect(card?.detail).toMatch(/^It says: “Run this on the server:.*then I deploy\.” Do what it asks, then Resume it\.$/);
     expect(card?.detail).not.toContain('hunter2');
     const rescued = apply(before, { type: 'plan_put', plan: plan({ rescue: { m1: { sig: 's', tries: 3, at: 7, tried: ['woke KLD-12', 'restarted it'], yours: true } } }) });
-    expect(detectNotices(before, rescued)).toMatchObject([{ kind: 'needsYou', title: 'Auth: stuck on “API”', body: 'Beluga tried: woke KLD-12; restarted it', need: 'plan:pl1:rescue:m1' }]);
+    expect(detectNotices(before, rescued)).toMatchObject([{ kind: 'needsYou', title: 'Auth is stuck: nothing of “API” is running', body: 'Beluga tried: woke KLD-12; restarted it. Open the plan’s conversation, or Pass Anyway', need: 'plan:pl1:rescue:m1' }]);
     const conflict = { at: 8, dir: '/wt/merge', merging: 'klaud/a', key: 'KLD-12', files: ['src/a.ts'] };
     const merging = apply(before, { type: 'plan_put', plan: plan({ merging: { m1: { at: 7, by: { kind: 'beluga' }, conflict } } }) });
     expect(detectNotices(before, merging)).toEqual([]);

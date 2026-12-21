@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { followOwnWords } from './i18n/own.js';
 import { startI18n } from './i18n/start.js';
 import type { SocketClient } from '@beluga/ipc/socket-client.js';
+import { STOPPED_REASON } from '@beluga/ipc/protocol.js';
 import { App } from './App.js';
 import { brandText } from './lib/brand.js';
 import { capabilities, connect, inApp } from './lib/boot.js';
@@ -61,8 +62,10 @@ function Root() {
         setClient(c);
         wasConnected.current = true;
         const attached = Date.now();
-        c.onClose(() => {
+        c.onClose((reason) => {
           offWords();
+          // Stopped on purpose (`beluga stop`): the app goes too, instead of starting Beluga again (#891).
+          if (reason === STOPPED_REASON && inApp()) return void import('@tauri-apps/api/core').then(({ invoke }) => invoke('quit_app')).catch(() => undefined);
           since.current = Date.now();
           setClient(undefined);
           // Dropped right away (Beluga turned the screen away): wait before trying again.

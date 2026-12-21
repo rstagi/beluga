@@ -49,7 +49,9 @@ export function readPath(raw: string, { spaces = false }: { spaces?: boolean } =
   const text = raw.trim();
   if (text.length < 2 || text.length > 1024 || text.includes('://') || text.startsWith('//')) return undefined;
   const m = LINE.exec(text);
-  const path = m ? m[1]! : text;
+  const written = m ? m[1]! : text;
+  // A relative path from an agent on Windows ("src\app.ts"): read with "/", as relative paths are (BLG-1426).
+  const path = written.includes('\\') && !written.includes('/') && !WINDOWS.test(written) && !written.startsWith('\\') ? written.replace(/\\/g, '/') : written;
   const n = m ? Number(m[2] ?? m[3]) : 0;
   const ref = (relative: boolean): PathRef => ({ path, ...(n > 0 ? { line: n } : {}), dir: /[\\/]$/.test(path), relative });
   if (WINDOWS.test(path)) {
@@ -65,7 +67,9 @@ export function readPath(raw: string, { spaces = false }: { spaces?: boolean } =
   }
   if (path.startsWith('/')) {
     const parts = path.split('/').filter(Boolean);
-    return parts.length && ROOTS.has(parts[0]!) && segmentsOk(parts, spaces) ? ref(false) : undefined;
+    // Git Bash names a Windows drive "/c/…" (BLG-1426): a file there, as the agent on a PC writes it.
+    const gitBash = parts.length >= 3 && /^[A-Za-z]$/.test(parts[0]!) && EXT.test(parts.at(-1)!);
+    return parts.length && (ROOTS.has(parts[0]!) || gitBash) && segmentsOk(parts, spaces) ? ref(false) : undefined;
   }
   // Relative: never with spaces (a sentence with a slash in it isn't a path).
   if (hasSpace || path.startsWith('@') || path.startsWith('-')) return undefined;

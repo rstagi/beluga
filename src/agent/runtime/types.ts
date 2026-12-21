@@ -58,6 +58,13 @@ export const INTERRUPT_TIMEOUT_MS = 10_000;
  */
 export const BACKGROUND_LIMIT_MS = 3 * 60 * 60_000;
 
+/**
+ * How long a run stays open after its last turn for a command or watch the main conversation left
+ * running (no agents): long enough for the full tests or a build to end and wake Claude, short
+ * enough that a server it left up doesn't hold the run for hours. The agent's prompt says it.
+ */
+export const SHELL_LIMIT_MS = 45 * 60_000;
+
 /** Which runtime: 'claude' or 'codex' (the AgentRef protocol work names the rest). */
 export type RuntimeId = string;
 

@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { transmitLabel } from '@beluga/shared/transfer-policy.js';
 import { findWorkspace, stateOf } from '@beluga/ui/workspace-models.js';
 import { formatTokens } from '@beluga/ui/work-models.js';
 import { formatBytes } from '@beluga/shared/format.js';
@@ -7,6 +6,7 @@ import { contextPct, contextTone, formatTokenCount } from '@beluga/shared/contex
 import { speedWords } from '@beluga/shared/local-endpoints.js';
 import { unreadCount } from '@beluga/core/work-store.js';
 import { issuesOfWorkspace } from '@beluga/core/board/model.js';
+import { laterUntil } from '@beluga/core/triage/facts.js';
 import { noticeAgo, noticeLook } from '@beluga/ui/notice-models.js';
 import { Icon } from '../components/Icon.js';
 import { Avatar, Button, Dot, Tip } from '../components/ui.js';
@@ -29,7 +29,10 @@ import s from './Inspector.module.css';
 import { fileManager } from '../lib/os-words.js';
 import { ThreadsSection } from '../threads/ThreadsSection.js';
 import { Panel } from './inspector-parts.js';
+import { WorktreesSection } from './WorktreesSection.js';
+import { SetupField } from './SetupField.js';
 import { ChatSchedules, useAssistantChannel } from '../chat/ChatSchedules.js';
+import { ApprovalActions } from '../chat/ApprovalActions.js';
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -40,12 +43,13 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** Everything waiting on you, in one place, wherever you are. */
+/** Everything waiting on you, in one place, wherever you are. What's in Later waits for its time, as on the bell (BLG-74). */
 function NeedsYou() {
-  const api = useApi();
   const actions = useActions();
-  const state = useApp((st) => ({ approvals: st.approvals, questions: st.questions, projects: st.projects, shared: st.shared }), sameFields);
-  const { approvals, questions } = state;
+  const state = useApp((st) => ({ approvals: st.approvals, questions: st.questions, projects: st.projects, shared: st.shared, triage: st.triage, plans: st.plans, board: st.board, prefs: st.prefs, sentinel: st.sentinel }), sameFields);
+  const now = (channel: string | undefined): boolean => !channel || laterUntil(state, channel) === undefined;
+  const approvals = state.approvals.filter((a) => now(a.channel));
+  const questions = state.questions.filter((q) => now(q.channel));
   if (!approvals.length && !questions.length) return null;
   const place = (channel: string): string => {
     if (channel === 'room') return 'the chat';
@@ -61,15 +65,7 @@ function NeedsYou() {
             {a.title}
           </div>
           <div className={s.needActions}>
-            {/* A big file over 2 GB (BLG-1294) is confirmed on its card, with the size typed. */}
-            {a.transfer && a.transfer.tier !== 'ask' ? null : (
-              <Button size="small" variant="primary" onClick={() => void api.host.answerApproval('yes', a.id)}>
-                {a.transfer ? transmitLabel(a.transfer.size, a.transfer.files) : 'Allow'}
-              </Button>
-            )}
-            <Button size="small" variant="quiet" onClick={() => void api.host.answerApproval('no', a.id)}>
-              {a.transfer ? 'Decline' : 'Deny'}
-            </Button>
+            <ApprovalActions approval={a} />
           </div>
         </div>
       ))}
@@ -190,6 +186,7 @@ function WorkspaceDetails({ id }: { id: string }) {
   return (
     <>
       <ThreadsSection id={id} />
+      <WorktreesSection id={id} />
       <Panel title="This workspace">
         <Field label="State">
           <span className={s[`tone_${st.tone}`]}>{st.label}</span>
@@ -198,7 +195,7 @@ function WorkspaceDetails({ id }: { id: string }) {
         {ws.base ? <Field label="From">{ws.base}</Field> : null}
         {ws.status ? (
           <Field label="Changes">
-            {ws.status.changed} uncommitted · {ws.status.ahead} ahead{ws.status.behind ? ` · ${ws.status.behind} behind` : ''}
+            {ws.status.changed} {ws.plasticTask ? 'pending' : 'uncommitted'}{ws.status.carried ? ` · ${ws.status.carried} came along` : ''} · {ws.status.ahead} ahead{ws.status.behind ? ` · ${ws.status.behind} behind` : ''}
           </Field>
         ) : null}
         {ctx && state.contextMeter ? (
@@ -214,7 +211,7 @@ function WorkspaceDetails({ id }: { id: string }) {
         {ws.copy === 'lean' ? (
           <Field label="Copy">
             Code only · without {(ws.leftOut ?? []).join(', ')}{' '}
-            <Tip label="Bring the left-out folders in: the engine can open it then (Git LFS files are fetched)">
+            <Tip label={ws.plasticTask ? "Bring the art files in: the engine can open the folder then" : "Bring the left-out folders in: the engine can open it then (Git LFS files are fetched)"}>
               <button type="button" className={r.link} onClick={() => void api.workspaces.fillIn(ws.id).catch(() => undefined)}>
                 Bring Them In
               </button>
@@ -226,7 +223,7 @@ function WorkspaceDetails({ id }: { id: string }) {
           </Field>
         ) : null}
         {state.disk !== undefined ? <Field label="Disk">{ws.copy && ws.copy !== 'lean' ? `${formatBytes(state.disk)} of its own` : formatBytes(state.disk)}</Field> : null}
-        {setup ? <Field label="Setup">{setup.status === 'running' ? 'Running…' : setup.status === 'done' ? 'Done' : `Failed${setup.detail ? ` (${setup.detail})` : ''}`}</Field> : null}
+        {setup ? <SetupField wsId={ws.id} run={setup} /> : null}
         {ws.handedTo ? <Field label="Handed to">{ws.handedTo}</Field> : null}
         {ws.continuedOn ? <Field label="Continued on">{ws.continuedOn}</Field> : null}
         {ws.continuedFrom ? <Field label="Continued from">{ws.continuedFrom}</Field> : null}

@@ -17,7 +17,7 @@ export function callDaemon<M extends Method>(method: M, ...args: Args<M> extends
 /** The same, for a call that waits on you (a card on the Mac). */
 export function callDaemonWithin<M extends Method>(timeoutMs: number, method: M, ...args: Args<M> extends readonly unknown[] ? Args<M> : never): Promise<unknown> {
   const info = runningDaemon();
-  if (!info) return Promise.reject(new Error('Beluga is not running. Open the app first.'));
+  if (!info) return Promise.reject(new Error('Beluga is not running. Open the app, or start it with `beluga up`, then try again.'));
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${info.port}`);
     const finish = (settle: () => void): void => {

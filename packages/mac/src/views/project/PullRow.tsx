@@ -1,5 +1,5 @@
-import { memo, useEffect, useRef, useState } from 'react';
-import type { GhPull, PullsList } from '@beluga/core/issues/model.js';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { type GhPull, type PullsList, readyFirst } from '@beluga/core/issues/model.js';
 import { Icon, type IconName } from '../../components/Icon.js';
 import { type ActionItem, ActionsContext, ActionsDropdown } from '../../components/SpecMenu.js';
 import { Button, IconButton, Tip, cx } from '../../components/ui.js';
@@ -50,7 +50,9 @@ export function usePulls(projectId: string): { readonly list?: PullsList; readon
       },
     );
   }, [projectId, asking]);
-  const list = got?.id === projectId ? got.list : lastSeen<PullsList>(`pulls:${projectId}`);
+  const raw = got?.id === projectId ? got.list : lastSeen<PullsList>(`pulls:${projectId}`);
+  // Ready ones before drafts, even for a list kept from before or sent by an older daemon.
+  const list = useMemo(() => (raw?.kind === 'github' ? { ...raw, pulls: readyFirst(raw.pulls) } : raw), [raw]);
   const here: { readonly loading: boolean; readonly error?: string } = state.id === projectId ? state : { loading: true };
   return {
     ...(list ? { list } : {}),

@@ -253,10 +253,49 @@
   --repo-ring: var(--accent);
 }
 .pickCheck {
+  display: grid;
   color: var(--accent);
 }
 [data-highlighted] .pickCheck {
   color: white;
+}
+/* A row with a button at its end (Only This): at rest the tick and the number key sit at the row's
+   right edge, the tick where the button's icon will show. On hover they slide left to make room
+   for the button, in the middle of the row's height like it, 8px apart. */
+.pickOnly.pickOnly {
+  padding-right: 72px;
+}
+.pickTrail {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.pickOnly:not([data-lone]):hover .pickTrail,
+.pickOnly[data-highlighted]:not([data-lone]) .pickTrail {
+  transform: translate(-24px, -50%);
+}
+/* The last tick unticked: every tick fills in again, top to bottom. */
+.pickRefill {
+  animation: pickRefill 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+@keyframes pickRefill {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pickTrail {
+    transition: none;
+  }
+  .pickRefill {
+    animation: none;
+  }
 }
 .pickEmpty {
   padding: 8px 10px;
@@ -399,11 +438,13 @@
 /* ---------- List ---------- */
 
 .list {
-  padding: 4px 0 24px;
+  padding: 0 0 24px;
   outline: none;
 }
-.group + .group {
-  margin-top: 6px;
+/* Every group has its gap above (the first's is the list's top), so none changes when the ones above
+   fold away. Padding, not margin: margins of folded groups would collapse together and jump. */
+.group {
+  padding-top: 6px;
 }
 .groupHead {
   position: sticky;
@@ -983,6 +1024,120 @@
 @media (prefers-reduced-motion: reduce) {
   .pop,
   .tuckOut {
+    animation: none;
+  }
+}
+/* A filter changed (filter-motion.ts): the tasks it brings fold open and the ones it hides fold
+   away, one after another down the list or each column, so the rest glide instead of jumping. The
+   steps match FILTER_MS, FILTER_STEP_MS and FILTER_MAX_STEPS there. */
+.filterIn,
+.filterOut,
+.filterCardIn,
+.filterCardOut {
+  overflow: hidden;
+  animation-duration: 200ms;
+  animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  animation-delay: calc(min(var(--turn, 0), 10) * 24ms);
+}
+.filterIn,
+.filterOut {
+  /* The line under it as a shadow while it folds: a border under 1px stays 1px, then jumps. */
+  border-bottom: 0;
+  box-shadow: inset 0 -1px 0 var(--hairline);
+}
+.filterIn {
+  animation-name: filter-row-in;
+  animation-fill-mode: backwards;
+}
+.filterOut {
+  animation-name: filter-row-out;
+  animation-fill-mode: forwards;
+  pointer-events: none;
+}
+@keyframes filter-row-in {
+  from {
+    height: 0;
+    opacity: 0;
+  }
+}
+@keyframes filter-row-out {
+  to {
+    height: 0;
+    opacity: 0;
+  }
+}
+/* A whole group folding takes its 6px gap above with it. */
+.filterGroupIn,
+.filterGroupOut {
+  animation-duration: 200ms;
+  animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  animation-delay: calc(min(var(--turn, 0), 10) * 24ms);
+}
+.filterGroupIn {
+  animation-name: filter-group-in;
+  animation-fill-mode: backwards;
+}
+.filterGroupOut {
+  animation-name: filter-group-out;
+  animation-fill-mode: forwards;
+}
+@keyframes filter-group-in {
+  from {
+    padding-top: 0;
+  }
+}
+@keyframes filter-group-out {
+  to {
+    padding-top: 0;
+  }
+}
+/* A card's height isn't known: its slot folds as a grid row (0fr to 1fr), and the column's 6px gap with it. */
+.filterCardIn,
+.filterCardOut {
+  display: grid;
+}
+.filterCardIn > *,
+.filterCardOut > * {
+  min-height: 0;
+}
+.filterCardIn {
+  animation-name: filter-card-in;
+  animation-fill-mode: backwards;
+}
+.filterCardOut {
+  animation-name: filter-card-out;
+  animation-fill-mode: forwards;
+  pointer-events: none;
+}
+@keyframes filter-card-in {
+  from {
+    grid-template-rows: 0fr;
+    margin-bottom: -6px;
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    grid-template-rows: 1fr;
+  }
+}
+@keyframes filter-card-out {
+  from {
+    grid-template-rows: 1fr;
+  }
+  to {
+    grid-template-rows: 0fr;
+    margin-bottom: -6px;
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .filterIn,
+  .filterOut,
+  .filterCardIn,
+  .filterCardOut,
+  .filterGroupIn,
+  .filterGroupOut {
     animation: none;
   }
 }

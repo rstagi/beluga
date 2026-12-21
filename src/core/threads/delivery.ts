@@ -52,13 +52,18 @@ export class ThreadDelivery {
     this.timers.set(parent, timer);
   }
 
-  /** A held parent's turn ended or its terminal closed, or the workspaces changed (a restore). */
+  /**
+   * A parent's turn ended or its terminal closed, or the workspaces changed (a refresh, a restore):
+   * each parent with results still on its children's records gets them. Not only the held ones: a
+   * wake can miss a result (a refresh listed an old copy of the child as its turn ended), and the
+   * record on disk still has it. Without this nothing woke the parent again.
+   */
   onAction(action: Action): void {
-    if (action.type === 'agent_event' && isFinalEvent(action.event)) this.wakeEnded(action.requestId, action.text);
-    if (!this.held.size) return;
-    if (action.type === 'agent_term' && !action.state && this.held.has(`ws:${action.id}`)) this.flush(`ws:${action.id}`);
-    if (action.type === 'projects') for (const parent of [...this.held]) this.flush(parent);
-    if (action.type === 'agent_event' && action.owner === this.deps.selfId() && action.channel && this.held.has(action.channel) && isFinalEvent(action.event)) this.flush(action.channel);
+    const final = action.type === 'agent_event' && isFinalEvent(action.event);
+    if (final) this.wakeEnded(action.requestId, action.text);
+    if (action.type === 'agent_term' && !action.state) this.retry(`ws:${action.id}`);
+    if (action.type === 'projects') for (const parent of this.waitingParents()) this.retry(parent);
+    if (final && action.owner === this.deps.selfId() && action.channel) this.retry(action.channel);
   }
 
   /** Every parent with a result still on its way (after a restart). */
@@ -73,6 +78,15 @@ export class ThreadDelivery {
     this.timers.clear();
     this.held.clear();
     this.carrying.clear();
+  }
+
+  /** Held parents, and parents with a result still on a child's record. */
+  private waitingParents(): Set<string> {
+    return new Set([...this.held, ...this.deps.nodes().filter((n) => isReportable(n.thread)).map((n) => n.thread.parent)]);
+  }
+
+  private retry(parent: string): void {
+    if (this.held.has(parent) || this.deps.nodes().some((n) => n.thread.parent === parent && isReportable(n.thread))) this.flush(parent);
   }
 
   private flush(parent: string): void {

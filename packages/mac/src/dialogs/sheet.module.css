@@ -45,6 +45,16 @@
 :global(body:has([data-settings-window])) .sheet {
   z-index: 49;
 }
+/*
+ * A sheet opened from the welcome itself (an account file's passphrase, I Already Use Beluga) goes over
+ * it (85), under Settings opened over it (86/87). Without this it opened unseen behind the welcome.
+ */
+:global(body:has([data-welcome])) .overlay {
+  z-index: 85;
+}
+:global(body:has([data-welcome])) .sheet {
+  z-index: 85;
+}
 :global(body:has([data-settings-window][data-over-welcome])) .overlay {
   z-index: 88;
 }

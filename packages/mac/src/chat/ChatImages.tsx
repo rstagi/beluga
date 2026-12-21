@@ -8,14 +8,15 @@ import { useDecoded } from '../components/use-decoded.js';
 import { type Size, type ZoomView, clampView, doubleClickScale, fitScale, fitView, isZoomed, panBy, transformOf, zoomAt } from '../components/zoom-model.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { openWithDefaultApp } from '../lib/files.js';
-import { type ChatImage, closeLightbox, copyImage, imageGone, loadImage, openLightbox, stepLightbox, unavailableText, useImage, useLightbox } from './images.js';
+import { type ChatImage, closeLightbox, copyImage, fileHere, imageGone, loadImage, openLightbox, stepLightbox, unavailableText, useImage, useLightbox } from './images.js';
 import s from './images.module.css';
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /** One image in a message: a thumbnail that opens full size (with the message's other images a step away). */
 export function Thumb({ image, all, index, tiled }: { image: ChatImage; all: readonly ChatImage[]; index: number; tiled: boolean }) {
-  const api = useApi();
+  const { client } = useBeluga();
+  const api = client.api;
   const state = useImage(api, image);
   const name = `${image.label}${image.detail ? ` (${image.detail})` : ''}`;
   if (state.status === 'error') {
@@ -35,7 +36,7 @@ export function Thumb({ image, all, index, tiled }: { image: ChatImage; all: rea
     );
   }
   return (
-    <button type="button" className={cx(s.thumb, tiled && s.tile, state.status === 'loading' && s.loading)} aria-label={`Open ${name}`} onClick={() => openLightbox(all, index)} disabled={state.status !== 'ready'}>
+    <button type="button" className={cx(s.thumb, tiled && s.tile, state.status === 'loading' && s.loading)} aria-label={`Open ${name}`} onClick={() => openLightbox(all, index, client)} disabled={state.status !== 'ready'}>
       {state.status === 'ready' ? <img src={state.url} alt={name} draggable={false} onLoad={(e) => atDensity(e.currentTarget, image.local ?? name)} /> : null}
     </button>
   );
@@ -71,8 +72,7 @@ const FIT_PAD = 24;
  * zoom around the cursor, then drag or scroll to look around. It's drawn at its own size and only
  * moved with a transform, a frame at a time, so zooming never lays the window out again.
  */
-function Full({ image }: { image: ChatImage }) {
-  const api = useApi();
+function Full({ image, api }: { image: ChatImage; api: ReturnType<typeof useApi> }) {
   const state = useImage(api, image, 'full');
   // A new picture is decoded before it replaces the one on screen.
   const pic = useDecoded(state.status === 'ready' ? state.url : undefined);
@@ -258,8 +258,9 @@ function Full({ image }: { image: ChatImage }) {
 /** An image full size: Esc or a click outside closes, ⌘C copies it, Open shows it in Preview. */
 export function Lightbox() {
   const { client } = useBeluga();
-  const api = useApi();
   const box = useLightbox();
+  // The computer the page that opened it is of (this Mac's when it doesn't say).
+  const api = (box?.from ?? client).api;
   const image = box?.images[box.index];
   if (!box || !image) return null;
   const many = box.images.length > 1;
@@ -272,7 +273,11 @@ export function Lightbox() {
     }
   };
   const openInPreview = (): void => {
-    (image.local ? openWithDefaultApp(client, image.local) : api.attachments.open(image.owner, image.file)).catch((err: unknown) => toast(client, `Couldn't open the image: ${errorText(err)}`, 'error'));
+    // A file on another computer opens from its copy on this Mac; an attachment as before, from this Mac.
+    const opened = image.local
+      ? fileHere(api, image).then((at) => openWithDefaultApp(at?.client ?? box.from ?? client, at?.path ?? image.local!))
+      : client.api.attachments.open(image.owner, image.file);
+    opened.catch((err: unknown) => toast(client, `Couldn't open the image: ${errorText(err)}`, 'error'));
   };
   return (
     <Dialog.Root open onOpenChange={(v) => (v ? undefined : closeLightbox())}>
@@ -327,7 +332,7 @@ export function Lightbox() {
               <Icon name="x" size={12} />
             </Dialog.Close>
           </div>
-          <Full image={image} />
+          <Full image={image} api={api} />
           <div className={s.hint}>
             <Kbd>esc</Kbd> close · <Kbd>{chordLabel('Cmd+C')}</Kbd> copy{many ? ' · ← → more' : ''}
           </div>

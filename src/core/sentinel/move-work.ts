@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { MoveTransfers } from '../move-transfer.js';
 import type { Store } from '../store.js';
 import { tryGit } from '../../workspaces/git.js';
+import { type CmRunner, runCm } from '../../workspaces/plastic.js';
+import { identityAt } from '../../workspaces/plastic-tasks.js';
 import type { Dashboards } from './dashboards.js';
 import type { RunFolders } from './files.js';
 import type { MetricFiles } from './metric-files.js';
@@ -61,6 +63,8 @@ export class SentinelMover {
     private readonly port: SentinelMovePort,
     private readonly store: Store,
     private readonly now: () => number = Date.now,
+    /** cm, for a Plastic project's identity (tests: a fake). */
+    readonly cm: CmRunner = runCm,
   ) {
     this.transfers = new MoveTransfers(now);
   }
@@ -169,7 +173,7 @@ export class SentinelMover {
   private async project(projectId: string | undefined): Promise<{ readonly name: string; readonly origin?: string } | undefined> {
     const p = projectId ? this.store.getState().projects.find((x) => x.id === projectId) : undefined;
     if (!p) return undefined;
-    const origin = p.root ? (await tryGit(p.root, ['remote', 'get-url', 'origin']))?.trim() : undefined;
+    const origin = p.root ? ((await identityAt(this.cm, p.root)) ?? (await tryGit(p.root, ['remote', 'get-url', 'origin']))?.trim()) : undefined;
     return { name: p.name, ...(origin ? { origin } : {}) };
   }
 }

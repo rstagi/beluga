@@ -265,7 +265,7 @@ export const AgentEventBody = z.object({
   text: z.string().max(MAX_TEXT).default(''),
   channel: Channel,
   /** With `queued`: it waits because its Claude works in as many conversations as it may at once (see shared/run-slots.ts). */
-  slotWait: z.object({ running: z.number().int().min(0).max(1000), limit: z.number().int().min(0).max(1000) }).optional(),
+  slotWait: z.object({ running: z.number().int().min(0).max(1000), limit: z.number().int().min(0).max(1000), why: z.string().max(200).optional() }).optional(),
   /** The agent doing the run (an older Mac leaves it out: Claude). */
   agent: AgentRef.optional(),
   /** BLG-520: the request named another agent, which doesn't run there: why `agent` answers instead (in words). */
@@ -533,7 +533,8 @@ export const WsRequestResultBody = z.object({ kind: z.literal('ws_request_result
 export const WsHandoffBody = z.object({
   kind: z.literal('ws_handoff'),
   hid: shortStr,
-  ws: z.object({ name: z.string().max(WS_NAME_MAX), project: z.string().max(80), branch: z.string().max(200), base: z.string().max(200) }),
+  /** `baseCs`: a Plastic task's, the changeset of `base` it began at (for "behind"). */
+  ws: z.object({ name: z.string().max(WS_NAME_MAX), project: z.string().max(80), branch: z.string().max(200), base: z.string().max(200), baseCs: z.number().int().min(0).optional() }),
   /** The project's origin URL, to find the same repository on the other computer. */
   remote: z.string().max(500),
   note: z.string().max(MAX_TEXT),

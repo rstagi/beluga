@@ -167,6 +167,26 @@ describe('a run on an ACP agent the core has never heard of', () => {
     expect(meta?.toy?.instructions).toBeTruthy();
   });
 
+  it('a conversation it can’t open again goes on as a handoff, not a silent fresh start', async () => {
+    const agy = new ScriptedAgy();
+    const r = run('go on');
+    const place = { cwd: process.cwd(), additionalDirectories: [], autoEdit: true, onSession: () => undefined, resume: 'gone-session', handoff: () => 'HANDOFF: what we said so far' };
+    await toy(agy).run({ ...r.input, place });
+    const sent = agy.sent('session/prompt')[0]?.prompt as Array<{ text?: string }>;
+    expect(sent[0]?.text?.startsWith('HANDOFF: what we said so far')).toBe(true);
+    expect(sent.map((b) => b.text ?? '').join('')).toContain('go on');
+  });
+
+  it('a conversation it opens again gets no handoff', async () => {
+    const agy = new ScriptedAgy();
+    const b = toy(agy);
+    let sid = '';
+    await b.run({ ...run('first').input, place: { cwd: process.cwd(), additionalDirectories: [], autoEdit: true, onSession: (id) => void (sid = id) } });
+    await b.run({ ...run('second').input, place: { cwd: process.cwd(), additionalDirectories: [], autoEdit: true, onSession: () => undefined, resume: sid, handoff: () => 'HANDOFF' } });
+    const sent = agy.sent('session/prompt').at(-1)?.prompt as Array<{ text?: string }>;
+    expect(sent.map((x) => x.text ?? '').join('')).not.toContain('HANDOFF');
+  });
+
   it('says what it can’t do in its own name', async () => {
     const r = run('hello', { model: 'claude-opus-9' });
     await toy(new ScriptedAgy()).run(r.input);

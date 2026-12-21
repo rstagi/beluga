@@ -1,8 +1,9 @@
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { readJson, writeJson } from '../../net/mesh/files.js';
 import { git } from '../../workspaces/git.js';
+import { isPlasticWorkspace } from '../../workspaces/plastic.js';
 import { isSecretPath } from '../shares.js';
 import { CANDIDATES, CARRY_FILE_MAX, CARRY_FILES, CARRY_MAX, CARRY_WARN, type CarryCandidate, type CarryFile, type CarryNote, type CarryPicks, CarryPicks as CarryPicksSchema, type CarryPreview, FORK_NOTE, ForkNote, LISTED, type LeftWhy, NEVER_INTO, NOTED, REGENERATED, relPath } from '../../shared/fork-carry.js';
 
@@ -69,6 +70,8 @@ async function walk(root: string, rel: string, max = CARRY_FILES * 2, guard = tr
 
 /** What git ignores in `dir` that someone might want to bring (top-most ignored paths, nothing the setup makes again). */
 async function ignoredPaths(dir: string): Promise<string[]> {
+  // A Plastic task (no git): nothing is carried in v1.
+  if (isPlasticWorkspace(dir) && !existsSync(path.join(dir, '.git'))) return [];
   const out = await git(dir, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']).catch(() => '');
   return out
     .split('\0')

@@ -486,6 +486,14 @@ describe('the views of a known Mac', () => {
     expect(find('board_l')?.onBoard).toBeUndefined();
   });
 
+  it('tasks: one a plan made says In Plan, in the list and on its page; the others don’t (B2-169)', () => {
+    const more = { ...state, board: { ...state.board, issues: [...state.board.issues, issue('pl1', 'LND-30', 'From the plan', 'todo', { labels: ['bug', 'in-plan'], origin: 'plan' })] } };
+    const listed = TasksView.parse(viewOf(more, ctx, 'tasks')).projects.flatMap((p) => p.groups.flatMap((g) => g.tasks));
+    expect(listed.filter((t) => t.inPlan).map((t) => t.key)).toEqual(['LND-30']);
+    expect(TaskPageView.parse(viewOf(more, ctx, 'task:pl1')).inPlan).toBe(true);
+    expect(TaskPageView.parse(viewOf(more, ctx, 'task:i1')).inPlan).toBeUndefined();
+  });
+
   it('tasks: the ones the lists leave out go by key, title and status, so a key in words is a chip (BLG-109)', () => {
     expect(TasksView.parse(viewOf(state, ctx, 'tasks')).others).toBeUndefined();
     const old = (n: number): Issue => issue(`d${n}`, `LND-${10 + n}`, `Done long ago ${n}`, 'done', { updatedAt: T0 + n, closedAt: T0 + n } as Partial<Issue>);

@@ -1,0 +1,139 @@
+/* A Slack mention's brief as a card inside your bubble (SlackBriefCard.tsx). */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.ask {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.noWords {
+  color: var(--text-2);
+  font-style: italic;
+}
+/* The thread: a quiet inset panel, post by post, as Slack shows it. */
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-raised) 72%, transparent);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.slot {
+  display: flex;
+  flex-direction: column;
+}
+.post {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+}
+/* The post that asked Beluga: a soft accent tint. */
+.asked {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.postBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.postHead {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.who {
+  font-weight: 600;
+  color: var(--text);
+}
+.askedTag {
+  font-size: 11px;
+  color: var(--accent);
+}
+.text {
+  min-width: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.text :global(p),
+.shared :global(p) {
+  margin: 0;
+}
+/* A message shared, forwarded or unfurled into a post. */
+.shared {
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--bg-raised);
+  color: var(--text-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.gap,
+.more {
+  padding: 2px 8px 4px 38px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.more {
+  align-self: flex-start;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.more:hover {
+  color: var(--text-2);
+}
+.files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.file {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-raised);
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.link {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 11.5px;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.link:hover {
+  color: var(--text);
+}
+/* A post's photos stay inside the post, however narrow the chat is. */
+.postBody > * {
+  max-width: 100%;
+  min-width: 0;
+}
+.postBody img {
+  max-width: 100%;
+  height: auto;
+}

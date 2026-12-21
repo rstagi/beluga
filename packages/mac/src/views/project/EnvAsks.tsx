@@ -11,6 +11,7 @@ import { sameDeep } from '../../lib/stable.js';
 import s from './env-asks.module.css';
 import { TeamEnvShares } from './TeamEnvAsks.js';
 import { thisComputer } from '../../lib/os-words.js';
+import { useFactories } from '../../factory/join/factories.js';
 
 const NONE: readonly EnvChange[] = [];
 const NO_SENDS: readonly EnvSendAsk[] = [];
@@ -23,6 +24,8 @@ const NO_SENDS: readonly EnvSendAsk[] = [];
 function EnvSendRow({ ask }: { ask: EnvSendAsk }) {
   const { client } = useBeluga();
   const [busy, setBusy] = useState(false);
+  // A factory is the team's (BLG-1536): every member there can read what is sent.
+  const factory = useFactories().find((f) => f.id.startsWith(ask.machineId));
   const decide = (choice: EnvSendChoice): void => {
     setBusy(true);
     void client.call('machines.env.decide', ask.id, choice).finally(() => setBusy(false));
@@ -36,9 +39,9 @@ function EnvSendRow({ ask }: { ask: EnvSendAsk }) {
           <code key={f}>{f}</code>
         ))}
         for {ask.projectName}
-        <span className={s.detail}> · send {thisComputer()}’s?</span>
+        <span className={s.detail}> · send {thisComputer()}’s?{factory ? ` Everyone on ${factory.name} can read them.` : ''}</span>
       </span>
-      <Tip label="Sent over your encrypted link and kept only you can read it there; asked again next time">
+      <Tip label={factory ? `Sent over your encrypted link. On ${factory.name}, everyone in the factory can read what is sent; asked again next time` : 'Sent over your encrypted link and kept only you can read it there; asked again next time'}>
         <Button size="small" disabled={busy} onClick={() => decide('once')}>
           Send Once
         </Button>

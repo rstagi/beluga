@@ -9,6 +9,9 @@ import { useReadOnly } from './read-only.js';
 import { MILESTONE_STATE, TASK_STATE, changeMarks, milestoneLabel, milestoneRows, taskWords, tasksSayProject } from './plans-model.js';
 import { TaskChatMark, TaskStateIcon } from './marks.js';
 import { TaskAgentChip, usePlanAgentsQuiet } from './TaskAgentChip.js';
+import { MilestoneBuilderChip, useMilestoneBuilderItem } from './AgentRoles.js';
+import { MilestoneRunsOnChip, useMilestoneRunsOnItem } from './MilestoneRunsOn.js';
+import { toast, useBeluga } from '../lib/beluga.js';
 import { PickProjectChip, TaskProjectChip, useRunsIn } from './TaskProjectChip.js';
 import { openDecision } from './plan-ask-model.js';
 import { useCardClock, useCheckerChat, usePlanActions } from './use-plans.js';
@@ -63,9 +66,17 @@ function Milestone({ view, plan, m, keys, marks, selected, onSelect, startable }
   const checker = useCheckerChat(m);
   const quietAgents = usePlanAgentsQuiet(view);
   const sayProject = tasksSayProject(plan);
+  const { client } = useBeluga();
+  const builder = useMilestoneBuilderItem(plan, m.milestone, (agent) =>
+    void act(() => api.setRoleAgent(plan.id, 'builder', agent, m.milestone.id)).then((said) => {
+      if (typeof said === 'string') toast(client, said, 'success');
+    }),
+  );
+  const runsOn = useMilestoneRunsOnItem(plan, m.milestone, (where) => edit([{ op: 'update_milestone', id: m.milestone.id, runsOn: where }]));
   const menu: ActionItem[] = [
     ...(checker ? [{ label: m.state === 'checking' ? 'Watch the Check' : 'Open the Check', onSelect: () => openWorktree(checker) }] : []),
     { label: 'Runs', submenu: AUTONOMIES.map((a) => ({ label: AUTONOMY_INFO[a].label, hint: AUTONOMY_INFO[a].hint, checked: m.autonomy === a, onSelect: () => void act(() => api.setAutonomy(plan.id, a, m.milestone.id)) })), onSelect: () => undefined },
+    ...(m.state === 'passed' ? [] : [builder, ...(runsOn ? [runsOn] : [])]),
     ...(m.state === 'gate' || m.state === 'failed' || m.state === 'checking' ? [{ label: 'Not Yet…', onSelect: () => openSheet({ kind: 'plan_send_back', planId: plan.id, milestone: m.milestone.id }) }] : []),
     { label: 'Remove Milestone', danger: true, separate: true, onSelect: () => openSheet({ kind: 'confirm', title: `Remove “${m.milestone.title}”?`, message: plan.body ? 'Its tasks are taken out of the plan (unfinished ones are canceled on the board).' : 'Its tasks go with it.', confirm: 'Remove', destructive: true, run: () => edit([{ op: 'remove_milestone', id: m.milestone.id }]) }) },
   ];
@@ -76,6 +87,8 @@ function Milestone({ view, plan, m, keys, marks, selected, onSelect, startable }
         <Rename value={m.milestone.title} className={p.oTitle} label="Milestone name" onDone={(title) => edit([{ op: 'update_milestone', id: m.milestone.id, title }])} />
         <span className={cx(p.msState, p[`tone_${info.tone}`])}>{milestoneLabel(view, m)}</span>
         {m.autonomy !== plan.autonomy ? <span className={p.msAuto}>{AUTONOMY_INFO[m.autonomy].label}</span> : null}
+        <MilestoneBuilderChip m={m.milestone} />
+        <MilestoneRunsOnChip m={m.milestone} away={m.run.away} />
         <span className={p.grow} />
         <span className={p.msCount}>
           {m.state === 'draft' ? `${m.milestone.tasks.length} tasks` : `${m.finished}/${m.total}`}

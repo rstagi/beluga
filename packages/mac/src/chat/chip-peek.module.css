@@ -39,6 +39,12 @@
   user-select: text;
   -webkit-user-select: text;
 }
+.prose {
+  composes: text;
+  font-family: inherit;
+  font-size: 0.86rem;
+  white-space: pre-wrap;
+}
 .more {
   flex: none;
   padding: 6px 12px;

@@ -1,4 +1,4 @@
-import { parseArgs } from 'node:util';
+import { type ParseArgsConfig, parseArgs } from 'node:util';
 import { externalPort, externalUrl, readExternalConfig, writeExternalConfig } from '../external/adapters/config-file.js';
 import type { ReachRouteState } from '../external/adapters/reach.js';
 import { FULL_REACH, defaultLevel, type Grant } from '../external/domain/grant.js';
@@ -6,6 +6,7 @@ import { REMOTE_ROUTES, type RemoteRoute } from '../external/domain/reach.js';
 import type { ExternalStatus } from '../external/service.js';
 import { belugaEnv } from '../core/beluga-env.js';
 import { REMOTE_FULL_WARNING } from '../shared/remote-full.js';
+import { argsProblem } from './args.js';
 import { callDaemon, callDaemonWithin, daemonRunning } from './daemon-call.js';
 
 const GRANT_OPTIONS = { level: { type: 'string' }, project: { type: 'string', multiple: true }, 'no-dms': { type: 'boolean' }, 'no-groups': { type: 'boolean' } } as const;
@@ -33,22 +34,33 @@ export const MCP_USAGE = `Usage: beluga mcp <command>
              --remote                   for an agent outside this computer
              --allow-remote-full        with --remote --level full: your explicit choice, for this code only
   token --name <agent>   a local grant for a client with no OAuth, after you say yes on the computer
-             takes --level and --project too
+             takes --level, --project, --no-dms and --no-groups too
   stdio    bridge a client's stdio to Beluga (token in BELUGA_MCP_TOKEN, never on the command line)
   agents   list the agents that hold a grant
   revoke <id>   end an agent's grant now
   resume <id>   lift an agent's suspension
+  stop <id>     end what an agent has going (runs, queue, cards); its grant stays
+             --all         every agent
+  pause    refuse every agent and keep their grants (stays across restarts)
+  unpause  let agents in again
+  activity what agents did and who decided, newest first
+             --agent <id>, --kind allowed|asked|refused, --limit <n> (default 20)
 `;
+const ACTIVITY_KINDS = ['allowed', 'asked', 'refused'] as const;
 
 /** `beluga mcp …`. Everything that changes state goes through the running daemon; it has the only grant book. */
 export async function runMcp(args: readonly string[], out: (text: string) => void = (t) => void process.stdout.write(t)): Promise<number> {
+  if (args.includes('--help') || args.includes('-h')) {
+    out(MCP_USAGE);
+    return 0;
+  }
   switch (args[0]) {
     case 'on':
     case 'off':
       out(await setEnabled(args[0] === 'on', args.slice(1)));
       return 0;
     case 'status':
-      out(await statusText());
+      out(await statusText(args.slice(1)));
       return 0;
     case 'url':
       out(await urlText(args.slice(1)));
@@ -60,31 +72,93 @@ export async function runMcp(args: readonly string[], out: (text: string) => voi
       out(await localToken(args.slice(1)));
       return 0;
     case 'stdio':
+      flags('stdio', args.slice(1), {});
       await stdio();
       return 0;
     case 'agents':
+      flags('agents', args.slice(1), {});
       out(agentsText((await callDaemon('external.agents')) as readonly Grant[]));
       return 0;
     case 'revoke': {
-      if (!args[1]) throw new Error('Which agent? See `beluga mcp agents`.');
-      const gone = (await callDaemon('external.revoke', args[1])) as boolean;
-      out(gone ? `Revoked ${args[1]}. Its next call gets refused.\n` : `No agent ${args[1]}.\n`);
+      const id = agentId('revoke', args.slice(1));
+      const gone = (await callDaemon('external.revoke', id)) as boolean;
+      out(gone ? `Revoked ${id}. Its next call gets refused.\n` : noAgent(id));
       return gone ? 0 : 1;
     }
     case 'resume': {
-      if (!args[1]) throw new Error('Which agent? See `beluga mcp agents`.');
-      const had = (await callDaemon('external.resume', args[1])) as boolean;
-      out(had ? `Resumed ${args[1]}.\n` : `No agent ${args[1]}.\n`);
+      const id = agentId('resume', args.slice(1));
+      const had = (await callDaemon('external.resume', id)) as boolean;
+      out(had ? `Resumed ${id}.\n` : noAgent(id));
       return had ? 0 : 1;
     }
+    case 'stop':
+      return stop(args.slice(1), out);
+    case 'pause':
+    case 'unpause': {
+      flags(args[0], args.slice(1), {});
+      const status = (await callDaemon('external.setPaused', args[0] === 'pause')) as ExternalStatus;
+      out(status.paused ? 'Paused: every agent is refused and their work stopped. Their grants stay. beluga mcp unpause lets them in.\n' : 'Agents may connect again.\n');
+      return 0;
+    }
+    case 'activity':
+      out(await activity(args.slice(1)));
+      return 0;
     default:
+      if (args[0] !== undefined) out(`There's no \`beluga mcp ${args[0]}\`.\n`);
       out(MCP_USAGE);
-      return args[0] === undefined || args[0] === '--help' ? 0 : 1;
+      return args[0] === undefined ? 0 : 1;
   }
 }
 
+/** parseArgs, with its errors in our words and the way to see what each command takes. */
+function flags<O extends NonNullable<ParseArgsConfig['options']>>(command: string, args: readonly string[], options: O, allowPositionals = false): ReturnType<typeof parseArgs<{ args: string[]; options: O; allowPositionals: boolean }>> {
+  try {
+    return parseArgs({ args: [...args], options, allowPositionals });
+  } catch (err) {
+    throw new Error(`${argsProblem(err, `beluga mcp ${command}`)} See beluga mcp --help.`);
+  }
+}
+
+/** The one agent id a command takes. */
+function agentId(command: string, args: readonly string[]): string {
+  const { positionals } = flags(command, args, {}, true);
+  if (positionals.length !== 1) throw new Error(`Which agent? Type its id: beluga mcp ${command} <id>. beluga mcp agents lists the ids.`);
+  return positionals[0]!;
+}
+
+const noAgent = (id: string): string => `No agent ${id}. beluga mcp agents lists the ids.\n`;
+
+async function stop(args: readonly string[], out: (text: string) => void): Promise<number> {
+  const { values, positionals } = flags('stop', args, { all: { type: 'boolean' } }, true);
+  if (values.all && positionals.length) throw new Error('Give an agent id or --all, not both.');
+  if (values.all) {
+    const n = (await callDaemon('external.stopAll')) as number;
+    out(n ? `Stopped what ${n} agent${n === 1 ? '' : 's'} had going. Their grants stay.\n` : 'No agent had anything going.\n');
+    return 0;
+  }
+  const id = agentId('stop', positionals);
+  if (!((await callDaemon('external.agents')) as readonly Grant[]).some((g) => g.id === id)) {
+    out(noAgent(id));
+    return 1;
+  }
+  const stopped = (await callDaemon('external.stopAgent', id)) as boolean;
+  out(stopped ? `Stopped what ${id} had going. Its grant stays: beluga mcp revoke ${id} ends it.\n` : `${id} had nothing going.\n`);
+  return 0;
+}
+
+async function activity(args: readonly string[]): Promise<string> {
+  const { values } = flags('activity', args, { agent: { type: 'string' }, kind: { type: 'string' }, limit: { type: 'string' } });
+  const kind = values.kind as (typeof ACTIVITY_KINDS)[number] | undefined;
+  if (kind !== undefined && !ACTIVITY_KINDS.includes(kind)) throw new Error('--kind takes allowed, asked or refused: for example --kind refused.');
+  const limit = values.limit === undefined ? 20 : Number(values.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error('--limit takes a number from 1 to 500: for example --limit 50.');
+  const records = (await callDaemon('external.activity', { ...(values.agent ? { agent: values.agent } : {}), ...(kind ? { kind } : {}), limit })) as readonly { ts: number; agent: string; agentId?: string; tool: string; kind: string; decidedBy: string; result: string; target: string }[];
+  if (!records.length) return 'No activity.\n';
+  return records.map((r) => `${new Date(r.ts).toISOString()}  ${r.agent}${r.agentId ? ` (${r.agentId})` : ''}  ${r.tool}${r.target ? ` ${r.target}` : ''}  ${r.kind} by ${r.decidedBy}  ${r.result}\n`).join('');
+}
+
 async function setEnabled(on: boolean, args: readonly string[]): Promise<string> {
-  const routes = routesOf(args);
+  const routes = routesOf(args, on ? 'on' : 'off');
   if (!daemonRunning()) {
     writeExternalConfig(on ? { enabled: true, ...Object.fromEntries(routes.map((r) => [r, true])) } : routes.length ? Object.fromEntries(routes.map((r) => [r, false])) : { enabled: false, tailscale: false, public: false });
     return routes.length ? `${routes.join(' and ')}: ${on ? 'on' : 'off'} from the next time Beluga starts.\n` : `External agents are ${on ? 'on' : 'off'} from the next time Beluga starts.\n`;
@@ -96,26 +170,29 @@ async function setEnabled(on: boolean, args: readonly string[]): Promise<string>
 }
 
 async function urlText(args: readonly string[]): Promise<string> {
-  const [route] = routesOf(args);
-  if (!route) return `${externalUrl(externalPort())}\n`;
+  const [route] = routesOf(args, 'url');
   const status = daemonRunning() ? ((await callDaemon('external.status')) as ExternalStatus) : undefined;
+  // The running Beluga's own port: BELUGA_EXTERNAL_PORT in its environment, not this terminal's.
+  if (!route) return `${status?.url ?? externalUrl(externalPort())}\n`;
   const url = status?.routes?.find((r) => r.kind === route)?.url;
   if (!url) throw new Error(`The ${route} route is not open. Run beluga mcp on --${route}.`);
   return `${url}\n`;
 }
 
-function routesOf(args: readonly string[]): RemoteRoute[] {
-  const { values } = parseArgs({ args: [...args], options: ROUTE_OPTIONS });
+function routesOf(args: readonly string[], command: string): RemoteRoute[] {
+  const { values } = flags(command, args, ROUTE_OPTIONS);
   return REMOTE_ROUTES.filter((r) => values[r]);
 }
 
-async function statusText(): Promise<string> {
+async function statusText(args: readonly string[]): Promise<string> {
+  flags('status', args, {});
   if (daemonRunning()) return describe((await callDaemon('external.status')) as ExternalStatus);
   return `Beluga is not running. External agents are ${readExternalConfig().enabled ? 'on' : 'off'} for when it starts.\n`;
 }
 
 function describe(status: ExternalStatus): string {
-  if (status.on) return `External agents: on, at ${status.url}\n${(status.routes ?? []).map(routeLine).join('')}`;
+  const paused = status.paused ? 'Paused: every agent is refused. Their grants stay. beluga mcp unpause lets them in.\n' : '';
+  if (status.on) return `External agents: on, at ${status.url}\n${(status.routes ?? []).map(routeLine).join('')}${paused}`;
   return status.error ? `External agents: not listening: ${status.error}\n` : 'External agents: off\n';
 }
 
@@ -125,16 +202,16 @@ function routeLine(route: ReachRouteState): string {
 }
 
 async function pair(args: readonly string[]): Promise<string> {
-  const { values } = parseArgs({ args: [...args], options: { ...GRANT_OPTIONS, remote: { type: 'boolean' as const }, 'allow-remote-full': { type: 'boolean' as const } } });
+  const { values } = flags('pair', args, { ...GRANT_OPTIONS, remote: { type: 'boolean' as const }, 'allow-remote-full': { type: 'boolean' as const } });
   const spec = { ...grantSpec(values), ...(values.remote ? { remote: true } : {}), ...(values['allow-remote-full'] ? { allowRemoteFull: true } : {}) };
   const made = (await callDaemon('external.pairingCode', spec)) as { code: string; expiresAt: number };
   const reach = spec.projects === 'all' ? 'all projects and chats' : spec.projects.length ? spec.projects.join(', ') : 'no projects';
-  return `Pairing code: ${made.code}\nIt works once, for 10 minutes. It gives: ${spec.level}, ${reach}${spec.chats.dms ? ', direct messages' : ''}${spec.chats.groups ? ', groups' : ''}.\n${spec.allowRemoteFull ? `WARNING: ${REMOTE_FULL_WARNING}\n` : ''}`;
+  return `Pairing code: ${made.code}\nIt works once, for 10 minutes. It gives: ${spec.level}, ${reach}${spec.chats.dms ? ', direct messages' : ''}${spec.chats.groups ? ', groups' : ''}${spec.remote ? ', for an agent outside this computer' : ''}.\n${spec.allowRemoteFull ? `WARNING: ${REMOTE_FULL_WARNING}\n` : ''}`;
 }
 
 async function localToken(args: readonly string[]): Promise<string> {
-  const { values } = parseArgs({ args: [...args], options: { ...GRANT_OPTIONS, name: { type: 'string' as const } } });
-  if (!values.name) throw new Error('--name says who the token is for');
+  const { values } = flags('token', args, { ...GRANT_OPTIONS, name: { type: 'string' as const } });
+  if (!values.name) throw new Error('Name the client the token is for: beluga mcp token --name <agent>.');
   const made = (await callDaemonWithin(CARD_WAIT_MS, 'external.localToken', values.name, grantSpec(values))) as { grant: Grant; token: string };
   return `Set this in your client's environment. It shows only now.\nBELUGA_MCP_TOKEN=${made.token}\nThe client runs: beluga mcp stdio\nAgent ${made.grant.id}: revoke it with beluga mcp revoke ${made.grant.id}\n`;
 }
@@ -152,7 +229,7 @@ async function stdio(): Promise<void> {
 
 function grantSpec(values: { readonly level?: string | undefined; readonly project?: string[] | undefined; readonly 'no-dms'?: boolean | undefined; readonly 'no-groups'?: boolean | undefined; readonly remote?: boolean | undefined }): { level: 'ask' | 'trusted' | 'full'; projects: 'all' | string[]; chats: { dms: boolean; groups: boolean } } {
   const { level = defaultLevel(values.remote), project } = values;
-  if (level !== 'ask' && level !== 'trusted' && level !== 'full') throw new Error('--level is ask, trusted or full');
+  if (level !== 'ask' && level !== 'trusted' && level !== 'full') throw new Error('--level takes ask, trusted or full: for example --level trusted.');
   return { level, projects: project ?? FULL_REACH.projects, chats: { dms: !values['no-dms'], groups: !values['no-groups'] } };
 }
 

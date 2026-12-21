@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { PeerSummary, RoomBridge } from '../agent/types.js';
 import type { GatewayBridge } from '../agent/gateway-tools.js';
 import type { TaskView } from './gateway/model.js';
+import { isDevicePeer } from './gateway/devices.js';
 import { gatewayOf, needGateway } from './gateway/registry.js';
 import { networkOf } from './network.js';
 import { agentMessage, findFriend } from './agent-message.js';
@@ -12,6 +13,10 @@ import type { Session } from './session.js';
 import { type ResolvedPeer, noPeerMessage, resolvePeer, sharedOwnersOutsideRoom } from './peer-resolve.js';
 import { cannotTake } from '../net/mesh/features.js';
 import { PROJECT_DIR } from '../shared/scratch-dir.js';
+import { factoriesOf, factoryCall } from '../factory/host.js';
+import type { ItemEnding } from '../shared/factory.js';
+import { placesBridge } from '../machines/continue-on-agent.js';
+import { factoryTurnOf, runSettingsBridge } from './run-settings.js';
 
 /** Where your Claude writes reports, and how they're announced to the room. */
 export async function writeReport(session: Session, cwd: string, title: string, markdown: string): Promise<string> {
@@ -106,6 +111,23 @@ export function createRoomBridge(session: Session, cwd: () => string, channel?: 
       return sendToFriend(session, found, file, viaWords(note), conversation());
     },
     gateway: gatewayBridge(session, channel),
+    factoryAdmin: {
+      admins: () => factoriesOf(session).filter((f) => f.you.role === 'admin').map((f) => ({ id: f.id, name: f.name })),
+      call: async (method, args) => factoryCall(session, method, args),
+      askVariable: (factory, project, name) => {
+        const f = factoriesOf(session).find((x) => x.id === factory);
+        const where = `${f?.name ?? 'the factory'} › ••• › Set Up…`;
+        session.store.dispatch({ type: 'system', channel: conversation(), text: `Type the value of ${name} into ${where} (its secret field). Your agent never sees it.`, level: 'info' });
+        return `Asked your user to type ${name} for project ${project} into ${where}, Beluga’s secret field. You won’t see the value; go on with the rest.`;
+      },
+    },
+    factory: {
+      list: () => factoriesOf(session),
+      ending: async (factory, item) => ((await factoryCall(session, 'factory.item.ending', [factory, item])) ?? null) as ItemEnding | null,
+    },
+    places: placesBridge(session, channel),
+    settings: runSettingsBridge(session, channel),
+    factoryTurn: () => factoryTurnOf(session, channel),
     inChannel: (c) => createRoomBridge(session, cwd, c),
   };
 }
@@ -144,6 +166,7 @@ export function gatewayBridge(session: Session, channel?: string): GatewayBridge
     const target = t.kind === 'ask' ? `${t.peerName}'s agent` : `${t.peerName}'s computer`;
     const next = `Call wait_for with task "${t.id}" to wait for the answer, or end your turn saying you asked: the answer comes back into this conversation when it arrives.`;
     if (t.state === 'confirm') return `Task ${t.id}: your user is asked first ("Ask ${target}?"), because they haven't marked ${t.peerName} as trusted. ${next} (wait_for waits through their answer too.)`;
+    if (isDevicePeer(t.peerId)) return `Task ${t.id} sent to ${t.peerName}, your user's own device (it runs as them, nobody is asked). ${next}`;
     const offline = t.steps.some((s) => s.includes('offline')) ? ` ${t.peerName} is offline right now; it goes out when they're back.` : '';
     return `Task ${t.id} sent to ${target}.${offline} ${next}`;
   };

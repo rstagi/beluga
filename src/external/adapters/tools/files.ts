@@ -28,6 +28,19 @@ const INPUT_MAX = 16_000;
 const TERMS_KEPT = 200;
 const SECRET = 'That file holds secrets.';
 
+/**
+ * A page cut to what one result holds, with `next` where the cut is, so the agent pages on. Only the
+ * file's text is untrusted: cut as one string, the page lost its `next` and `eof` (B2-131).
+ */
+function readFitted(page: Awaited<ReturnType<typeof readPage>>): unknown {
+  let text = page.text.slice(0, RESULT_MAX);
+  if (/[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1);
+  const cut = text.length < page.text.length;
+  const { text: _all, ...rest } = page;
+  const next = cut ? page.off + Buffer.byteLength(text, 'utf8') : page.next;
+  return { notice: DATA_NOTICE, result: { ...rest, next, eof: cut ? false : page.eof, text: untrusted(text, RESULT_MAX) } };
+}
+
 const where = z.string().min(1).max(300).describe('A chat id, or a project id or name.');
 const rel = z.string().max(REL_MAX).describe('A path inside its folder.');
 
@@ -109,7 +122,7 @@ export function fileTools(reads: ChatRead, port: FilesPort, calls: MethodCalls):
       description: 'Read a page of a file in a chat\'s or a project\'s folder. A secret file, or a link that leads out, is refused. Page with offset.',
       inputSchema: { where, path: rel, offset: z.number().int().min(0).optional() },
       resolve: gatedFile,
-      run: (args) => gateErrors(async () => data(await readPage(rootOf(args.where).root, String(args.path), args.offset as number | undefined))),
+      run: (args) => gateErrors(async () => readFitted(await readPage(rootOf(args.where).root, String(args.path), args.offset as number | undefined))),
     },
     {
       name: 'file_find',

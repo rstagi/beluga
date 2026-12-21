@@ -73,7 +73,7 @@ describe('this device as Run New Work On reads it', () => {
     expect(runOnHere(device.id, device)).toBe('here');
   });
 
-  it('the synced value stays as your app chose it on the computer', () => {
+  it('Run New Work On is each device’s own: a synced pick from another device changes nothing here (BLG-1426)', () => {
     const dir = tmp();
     let prefs: Prefs = { ...DEFAULT_PREFS };
     const listeners = new Set<() => void>();
@@ -88,11 +88,9 @@ describe('this device as Run New Work On reads it', () => {
     });
     sync.start({ self: () => ({ id: MINI, name: 'mini' }), push: () => undefined });
     sync.merge({ id: app.id, name: 'MacBook', role: 'app' }, { entries: { runOn: { at: Date.now() + 1000, by: app.id, name: 'MacBook', value: MINI } } }, false);
-    expect(prefs.runOn).toBe(MINI);
-    expect(runOnHere(prefs.runOn, { role: 'computer', id: MINI, computers: [] })).toBe('here');
-    // Reading it changed nothing: the computer still says your app's choice back.
-    expect(prefs.runOn).toBe(MINI);
-    expect(sync.frame({ id: app.id }, false).entries.runOn).toMatchObject({ value: MINI, by: app.id });
+    // Your Mac may send to the PC while the PC sends to the Mac: another device's pick never lands here.
+    expect(prefs.runOn).toBe(DEFAULT_PREFS.runOn);
+    expect(sync.frame({ id: app.id }, false).entries.runOn).toBeUndefined();
     sync.stop();
   });
 });

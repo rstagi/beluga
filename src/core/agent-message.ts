@@ -12,7 +12,7 @@ export interface FriendRef {
 /** How a name is written after "@" (src/core/person-mentions.ts). */
 export const handle = (name: string): string => name.replace(/[^\p{L}\p{N}_.-]+/gu, '').toLowerCase();
 
-/** A friend by name ("Bran", "@bran") or by peer id; undefined when nobody matches. */
+/** A friend by name ("Theo", "@theo") or by peer id; undefined when nobody matches. */
 export function findFriend<F extends FriendRef>(person: string, friends: readonly F[]): F | undefined {
   const raw = person.trim();
   const wanted = raw.replace(/^@/, '').toLowerCase();

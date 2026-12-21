@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from './fixtures.js';
-import { expectPicked, pick } from './helpers.js';
+import { expectPicked, pick, newWorktreeNoChat } from './helpers.js';
 
 /**
  * Unsent words stay with their own chat (BLG-24): a new worktree page keeps its task, its branch,
@@ -43,7 +43,7 @@ async function addProject(page: Page, repo: string): Promise<void> {
 
 async function newWorktree(page: Page, project: string): Promise<void> {
   await sidebar(page).getByRole('button', { name: project }).first().hover();
-  await sidebar(page).getByRole('button', { name: `New worktree in ${project}`, exact: true }).click();
+  await newWorktreeNoChat(page, project);
   await expect(page.getByRole('group', { name: 'New worktree' })).toBeVisible();
 }
 

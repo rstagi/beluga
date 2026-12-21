@@ -1,0 +1,180 @@
+/* Settings › Starter Prompts (BLG-1510): a slim card per place, one line per prompt. */
+.pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lead {
+  margin: 0 0 2px 4px;
+  color: var(--text-3);
+  font-size: 0.88rem;
+}
+.section {
+  overflow: hidden;
+  border-radius: 9px;
+  background: var(--bg-sunken);
+  box-shadow: 0 0 0 0.5px var(--hairline);
+  scroll-margin-top: 12px;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 6px 0 12px;
+  background: color-mix(in srgb, var(--accent) 4%, var(--bg-sunken));
+}
+.mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  color: var(--text-3);
+}
+.title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.count {
+  flex: none;
+  color: var(--text-3);
+  font-size: 0.8rem;
+}
+.flex {
+  flex: 1;
+}
+.list {
+  border-top: 0.5px solid var(--hairline);
+}
+.item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 8px 0 12px;
+}
+.item + .item,
+.item + .editor,
+.editor + .item,
+.editor + .editor {
+  border-top: 0.5px solid var(--hairline);
+}
+.itemText {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 6px;
+  text-align: left;
+}
+.itemText:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.itemTitle {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.itemBody {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 0.86rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.itemOff .itemTitle {
+  color: var(--text-3);
+}
+.edit {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--text-3);
+}
+.edit:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--bg-raised);
+}
+.titleField,
+.bodyField {
+  width: 100%;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: var(--text-bg);
+  box-shadow: inset 0 0 0 0.5px var(--hairline-strong);
+  color: var(--text);
+  user-select: text;
+}
+.titleField {
+  height: 26px;
+  padding: 0 8px;
+  font-weight: 600;
+}
+.bodyField {
+  min-height: 64px;
+  padding: 6px 8px;
+  resize: none;
+  line-height: 1.45;
+}
+.titleField:focus,
+.bodyField:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--accent) 70%, var(--hairline-strong)), var(--focus-ring);
+}
+.editorBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.whereLabel {
+  color: var(--text-3);
+  font-size: 0.86rem;
+}
+/* A quiet row the size of a section's header: opens the menu of projects not listed yet. */
+.another {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px dashed var(--hairline-strong);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-3);
+  text-align: left;
+}
+.another:hover:not(:disabled),
+.another[data-state='open'] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.another:hover:not(:disabled) .mark,
+.another[data-state='open'] .mark {
+  color: var(--text);
+}
+.another:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.another:disabled {
+  opacity: 0.5;
+}

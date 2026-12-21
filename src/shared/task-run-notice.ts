@@ -14,7 +14,15 @@ export interface TaskRunMark {
   /** Its worktree's id: the notice links to it. */
   readonly worktree?: string;
   readonly outcome: TaskRunOutcome;
+  /** What its agent said (BLG-1422): the row shows its first line, the rest a click away. */
+  readonly said?: string;
 }
+
+/** The id of a notice's row: this, then the id of the request it starts (see Session.noticeToOwnClaude). */
+export const TASK_RUN_ID = 'task-run-';
+
+/** The most of what its agent said a notice keeps. */
+export const TASK_RUN_SAID_MAX = 2000;
 
 /** The words after the key, as the notice and the agent's prompt say them. */
 export const TASK_RUN_WORDS: Readonly<Record<TaskRunOutcome, string>> = {
@@ -49,9 +57,17 @@ const OUTCOMES = Object.keys(TASK_RUN_WORDS) as TaskRunOutcome[];
 /** A mark as stored: kept only when it has a sane key and a known outcome. */
 export function cleanTaskRunMark(raw: unknown): TaskRunMark | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
-  const { key, worktree, outcome } = raw as { key?: unknown; worktree?: unknown; outcome?: unknown };
+  const { key, worktree, outcome, said } = raw as { key?: unknown; worktree?: unknown; outcome?: unknown; said?: unknown };
   if (typeof key !== 'string' || !KEY.test(key) || !OUTCOMES.includes(outcome as TaskRunOutcome)) return undefined;
-  return { key, outcome: outcome as TaskRunOutcome, ...(typeof worktree === 'string' && /^[\w-]{1,80}$/.test(worktree) ? { worktree } : {}) };
+  const words = typeof said === 'string' ? said.trim().slice(0, TASK_RUN_SAID_MAX) : '';
+  return { key, outcome: outcome as TaskRunOutcome, ...(typeof worktree === 'string' && /^[\w-]{1,80}$/.test(worktree) ? { worktree } : {}), ...(words ? { said: words } : {}) };
+}
+
+/** What its agent said, split for the row: the first line, and whether there's more behind it. */
+export function taskRunSaid(mark: TaskRunMark): { readonly first: string; readonly more: boolean } {
+  const said = mark.said?.trim() ?? '';
+  const first = said.split('\n').find((l) => l.trim())?.trim() ?? '';
+  return { first: first.length > 160 ? `${first.slice(0, 159)}…` : first, more: said.length > first.length };
 }
 
 /** An older notice's words exactly ("RAT-2204 finished its run"): before BLG-1258 they were saved as the owner's message. */

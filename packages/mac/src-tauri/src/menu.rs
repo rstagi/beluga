@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use tauri::menu::{
     AboutMetadata, CheckMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu,
 };
-use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 /// "Show in Finder", as each system names its file manager.
@@ -62,7 +62,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &item(
                 app,
                 "new-worktree",
-                "New Worktree…",
+                "New Worktree (No Chat)…",
                 Some("CmdOrCtrl+Shift+N"),
             )?,
             &item(app, "add-project", "Add Project…", Some("CmdOrCtrl+O"))?,
@@ -142,19 +142,19 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                 "Toggle Sidebar",
                 Some("Ctrl+CmdOrCtrl+S"),
             )?,
-            // The right panel (Xcode's inspector keys: ⌥⌘0 shows and hides it, ⌥⌘1…4 pick a tab).
+            // The right panel (Xcode's inspector keys: ⌥⌘0 shows and hides it, ⌥⌘1…8 pick a tab: Scratch, Changes, Files, Info first).
             &item(
                 app,
                 "toggle-inspector",
                 "Toggle Panel",
                 Some("Alt+CmdOrCtrl+0"),
             )?,
-            &item(app, "panel-changes", "Changes", Some("Alt+CmdOrCtrl+1"))?,
-            &item(app, "panel-files", "Files", Some("Alt+CmdOrCtrl+2"))?,
-            &item(app, "panel-terminal", "Terminal", Some("Alt+CmdOrCtrl+3"))?,
+            &item(app, "panel-scratch", "Scratch", Some("Alt+CmdOrCtrl+1"))?,
+            &item(app, "panel-changes", "Changes", Some("Alt+CmdOrCtrl+2"))?,
+            &item(app, "panel-files", "Files", Some("Alt+CmdOrCtrl+3"))?,
             &item(app, "panel-info", "Info", Some("Alt+CmdOrCtrl+4"))?,
-            &item(app, "panel-history", "History", Some("Alt+CmdOrCtrl+5"))?,
-            &item(app, "panel-scratch", "Scratch", Some("Alt+CmdOrCtrl+6"))?,
+            &item(app, "panel-terminal", "Terminal", Some("Alt+CmdOrCtrl+5"))?,
+            &item(app, "panel-history", "History", Some("Alt+CmdOrCtrl+6"))?,
             &item(
                 app,
                 "panel-background",
@@ -164,6 +164,23 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &item(app, "panel-phone", "Phone", Some("Alt+CmdOrCtrl+8"))?,
             &PredefinedMenuItem::separator(app)?,
             &item(app, "toggle-dock", "Toggle Terminal", Some("CmdOrCtrl+J"))?,
+            &PredefinedMenuItem::separator(app)?,
+            // Chats side by side (BLG-1498): another beside this one, between them, Full Screen.
+            &item(
+                app,
+                "split-open",
+                "Open Chat Beside…",
+                Some("CmdOrCtrl+\\"),
+            )?,
+            &item(app, "split-next", "Next Pane", Some("Alt+CmdOrCtrl+Right"))?,
+            &item(app, "split-prev", "Previous Pane", Some("Alt+CmdOrCtrl+Left"))?,
+            &item(app, "split-close", "Close Pane", None)?,
+            &item(
+                app,
+                "split-full",
+                "Full Screen Chats",
+                Some("Shift+CmdOrCtrl+Enter"),
+            )?,
             &PredefinedMenuItem::separator(app)?,
             &appearance,
             &item(app, "zoom-in", "Bigger Text", Some("CmdOrCtrl+="))?,
@@ -610,6 +627,23 @@ pub fn tray_picture() -> tauri::Result<tauri::image::Image<'static>> {
     Ok(tauri::image::Image::new_owned(rgba, black.width(), black.height()))
 }
 
+/// Whether a click on the tray icon brings the window back: a double-click anywhere, and on
+/// Windows (`click_opens`) a single left click too, once the button is up.
+fn opens_window(event: &TrayIconEvent, click_opens: bool) -> bool {
+    match event {
+        TrayIconEvent::DoubleClick {
+            button: MouseButton::Left,
+            ..
+        } => true,
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } => click_opens,
+        _ => false,
+    }
+}
+
 /// The icon in the menu bar: open Beluga, or quit it (leaving the room).
 pub fn tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let menu = tray_menu(app, None, &[])?;
@@ -618,15 +652,14 @@ pub fn tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .icon_as_template(cfg!(target_os = "macos"))
         .tooltip("Beluga")
         .menu(&menu)
-        .show_menu_on_left_click(true)
+        // The Mac's menu bar opens the menu on a click; Windows' tray opens the window on a click
+        // and the menu on a right-click, as the first-time note after Close says (BLG-1425).
+        .show_menu_on_left_click(!cfg!(windows))
         .on_menu_event(|app, event| on_event(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::DoubleClick {
-                button: MouseButton::Left,
-                ..
-            } = event
-            {
+            if opens_window(&event, cfg!(windows)) {
                 if let Some(w) = tray.app_handle().get_webview_window("main") {
+                    let _ = w.unminimize();
                     let _ = w.show();
                     let _ = w.set_focus();
                 }
@@ -634,4 +667,44 @@ pub fn tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         })
         .build(app)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::opens_window;
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent, TrayIconId};
+
+    fn click(button: MouseButton, button_state: MouseButtonState) -> TrayIconEvent {
+        TrayIconEvent::Click {
+            id: TrayIconId::new("beluga"),
+            position: tauri::PhysicalPosition::new(0.0, 0.0),
+            rect: Default::default(),
+            button,
+            button_state,
+        }
+    }
+
+    #[test]
+    fn a_left_click_on_the_windows_tray_brings_the_window_back() {
+        let up = click(MouseButton::Left, MouseButtonState::Up);
+        assert!(opens_window(&up, true));
+        // The Mac's menu bar opens its menu instead.
+        assert!(!opens_window(&up, false));
+        // Once per click: not on the press, and never on the right button (its menu).
+        assert!(!opens_window(
+            &click(MouseButton::Left, MouseButtonState::Down),
+            true
+        ));
+        assert!(!opens_window(
+            &click(MouseButton::Right, MouseButtonState::Up),
+            true
+        ));
+        let double = TrayIconEvent::DoubleClick {
+            id: TrayIconId::new("beluga"),
+            position: tauri::PhysicalPosition::new(0.0, 0.0),
+            rect: Default::default(),
+            button: MouseButton::Left,
+        };
+        assert!(opens_window(&double, false));
+    }
 }

@@ -1,3 +1,4 @@
+import { aheadWord } from '@beluga/shared/copy-choice.js';
 import { baseName } from '@beluga/shared/os-path.js';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { AgentOrigin } from '@beluga/core/claude-code/model.js';
@@ -235,7 +236,7 @@ export function WorktreeInfoPage({ ws, agent, origin }: { ws: Workspace; agent?:
                 'None'
               )}
             </Field>
-            <Field label="Compared with base">{info ? `${plural(info.ahead, 'commit')} ahead · ${info.behind} behind${info.merged ? ' · all merged' : ''}` : '…'}</Field>
+            <Field label="Compared with base">{info ? `${plural(info.ahead, aheadWord(ws.plasticTask))} ahead · ${info.behind} behind${info.merged ? ' · all merged' : ''}` : '…'}</Field>
             <Field label="Uncommitted">{info ? (info.changed ? plural(info.changed, 'file') : 'Nothing') : '…'}</Field>
             <Field label="Size on disk">{size === undefined ? 'Measuring…' : ws.copy ? `${formatBytes(size)} of its own · the rest is shared with ${ws.forkedFrom ? 'the worktree it came from' : 'the main folder'}` : formatBytes(size)}</Field>
             {info?.conductor?.prTitle ? <Field label="Pull request">{info.conductor.prTitle}</Field> : null}

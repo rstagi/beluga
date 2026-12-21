@@ -7,7 +7,7 @@ import { type ActionItem, ActionsContext } from '../components/SpecMenu.js';
 import { Dot, cx } from '../components/ui.js';
 import { type Actions, useActions } from '../lib/actions.js';
 import { toast, useApi, useApp, useBeluga, useUi } from '../lib/beluga.js';
-import { showUndo } from '../lib/undo-toast.js';
+import { showUndo } from '../lib/undo.js';
 import { agentElapsed, agentLabel, openActivity, typeLabel } from '../claude-code/cc-model.js';
 import { type Residue, type SubAgent, agentResidue, agentTitle, cappedAgents, isAgentWorktree, modelLabel, subAgentsSummary, subAgentsUnder } from '../claude-code/subagents-model.js';
 import { setPrefs, usePrefs } from '../lib/prefs.js';

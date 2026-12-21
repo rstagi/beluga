@@ -3,7 +3,8 @@ import type { View } from '@beluga/core/store.js';
 import type { SocketClient } from '@beluga/ipc/socket-client.js';
 import type { Actions } from './actions.js';
 import { APP_VERSION, inApp } from './boot.js';
-import { INITIAL_UPDATE_STATE, type SavedPlace, type UpdateMode, type UpdateState, activityOf, placeAction } from './update-model.js';
+import type { AppUpdateReport } from '@beluga/machines/app-update.js';
+import { INITIAL_UPDATE_STATE, type SavedPlace, type UpdateMode, type UpdateState, activityOf, placeAction, remoteUpdateStep } from './update-model.js';
 
 /**
  * Beluga's own updates in the window: a small store fed by the app shell (src-tauri/src/updater.rs
@@ -164,6 +165,57 @@ export function useUpdateActivity(client: SocketClient, actions: Actions): void 
     return () => {
       off();
       if (inApp()) void import('@tauri-apps/api/core').then(({ invoke }) => invoke('update_activity', { activity: null })).catch(() => undefined);
+    };
+  }, [client]);
+}
+
+/**
+ * Update It from your other device (BLG-1433): when the daemon says it was asked (the store's
+ * `appUpdateAsk`), look for the update, download it, and install it, coming back without the
+ * window; each step is reported back for the device that asked to show.
+ */
+export function useRemoteUpdate(client: SocketClient): void {
+  useEffect(() => {
+    let taken: number | undefined;
+    let started = false;
+    let installing = false;
+    let said = '';
+    const report = (r: AppUpdateReport): void => {
+      const key = JSON.stringify(r);
+      if (key === said) return;
+      said = key;
+      void client.call('machines.appUpdate.report', r).catch(() => undefined);
+    };
+    const follow = (): void => {
+      if (taken === undefined) return;
+      const phase = snap.state.phase;
+      if (phase === 'checking' || phase === 'downloading' || phase === 'ready' || phase === 'installing') started = true;
+      const step = remoteUpdateStep(snap.state, started);
+      if (step.report) report(step.report);
+      if (step.install && !installing) {
+        installing = true;
+        rememberPlace();
+        void ask('update_choose', { choice: 'remote' }, () => patchState({ phase: 'installing' }));
+      }
+      if (step.done) taken = undefined;
+    };
+    const heard = (): void => {
+      const asked = client.store.getState().appUpdateAsk;
+      if (!asked || asked.at === taken) return;
+      taken = asked.at;
+      started = false;
+      installing = false;
+      said = '';
+      report({ phase: 'checking' });
+      void checkForUpdates();
+      follow();
+    };
+    listeners.add(follow);
+    const off = client.store.subscribe(heard);
+    heard();
+    return () => {
+      off();
+      listeners.delete(follow);
     };
   }, [client]);
 }

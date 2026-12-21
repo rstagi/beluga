@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { TeamBoardSync } from '../../src/core/team/board-sync.js';
 import { canAssign, teamShareChoices, teammatesOf } from '../../src/core/team/model.js';
-import { mergeRoster } from '../../src/core/team/roster.js';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { ownIds } from '../../src/core/team/own-ids.js';
+import { TeamRosters, mergeRoster } from '../../src/core/team/roster.js';
+import { generateIdentity, saveIdentity } from '../../src/net/crypto.js';
 import { answerFriendOffer } from '../../src/core/friend-offers.js';
 import { type Crowd, LOSES_A_MESSAGE_ON_WINDOWS, befriend, crowd, settle } from '../mesh/helpers.js';
 import { type PartsFor, type TeamMac, personOf, teamMac } from './helpers.js';
@@ -39,6 +44,33 @@ describe('the roster', () => {
     expect(mergeRoster(r1, [{ ...on, on: false, at: 4 }], self).won).toEqual([]);
     expect(mergeRoster(r1, [{ ...on, on: false, at: 5 }], self).roster[ata]?.on).toBe(false);
     expect(mergeRoster(r1, [{ peerId: self, name: 'me', since: 1, on: false, at: 99 }], self).won).toEqual([]);
+  });
+});
+
+describe('my own former ids (BLG-1478)', () => {
+  it('are never my teammates: not listed, not merged in, and dropped from the saved roster', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'own-ids-'));
+    try {
+      const self = 's'.repeat(32);
+      const kay = 'k'.repeat(32);
+      const before = generateIdentity();
+      saveIdentity(path.join(dir, 'identity-before-enrol.json'), before);
+      mkdirSync(path.join(dir, 'accounts', 'p'.repeat(32)), { recursive: true });
+      const mine = ownIds(dir, self);
+      expect([...mine].sort()).toEqual([before.peerId, 'p'.repeat(32), self].sort());
+
+      const line = (peerId: string, name: string) => ({ peerId, name, since: 1, on: true, at: 1 });
+      const rosters = new TeamRosters(dir);
+      rosters.put('pa', line(before.peerId, 'Theo'));
+      rosters.put('pa', line(kay, 'Kayra'));
+      expect(rosters.members('pa', mine).map((m) => m.name)).toEqual(['Kayra']);
+      expect(rosters.merge('pa', [line('p'.repeat(32), 'Old me')], mine)).toEqual([]);
+
+      rosters.dropOwn(mine, self);
+      expect(Object.keys(new TeamRosters(dir).of('pa'))).toEqual([kay]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

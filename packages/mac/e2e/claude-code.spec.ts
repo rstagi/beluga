@@ -14,6 +14,13 @@ test.describe.configure({ mode: 'serial' });
 
 const SID = '7e1d0c2a-5b4f-4c3e-9a8b-0123456789ab';
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Sidebar' });
+/** Activity has no sidebar row: ⌘K › Go to Activity opens it. */
+async function openActivity(page: Page): Promise<void> {
+  await page.keyboard.press('Meta+k');
+  await page.keyboard.type('Go to Activity');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: /agent.* running|working|Nothing running/ })).toBeVisible({ timeout: 20_000 });
+}
 const iso = (ms: number): string => new Date(ms).toISOString();
 const line = (o: unknown): string => `${JSON.stringify(o)}\n`;
 
@@ -51,10 +58,8 @@ test('a Claude Code session and its agents show in Activity, live', async ({ pag
     writeFileSync(path.join(agents, `agent-${id}.jsonl`), user(`Task: ${description}`) + assistant([tool(`${id}-1`, 'Read', { file_path: `${cwd}/index.html` })]));
   }
 
-  const activity = sidebar(page).getByRole('button', { name: /^Activity/ });
-  await expect(activity).toContainText('2', { timeout: 20_000 });
-  await activity.click();
-  await expect(page.getByRole('heading', { name: '2 agents running' })).toBeVisible();
+  await openActivity(page);
+  await expect(page.getByRole('heading', { name: '2 agents running' })).toBeVisible({ timeout: 20_000 });
   const session = page.getByRole('region', { name: 'Claude Code session Polish the landing page' });
   await expect(session).toContainText('landing');
   const card = session.getByRole('button', { name: /^Tighten the hero copy, Running, Reading index.html/ });
@@ -78,8 +83,7 @@ test('a Claude Code session and its agents show in Activity, live', async ({ pag
     line({ type: 'queue-operation', operation: 'enqueue', timestamp: iso(Date.now() + 500), sessionId: SID, content: '<task-notification>\n<task-id>a1e2e</task-id>\n<tool-use-id>toolu_A</tool-use-id>\n<status>completed</status>\n<summary>Agent "Tighten the hero copy" finished</summary>\n</task-notification>' }),
   );
   await expect(log).toContainText('The hero now says one thing.', { timeout: 15_000 });
-  await expect(activity).toContainText('1', { timeout: 15_000 });
-  await activity.click();
+  await openActivity(page);
   await expect(session.getByRole('button', { name: /^Tighten the hero copy, Finished/ })).toBeVisible({ timeout: 15_000 });
 
   // It runs in the project's main folder, which has no conversation of its own (BLG-70): it opens as its transcript.
@@ -89,9 +93,9 @@ test('a Claude Code session and its agents show in Activity, live', async ({ pag
 });
 
 test('a main folder’s session opens its transcript, and Activity goes back to the list', async ({ page }) => {
-  await sidebar(page).getByRole('button', { name: /^Activity/ }).click();
+  await openActivity(page);
   await page.getByRole('region', { name: 'Claude Code session Polish the landing page' }).getByRole('button', { name: /^Polish the landing page/ }).click();
   await expect(page.getByRole('log', { name: 'Claude Code session Polish the landing page' })).toBeVisible();
-  await sidebar(page).getByRole('button', { name: /^Activity/ }).click();
+  await openActivity(page);
   await expect(page.getByRole('heading', { name: /agent.* running|working|Nothing running/ })).toBeVisible();
 });

@@ -1,9 +1,9 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { MAX_TEAM_ENV_BYTES, MAX_TEAM_ENV_FILES, MAX_TEAM_ENV_KEYS, TEAM_ENV_KEPT, type TeamEnvAsk, type TeamEnvChoice, type TeamEnvKeyRef, type TeamEnvKeyStatus, type TeamEnvOffer, type TeamEnvSharedKey, type TeamEnvVersion, type TeamEnvWant, UNSHARED, keyList, missingFrom, newerVersion, pickWants, teamEnvDetail, teamEnvWords, teamOfferWords, teamKeyOk, teamShareDetail, teamShareWords, teamValueOk, wantedKeys, wantsLeft, wantsPrint } from '../../shared/team-env.js';
 import { trustOf } from '../trust.js';
 import type { TeamState } from './model.js';
 import type { TeamMsg } from './protocol.js';
-import type { TeamBoards, TeamLink, TeamPart } from './service.js';
+import type { TeamBoards, TeamLink, TeamPart, TeamRoute } from './service.js';
 import { readTeamEnv, teamPathOk, writeTeamKeys } from './env-files.js';
 import { type Book, type BookEntry, type PeerFiles, bookKey, highest, linkHash, localHash, mineOf, teamStatus, wireFiles } from './env-book.js';
 import { type EnvKept, MAX_PASSED, type ShareRec, loadKept, saveKept } from './env-store.js';
@@ -71,6 +71,13 @@ interface Asked {
 type EnvFiles = Map<string, Map<string, string>>;
 const RETELL_MS = 5 * 60_000;
 const newId = (): string => `te_${randomBytes(9).toString('base64url')}`;
+const OFFER_NEED = 'team-env-offer:';
+
+/**
+ * An offer's id from its teammate link and the keys it wants: the same offer keeps the same id (and
+ * the same `team-env-offer:<id>` needs-you item) after a restart, so a dismissal still matches it.
+ */
+export const offerIdOf = (linkId: string, print: string): string => `te_${createHash('sha256').update(`${linkId}\0${print}`).digest('base64url').slice(0, 16)}`;
 const wire = (wants: readonly TeamEnvWant[]): Array<{ path: string; keys: string[] }> => wants.map((w) => ({ path: w.path, keys: [...w.keys] }));
 const wantsOf = (refs: readonly TeamEnvKeyRef[]): TeamEnvWant[] => {
   const by = new Map<string, string[]>();
@@ -206,6 +213,12 @@ export class TeamEnv implements TeamPart {
     void this.refresh(link.projectId).catch(fail(this.deps.log));
   }
 
+  /** What they gave (or said no to) is for the computer of yours that asked (BLG-1484). */
+  route(_from: string, m: TeamMsg): TeamRoute | undefined {
+    if (m.k !== 'env_give' && m.k !== 'env_no') return undefined;
+    return this.asked.has(m.id) ? 'here' : 'siblings';
+  }
+
   receive(from: string, m: TeamMsg): boolean {
     if (!m.k.startsWith('env_')) return false;
     const link = this.team.linkById((m as { link: string }).link);
@@ -276,9 +289,9 @@ export class TeamEnv implements TeamPart {
       return;
     }
     if (was && was.linkId === best.link.id && was.print === best.print) return;
-    const offer = { id: newId(), linkId: best.link.id, print: best.print, peerId: best.link.peerId, name: this.team.nameOf(best.link.peerId), projectId, projectName: this.deps.projectName(projectId), wants: best.wants, at: this.team.now() };
+    const offer = { id: offerIdOf(best.link.id, best.print), linkId: best.link.id, print: best.print, peerId: best.link.peerId, name: this.team.nameOf(best.link.peerId), projectId, projectName: this.deps.projectName(projectId), wants: best.wants, at: this.team.now() };
     this.offers.set(projectId, offer);
-    this.team.deps.notify?.({ kind: 'needsYou', tag: 'invited', title: teamOfferWords(offer), body: `${teamEnvDetail(offer.wants)}. Ask ${offer.name} for them? Nothing is asked until you say so.`, need: `team-env-offer:${offer.id}`, key: `team-env-offer:${offer.id}` });
+    this.team.deps.notify?.({ kind: 'needsYou', tag: 'invited', title: teamOfferWords(offer), body: `${teamEnvDetail(offer.wants)}. Ask ${offer.name} for them? Nothing is asked until you say so.`, need: `${OFFER_NEED}${offer.id}`, key: `${OFFER_NEED}${offer.id}` });
     this.team.publish();
   }
 
@@ -311,12 +324,25 @@ export class TeamEnv implements TeamPart {
 
   /** Not Now: these keys aren't offered from that teammate again; another teammate's may be. */
   async skipOffer(id: string): Promise<void> {
+    if (!(await this.passOffer(id))) throw new Error('That offer is gone. If those keys are still missing, it comes back with the keys it asks for now');
+  }
+
+  /**
+   * A needs-you item you dismissed (Notification Center, the phone): a team env offer's keys are
+   * passed over like Not Now, or the offer comes back. True when it was one waiting here.
+   */
+  async dismissed(needId: string): Promise<boolean> {
+    return needId.startsWith(OFFER_NEED) && this.passOffer(needId.slice(OFFER_NEED.length));
+  }
+
+  private async passOffer(id: string): Promise<boolean> {
     const offer = this.offerById(id);
-    if (!offer) return;
+    if (!offer) return false;
     this.offers.delete(offer.projectId);
     this.pass(offer.linkId, offer.wants);
     this.team.publish();
     await this.checkMissing(offer.projectId);
+    return true;
   }
 
   private ask(link: TeamLink, wants: readonly TeamEnvWant[], replace: readonly string[], opts: { auto?: boolean; shareId?: string } = {}): Asked {

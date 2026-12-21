@@ -21,11 +21,31 @@ export const PIECE_TIMEOUT_MS = 15_000;
 const PIECE_TRIES = 2;
 /** How long to wait before asking a busy Mac again. */
 const BUSY_WAIT_MS = 400;
+/**
+ * How long a pull with nobody left to ask waits before asking again the computers that failed. A slow
+ * link (a long backlog) times pieces out without the link closing, so waiting for a new link isn't enough.
+ */
+export const ASK_AGAIN_MS = 30_000;
 
+/**
+ * A person can have several computers (BLG-1482), and only the one they shared a file from may have
+ * it: frames go to one computer of theirs (by its address), and a "not here" from one is not the
+ * answer of the others.
+ */
 export interface FileLinks {
-  readonly send: (peerId: string, frame: FileFrame) => boolean;
-  readonly isLinked: (peerId: string) => boolean;
+  /** Send to that computer of theirs (`address`), or to their best link without one; false when it's not linked. */
+  readonly send: (peerId: string, frame: FileFrame, address?: string) => boolean;
+  /** Their computers linked now, best first. */
+  readonly computers: (peerId: string) => readonly string[];
 }
+
+/** One computer of someone's: the person and its address. */
+interface Computer {
+  readonly peerId: string;
+  readonly address: string;
+}
+
+const keyOf = (c: Computer): string => `${c.peerId} ${c.address}`;
 
 /** Pieces one person may be reading from you at once, and bytes a second they may take (in a burst). */
 const SERVE_PARALLEL = 48;
@@ -44,8 +64,9 @@ export class FileServer {
     private readonly mayHave: (peerId: string, sha: string) => boolean,
   ) {}
 
-  async onGet(from: string, msg: Extract<FileFrame, { t: 'f_get' }>): Promise<void> {
-    const fail = (e: string): void => void this.links.send(from, { t: 'f_err', rid: msg.rid, off: msg.off, e });
+  /** `address`: the computer of theirs that asked (the answer goes back to it). */
+  async onGet(from: string, msg: Extract<FileFrame, { t: 'f_get' }>, address?: string): Promise<void> {
+    const fail = (e: string): void => void this.links.send(from, { t: 'f_err', rid: msg.rid, off: msg.off, e }, address);
     const file = this.pathOf(msg.sha);
     // Not here, or not theirs to have: the same answer, so nothing is learned.
     if (!file || !this.mayHave(from, msg.sha)) return fail('not here');
@@ -60,7 +81,7 @@ export class FileServer {
       handle = await fs.open(file, 'r');
       const buf = Buffer.alloc(Math.min(msg.len, FILE_PIECE));
       const { bytesRead } = await handle.read(buf, 0, buf.length, msg.off);
-      this.links.send(from, { t: 'f_data', rid: msg.rid, off: msg.off, d: buf.subarray(0, bytesRead).toString('base64') });
+      this.links.send(from, { t: 'f_data', rid: msg.rid, off: msg.off, d: buf.subarray(0, bytesRead).toString('base64') }, address);
     } catch {
       fail('could not be read');
     } finally {
@@ -90,7 +111,7 @@ interface Inflight {
   readonly tries: number;
 }
 
-/** One file being pulled: pieces in flight from one source at a time, on to the next if it fails. */
+/** One file being pulled: pieces in flight from one computer at a time, on to the next if it fails. */
 export class Pull {
   readonly rid = randomBytes(9).toString('base64url');
   private handle: fs.FileHandle | undefined;
@@ -100,11 +121,14 @@ export class Pull {
   private retry: number[] = [];
   private received = 0;
   private readonly inflight = new Map<number, Inflight>();
-  private sourceAt = -1;
-  /** Sources that said no or went quiet (asked again only when they come back online). */
+  /** The computer asked now. */
+  private at: Computer | undefined;
+  /** Computers that said no or went quiet (asked again only when their person links again). */
   private readonly failed = new Set<string>();
   private settle!: (error?: string) => void;
   private finished = false;
+  /** Set while nobody can be asked: asks the failed computers again. */
+  private askAgain: NodeJS.Timeout | undefined;
   /** Settles when the file came whole (undefined) or why it didn't. */
   readonly done: Promise<string | undefined>;
 
@@ -114,11 +138,13 @@ export class Pull {
     private readonly part: string,
     private readonly events: PullEvents,
     private readonly timeoutMs = PIECE_TIMEOUT_MS,
+    private readonly askAgainMs = ASK_AGAIN_MS,
   ) {
     this.done = new Promise((resolve) => {
       this.settle = (error) => {
         if (this.finished) return;
         this.finished = true;
+        clearTimeout(this.askAgain);
         for (const f of this.inflight.values()) clearTimeout(f.timer);
         this.inflight.clear();
         const handle = this.handle;
@@ -128,9 +154,9 @@ export class Pull {
     });
   }
 
-  /** The source asked now. */
+  /** The person asked now. */
   get source(): string | undefined {
-    return this.want.sources[this.sourceAt];
+    return this.at?.peerId;
   }
 
   async start(): Promise<void> {
@@ -153,9 +179,14 @@ export class Pull {
     this.settle(reason);
   }
 
-  onData(from: string, msg: Extract<FileFrame, { t: 'f_data' }>): void {
+  /** Is this frame from the computer asked now? (`address` undefined: whichever computer of theirs.) */
+  private fromAsked(from: string, address?: string): boolean {
+    return from === this.at?.peerId && (address === undefined || address === this.at.address);
+  }
+
+  onData(from: string, msg: Extract<FileFrame, { t: 'f_data' }>, address?: string): void {
     const wait = this.inflight.get(msg.off);
-    if (this.finished || from !== this.source || !wait) return;
+    if (this.finished || !this.fromAsked(from, address) || !wait) return;
     const bytes = Buffer.from(msg.d, 'base64');
     if (bytes.length !== Math.min(FILE_PIECE, this.want.size - msg.off)) return this.nextSource();
     clearTimeout(wait.timer);
@@ -174,9 +205,9 @@ export class Pull {
     );
   }
 
-  onError(from: string, msg: Extract<FileFrame, { t: 'f_err' }>): void {
+  onError(from: string, msg: Extract<FileFrame, { t: 'f_err' }>, address?: string): void {
     const wait = this.inflight.get(msg.off);
-    if (this.finished || from !== this.source || !wait) return;
+    if (this.finished || !this.fromAsked(from, address) || !wait) return;
     if (msg.e !== 'busy') return this.nextSource();
     // They're serving a lot right now: ask for that piece again in a moment.
     clearTimeout(wait.timer);
@@ -192,16 +223,25 @@ export class Pull {
     this.inflight.set(msg.off, { timer, tries: wait.tries });
   }
 
-  /** Someone came online: if nobody could be asked before, ask now (them too, if they failed before: they're back). */
-  linked(peerId: string): void {
-    if (!this.finished && this.source === undefined && this.want.sources.includes(peerId)) {
-      this.failed.delete(peerId);
-      this.sourceAt = -1;
-      this.nextSource();
-    }
+  /** A computer of someone's linked: if nobody could be asked before, ask now (that one too, if it failed before: it's back). */
+  linked(peerId: string, address?: string): void {
+    if (this.finished || this.at !== undefined || !this.want.sources.includes(peerId)) return;
+    for (const k of [...this.failed]) if (address === undefined ? k.startsWith(`${peerId} `) : k === keyOf({ peerId, address })) this.failed.delete(k);
+    this.nextSource();
   }
 
-  /** Move on to the next source that's online; what was in flight is asked for again there. */
+  /** The first computer, of the people in order, that's linked and hasn't failed. */
+  private pick(): Computer | undefined {
+    for (const peerId of this.want.sources) {
+      for (const address of this.links.computers(peerId)) {
+        const c = { peerId, address };
+        if (!this.failed.has(keyOf(c))) return c;
+      }
+    }
+    return undefined;
+  }
+
+  /** Move on to the next computer that's online; what was in flight is asked for again there. */
   private nextSource(): void {
     for (const [off, f] of this.inflight) {
       clearTimeout(f.timer);
@@ -209,20 +249,31 @@ export class Pull {
     }
     this.inflight.clear();
     this.retry.sort((a, b) => a - b);
-    const was = this.source;
-    if (was) this.failed.add(was);
-    do this.sourceAt += 1;
-    while (this.sourceAt < this.want.sources.length && (this.failed.has(this.want.sources[this.sourceAt]!) || !this.links.isLinked(this.want.sources[this.sourceAt]!)));
-    if (this.source === undefined) {
+    if (this.at) this.failed.add(keyOf(this.at));
+    this.at = this.pick();
+    if (this.at === undefined) {
       this.events.waiting(true);
+      this.askAgainLater();
       return;
     }
     this.events.waiting(false);
     this.pump();
   }
 
+  /** In a while, forget who failed and ask again (still linked computers may only have been slow). */
+  private askAgainLater(): void {
+    clearTimeout(this.askAgain);
+    this.askAgain = setTimeout(() => {
+      this.askAgain = undefined;
+      if (this.finished || this.at !== undefined) return;
+      this.failed.clear();
+      this.nextSource();
+    }, this.askAgainMs);
+    this.askAgain.unref?.();
+  }
+
   private pump(): void {
-    while (!this.finished && this.source !== undefined && this.inflight.size < WINDOW) {
+    while (!this.finished && this.at !== undefined && this.inflight.size < WINDOW) {
       let off = this.retry.shift();
       if (off === undefined && this.next < this.want.size) {
         off = this.next;
@@ -238,9 +289,9 @@ export class Pull {
 
   /** Ask the current source for one piece; false when they can't be reached. */
   private ask(off: number, tries: number): boolean {
-    const source = this.source;
+    const at = this.at;
     const len = Math.min(FILE_PIECE, this.want.size - off);
-    if (!source || !this.links.send(source, { t: 'f_get', rid: this.rid, sha: this.want.sha, off, len })) return false;
+    if (!at || !this.links.send(at.peerId, { t: 'f_get', rid: this.rid, sha: this.want.sha, off, len }, at.address)) return false;
     const timer = setTimeout(() => {
       if (this.finished || this.inflight.get(off)?.timer !== timer) return;
       // Asked enough times: this source is stuck (the piece stays in flight, so it's asked of the next one).

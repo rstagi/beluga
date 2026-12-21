@@ -13,16 +13,26 @@ The same Beluga runs on Linux and Windows. Some things stay Mac only.
 | A friend's screenshot | screen or one app's window | whole screen (grim, gnome-screenshot, spectacle, scrot or ImageMagick) | screen or one app's window |
 | Device info | sw_vers, system_profiler, pmset | os-release, /sys | PowerShell (CIM) |
 | Keeping awake for the phone | caffeinate | systemd-inhibit | SetThreadExecutionState |
+| Keeping awake while an agent works (on by default) | caffeinate -i | systemd-inhibit | SetThreadExecutionState |
 | Moving to the Trash | Finder / trash | gio trash | Recycle Bin |
 | Window | blur, traffic lights | solid, the desktop's own title bar | solid, the system title bar |
-| Packages | .dmg | AppImage (updates itself), .deb, .rpm | installer (updates itself) |
-| Sound and media in the window | built in | GStreamer: the AppImage carries its plugins (so it works on Arch, CachyOS and the like); the .deb and .rpm depend on the base and good plugins | built in |
+| Packages | .dmg | AppImage (updates itself), .deb, .rpm | installer (updates itself) || Sound and media in the window | built in | GStreamer: the AppImage carries its plugins (so it works on Arch, CachyOS and the like); the .deb and .rpm depend on the base and good plugins | built in |
 
 Your pass on the Usage tab is drawn in 3D with WebGL. Where the window has none (a computer
 whose GPU the web view won't use, a remote desktop, a virtual machine), the driver won't take
 its shaders, or the GPU keeps taking the context back, the pass is drawn flat in the same place
 (`views/usage/FlatPass.tsx`), and the console says why once (`[usage] The 3D pass can't be drawn
 here (…)`). Lanyard reports it through `onFail` instead of leaving its place empty.
+
+On Windows, the installer gives you the `beluga` command: it writes `bin\beluga.cmd` in the install
+folder (it runs the bundled Node with the engine's CLI) and adds that folder to your user PATH, so
+`beluga pair --computer` works in a new terminal. The uninstaller takes both away again. A user
+PATH too long for the installer to read whole is left as it is (`windows/installer-hooks.nsh`).
+
+`beluga stop` closes the app too, on every system (#891). Before, the app reconnected and started
+the engine again. The daemon's goodbye says why (`STOPPED_REASON` in `src/ipc/protocol.ts`), and the
+app quits only on that reason. *Start Beluga when I sign in* is off until you turn it on, on Windows
+too. An install where an older build turned it on keeps it.
 
 Mac only: desktop widgets, Focus, the macOS permission steps in the welcome, the Dock badge,
 sleeping only after the outbox is mailed (BLG-277), and notification sounds played from files
@@ -31,6 +41,21 @@ sleeping only after the outbox is mailed (BLG-277), and notification sounds play
 Shortcuts that use ⌃ on a Mac have their own keys elsewhere: Toggle Sidebar is Ctrl+B,
 Approve / Decline / Always Allow are Alt+Shift+Y / N / A, Move Project is Alt+Shift+↑/↓, and
 Archive has no key (it's in the menu and ⌘K).
+
+## Factories
+
+A member can use a factory from any of the three systems: join it, claim work, knock, run work on
+it. A factory itself runs on Linux or macOS. Windows can't be a factory. The full guide is in
+[Factories](factory.md).
+
+| | macOS | Windows | Linux |
+|---|---|---|---|
+| Join a factory and work there | Yes | Yes | Yes |
+| SSH config folder for your computers | `~/.ssh/beluga` | `%USERPROFILE%\.ssh\beluga` | `~/.ssh/beluga` |
+| Start Desktop | For a factory that runs Linux | For a factory that runs Linux | For a factory that runs Linux |
+| Be a factory | Yes, as a launchd service | No | Yes, as a systemd user service |
+
+For a factory on Ubuntu, see [What the factory needs on Ubuntu](factory.md#what-the-factory-needs-on-ubuntu).
 
 ## Where the platform code lives
 

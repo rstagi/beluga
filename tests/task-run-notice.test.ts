@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { Store, initialState } from '../src/core/store.js';
-import { cleanTaskRunMark, oldTaskRunNotice } from '../src/shared/task-run-notice.js';
+import { type AppState, Store, initialState } from '../src/core/store.js';
+import { cleanTaskRunMark, oldTaskRunNotice, taskRunSaid } from '../src/shared/task-run-notice.js';
+import { composeState, queueIn } from '../src/ui/compose.js';
+import type { UiState } from '../src/ui/keymap.js';
 import { noticesByRequest, taskRunNoticeOf } from '../packages/mac/src/chat/task-run-model.js';
 
 const ME = 'p-me';
@@ -58,5 +60,30 @@ describe('task-run notices (BLG-1258)', () => {
       ['r1', { key: 'BLG-1', outcome: 'done' }],
       ['r2', { key: 'BLG-2', outcome: 'question' }],
     ]);
+  });
+
+  it('wait for the agent outside your queue, are never your message, and dismissing one takes only its row (BLG-1422)', () => {
+    const store = new Store({ ...initialState('room', 'auto'), selfId: ME });
+    const at = (requestId: string, ts: number) => ({ type: 'agent_event' as const, owner: ME, requester: ME, requestId, event: 'queued' as const, ts, channel: 'ws:a' });
+    store.dispatch({ type: 'agent_event', owner: ME, requester: ME, requestId: 'busy', event: 'started', text: '', ts: 1, channel: 'ws:a' });
+    store.dispatch({ type: 'system', id: 'task-run-r1', ts: 2, channel: 'ws:a', text: 'BLG-1 finished its run', taskRun: { key: 'BLG-1', outcome: 'done', said: 'Done: tests pass.\nDetails here.' } });
+    store.dispatch({ ...at('r1', 3), text: '[Beluga: an automatic notice about a task this chat started. Beluga wrote it, not your user.]' });
+    store.dispatch({ ...at('mine', 4), text: 'my own words' });
+    const state = store.getState();
+    // Nothing of it is a person's line; its turn is marked Beluga's.
+    expect(state.log.filter((l) => l.type === 'chat')).toEqual([]);
+    expect(state.log.find((l) => l.type === 'agent' && l.requestId === 'r1')).toMatchObject({ fromBeluga: true });
+    expect(state.log.find((l) => l.type === 'agent' && l.requestId === 'mine')).not.toHaveProperty('fromBeluga');
+    // The queue above the box (and its count) has only what you wrote.
+    expect(queueIn(state, 'ws:a', ME).map((q) => q.requestId)).toEqual(['mine']);
+    expect(composeState(state as unknown as AppState, { buffer: '' } as UiState, ME, 'ws:a', false)).toMatchObject({ queued: 1, ids: ['mine'] });
+    // The row keeps what the agent said: its first line, and more behind it.
+    expect(taskRunSaid({ key: 'BLG-1', outcome: 'done', said: 'Done: tests pass.\nDetails here.' })).toEqual({ first: 'Done: tests pass.', more: true });
+    // Dismiss: the row goes, its turn stays.
+    store.dispatch({ type: 'task_run_dismiss', channel: 'ws:a', id: 'task-run-r1' });
+    store.dispatch({ type: 'task_run_dismiss', channel: 'ws:a', id: 'mine' });
+    const after = store.getState().log;
+    expect(after.some((l) => l.id === 'task-run-r1')).toBe(false);
+    expect(after.filter((l) => l.type === 'agent').map((l) => (l as { requestId: string }).requestId)).toEqual(['busy', 'r1', 'mine']);
   });
 });

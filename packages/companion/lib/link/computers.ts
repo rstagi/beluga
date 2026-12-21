@@ -76,7 +76,7 @@ export class ComputerLinks {
   private readonly entries = new Map<string, Entry>();
   private seen: Record<string, number>;
   private active = false;
-  /** Kept open while the app is away (Stay connected): your Always On, so its nudges notify (BLG-850). */
+  /** Kept open while the app is away (Stay connected): the computer your friends come from, so its nudges notify (BLG-850). */
   private kept: string | undefined;
   private disposed = false;
 

@@ -54,6 +54,8 @@ export interface DialHints {
   readonly staggerMs?: number;
   readonly dialTimeoutMs?: number;
   readonly probeDht?: () => DialReport['dht'];
+  /** A factory locked to its company's Tailscale (BLG-1586): only its tailnet door, and what to call it when that fails. */
+  readonly tailnet?: { readonly address: string; readonly name: string };
   /** Tests: never dial hyperdht. */
   readonly noP2p?: boolean;
 }
@@ -66,6 +68,7 @@ const dialOpts = (h: DialHints) => ({
   ...(h.dialTimeoutMs !== undefined ? { timeoutMs: h.dialTimeoutMs } : {}),
   ...(h.probeDht ? { probeDht: h.probeDht } : {}),
   ...(h.noP2p ? { noP2p: true } : {}),
+  ...(h.tailnet ? { tailnet: h.tailnet } : {}),
 });
 
 export { DialError, type DialReport } from './dial.js';

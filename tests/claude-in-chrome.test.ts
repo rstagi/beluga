@@ -170,28 +170,10 @@ describe('Chrome on your agent’s runs', () => {
     expect(run.chrome).toEqual({});
   });
 
-  it('one Beluga sent for you (a thread, a plan’s step, a follow-up) asks you first, with no Always', async () => {
-    const { ask, store, host } = setup();
-    const run = await ask();
-    expect(run.chrome?.ask).toBeTypeOf('function');
-    const answer = run.chrome!.ask!(NAVIGATE, { url: 'https://github.com/pulls' });
-    await waitFor(() => store.getState().approvals.length > 0);
-    const card = store.getState().approvals.at(-1)!;
-    expect(card.title).toBe('Your agent wants to use your Chrome: open github.com/pulls');
-    expect(card.once).toBe(true);
-    host.answerApproval('yes', card.id);
-    expect(await answer).toBe(true);
-  });
-
-  it('a Sentinel run asks you first, even one you started', async () => {
-    const { ask, store, host } = setup();
-    const run = await ask({ typed: true, channel: SENTINEL });
-    const answer = run.chrome!.ask!(NAVIGATE, {});
-    await waitFor(() => store.getState().approvals.length > 0);
-    const card = store.getState().approvals.at(-1)!;
-    expect(card.title).toContain('in a Sentinel run');
-    host.answerApproval('no', card.id);
-    expect(await answer).toBe(false);
+  it('one Beluga sent for you (a thread, a plan’s step, a follow-up) or a Sentinel run uses it as usual too', async () => {
+    const { ask } = setup();
+    expect((await ask()).chrome).toEqual({});
+    expect((await ask({ channel: SENTINEL })).chrome).toEqual({});
   });
 
   it('none at all when your launch flags say --no-chrome', async () => {
@@ -199,7 +181,7 @@ describe('Chrome on your agent’s runs', () => {
     expect(run.chrome).toBeUndefined();
   });
 
-  it('a dialogue’s turn asks you first', async () => {
+  it('a dialogue’s turn uses it as usual', async () => {
     const { host } = setup();
     let got: AgentRunInput | undefined;
     const backend: AgentBackend = {
@@ -209,52 +191,7 @@ describe('Chrome on your agent’s runs', () => {
       },
     };
     await host.runDialogueTurn(CHANNEL, backend, { prompt: 'talk', signal: new AbortController().signal });
-    expect(got?.chrome?.ask).toBeTypeOf('function');
-  });
-});
-
-describe('Always for a project (your agent’s Chrome)', () => {
-  const card = async (store: Store) => {
-    await waitFor(() => store.getState().approvals.length > 0);
-    return store.getState().approvals.at(-1)!;
-  };
-
-  it('offers Always for the project the run works in, and keeps it for the next runs there', async () => {
-    const { ask, store, host, chromeAccess, dir } = setup({ project: true });
-    const first = (await ask()).chrome!.ask!(NAVIGATE, { url: 'https://github.com' });
-    const shown = await card(store);
-    expect(shown.project).toBe('shop');
-    expect(shown.detail).toContain('Always for the project');
-    host.answerApproval('project', shown.id);
-    expect(await first).toBe(true);
-    expect(chromeAccess.allowed(dir)).toBe(true);
-    // The next request in that project: no card at all.
-    expect(await (await ask()).chrome!.ask!(CLICK, {})).toBe(true);
-    expect(store.getState().approvals).toHaveLength(0);
-    expect(chromeAccess.view().log.map((a) => a.answer)).toEqual(['auto', 'always']);
-    expect(chromeAccess.view().log[1]).toMatchObject({ who: 'Your agent', step: 'open github.com', project: 'shop' });
-  });
-
-  it('asks again once you take it back', async () => {
-    const { ask, store, host, chromeAccess, dir } = setup({ project: true });
-    chromeAccess.allow(dir, 'shop');
-    expect(chromeAccess.revoke(dir)).toBe(true);
-    const answer = (await ask()).chrome!.ask!(NAVIGATE, {});
-    host.answerApproval('no', (await card(store)).id);
-    expect(await answer).toBe(false);
-    expect(chromeAccess.view().log[0]?.answer).toBe('declined');
-  });
-
-  it('offers no Always outside a project', async () => {
-    const { ask, store, host, chromeAccess } = setup();
-    const answer = (await ask()).chrome!.ask!(NAVIGATE, {});
-    const shown = await card(store);
-    expect(shown.project).toBeUndefined();
-    expect(shown.detail).toContain('asked again next time');
-    host.answerApproval('yes', shown.id);
-    expect(await answer).toBe(true);
-    expect(chromeAccess.view().log[0]).toMatchObject({ answer: 'allowed' });
-    expect(chromeAccess.view().projects).toEqual([]);
+    expect(got?.chrome).toEqual({});
   });
 });
 

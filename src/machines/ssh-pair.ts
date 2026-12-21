@@ -15,7 +15,9 @@ import path from 'node:path';
 /** Where the install script links `beluga` (often not on PATH for a command run over ssh). */
 const REMOTE_PATH = 'PATH="$HOME/.local/bin:$PATH"';
 export const remoteBeluga = (command: string): string => `sh -c '${REMOTE_PATH} exec beluga ${command}'`;
-export const INSTALL_LINE = 'curl -fsSL https://github.com/beluga-labs/beluga/releases/latest/download/install.sh | sh';
+import { INSTALL_LINE } from '../shared/install-line.js';
+
+export { INSTALL_LINE };
 /** Keeps a dead link from hanging, and has ssh notice a dead network in under a minute. */
 export const SSH_KEEPALIVE = ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=20'] as const;
 /** From the daemon nobody can type: keys and the agent only, never a password prompt. */
@@ -68,7 +70,7 @@ export interface SshPairDeps {
 /** Run one ssh command to its end. */
 export function runSsh(ssh: string, args: readonly string[], signal?: AbortSignal): Promise<Ran> {
   return new Promise((resolve, reject) => {
-    const child = spawn(ssh, [...args], { stdio: ['ignore', 'pipe', 'pipe'], ...(signal ? { signal } : {}) });
+    const child = spawn(ssh, [...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], ...(signal ? { signal } : {}) });
     let out = '';
     let err = '';
     child.stdout.on('data', (d: Buffer) => void (out += d.toString()));
@@ -121,7 +123,7 @@ export async function openSshPairing(hostTyped: string, deps: SshPairDeps): Prom
 
 /** `beluga pair --computer --json` on the computer, kept running while the pairing is open. */
 function pairOver(deps: SshPairDeps, base: readonly string[], host: string): Promise<SshPairing> {
-  const child: ChildProcess = spawn(deps.ssh, [...base, remoteBeluga('pair --computer --json')], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child: ChildProcess = spawn(deps.ssh, [...base, remoteBeluga('pair --computer --json')], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const stop = (): void => void child.kill('SIGTERM');
   deps.signal?.addEventListener('abort', stop, { once: true });
   let err = '';

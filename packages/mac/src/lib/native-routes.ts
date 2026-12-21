@@ -67,12 +67,11 @@ export function routeTyped(ctx: RouteContext, text: string): boolean {
     case 'fork':
       if (wsId) openSheet({ kind: 'fork', wsId });
       return true;
+    case 'move-to-project':
+      if (wsId) openSheet({ kind: 'continue_worktree', wsId });
+      return true;
     case 'name':
       openSettings(ui, 'general', 'settings-name');
-      return true;
-    case 'template':
-      if (rest[0] === 'save') openSheet({ kind: 'template' });
-      else ui.openMenu({ kind: 'templates' });
       return true;
     case 'pr':
       if (wsId) ui.openMenu({ kind: 'pr', id: wsId });
@@ -123,9 +122,6 @@ export function routeOption(ctx: RouteContext, menu: MenuKind, id: string): bool
     }
     case 'set-name':
       openSettings(ui, 'general', 'settings-name');
-      return true;
-    case 'tpl-save':
-      openSheet({ kind: 'template' });
       return true;
     case 'pr-create-note':
       if (menu.kind === 'pr') ui.openMenu(menu);

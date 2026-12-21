@@ -190,50 +190,6 @@ button.stat:disabled {
 .flex {
   flex: 1;
 }
-/* A new worktree's fields, on top of the box (as in a chat's box): lined up with the words under them. */
-/* One compact line: the fields keep to their words, and the labels go before anything wraps. */
-.draft {
-  flex-wrap: nowrap;
-  gap: 6px 12px;
-  padding: 8px 10px 8px 14px;
-  margin-bottom: 0;
-}
-.draft > label {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-.draft > label > span:first-child {
-  font-size: 0.86rem;
-}
-/* As wide as "from the task", a little more while you type. */
-.nameInput {
-  width: 104px;
-  transition: width var(--dur-fast) var(--ease-out, ease);
-}
-.nameInput:focus {
-  width: 150px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .nameInput {
-    transition: none;
-  }
-}
-@container (max-width: 700px) {
-  .draft > label > span:first-child {
-    display: none;
-  }
-}
-/* Narrower still: an empty Name field goes (the least needed, as in a chat's box), so the rest keeps one line. */
-@container (max-width: 560px) {
-  .draft > label:has(.nameInput:placeholder-shown:not(:focus)) {
-    display: none;
-  }
-}
-@container (max-width: 380px) {
-  .draft {
-    flex-wrap: wrap;
-  }
-}
 .bar > label,
 .bar > span,
 .actions > label,

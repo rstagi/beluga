@@ -12,12 +12,21 @@ export interface ProjectScripts {
   readonly run?: string;
   /** Yours only: this project needs no setup (learned when nothing fit), so new worktrees skip it. */
   readonly skipSetup?: boolean;
+  /**
+   * Yours only: setup couldn't be made to work on this computer (BLG-1419), in words ("`make setup`
+   * failed: make: command not found"). New worktrees here skip it, and their agent is told.
+   */
+  readonly setupTrouble?: string;
   /** Claude already worked out this project's commands (it does that once, for its first new worktree). */
   readonly looked?: boolean;
   /** Which of your commands Claude worked out (setting one yourself takes it off). */
   readonly byClaude?: ReadonlyArray<'setup' | 'run'>;
   /** How new worktrees are made (BLG-1051): Automatic when unset. */
   readonly copy?: CopyMode;
+  /** Yours only, a Plastic project: the branch new tasks start from and merge into ("/main/dev"); unset: the main folder's. */
+  readonly workedOn?: string;
+  /** Yours only, a Plastic project: new tasks keep their work as pending changes in the main folder (plastic-pending.ts). */
+  readonly pendingChanges?: true;
 }
 
 /** The project's own file: beluga.json, or klaud.json from before the rename (read, and kept up to date, where it's the one there). */

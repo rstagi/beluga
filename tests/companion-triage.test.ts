@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { PhoneCalls } from '../src/companion/calls.js';
 import { RefTable } from '../src/companion/files.js';
 import { ConvSummary, WorkView } from '../src/companion/protocol.js';
-import { type ViewContext, needsYou, workView } from '../src/companion/views.js';
+import { type ViewContext, convView, needsYou, workView } from '../src/companion/views.js';
 import type { PendingQuestion } from '../src/core/collab-store.js';
 import { Store, initialState } from '../src/core/store.js';
 import { TriageService } from '../src/core/triage/service.js';
@@ -120,12 +120,14 @@ describe('Work with chatCategories on', () => {
     expect(categorySections([{ id: 'room', name: 'The room', conversations: [room] }]).active[0]?.conversations).toEqual([room]);
   });
 
-  it('a snoozed question stays in NeedsYou, so the phone can still answer it', () => {
+  it('a snoozed question leaves Needs You till its time, and the chat itself can still answer it (BLG-74)', () => {
     const { store, service } = setup();
     store.dispatch({ type: 'question_add', question } as never);
     service.snooze('ws:w1', Date.now() + HOUR);
-    expect(summary(store)).toMatchObject({ category: 'snoozed', needsYou: true });
-    expect(needsYou(store.getState()).some((n) => n.topic === TOPIC)).toBe(true);
+    expect(summary(store)).toMatchObject({ category: 'snoozed' });
+    expect(summary(store).needsYou).toBeFalsy();
+    expect(needsYou(store.getState()).some((n) => n.topic === TOPIC)).toBe(false);
+    expect(convView(store.getState(), ctx, TOPIC).needsYou.map((n) => n.topic)).toEqual([TOPIC]);
   });
 });
 

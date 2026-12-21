@@ -1,6 +1,6 @@
 import type { AgentRef } from '../protocol.js';
 import type { RuntimeChoice, RuntimeModel } from './agent-runtimes.js';
-import { modelName } from './agent-label.js';
+import { localModelOf, modelName } from './agent-label.js';
 import type { Effort } from './settings-schema.js';
 import { type RunsFor, type SubscribedState, modelRunIn, subscribedModels } from './subscriptions.js';
 
@@ -107,7 +107,8 @@ export function agentPicker(state: PickerState, channel: string, defaultRuntime 
   const group = groups.find((g) => g.current);
   const picked = group?.models.find((m) => m.on);
   const modelWords = picked?.label ?? (model ? modelName(model) : 'Default');
-  const label = runtime === defaultRuntime ? modelWords : `${group?.label ?? runtime} · ${modelWords}`;
+  // A local model's row already says where it lives ("Lucebox · Qwen3.8 Flash Next"): not "Local model" before it.
+  const label = runtime === defaultRuntime || (picked && localModelOf({ runtime, model })) ? modelWords : `${group?.label ?? runtime} · ${modelWords}`;
   return { ...(conversation ? { conversation } : {}), runtime, model, label, groups };
 }
 

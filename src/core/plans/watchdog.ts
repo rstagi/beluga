@@ -1,7 +1,7 @@
 import type { Issue } from '../board/model.js';
 import { unexplained } from '../board/criteria.js';
-import type { Store } from '../store.js';
-import { NOTE_MAX, type Plan, type TaskWatch } from './model.js';
+import type { LogItem, Store } from '../store.js';
+import { NOTE_MAX, type Plan, type TaskWatch, planAutonomy } from './model.js';
 import type { Plans } from './plans.js';
 import type { PlanView, TaskView } from './progress.js';
 import { ASK_YOU } from './prompt.js';
@@ -48,6 +48,8 @@ const LONG_SHOWN_MS = 60_000;
 export const STEER_UNREAD_MS = 2 * 60_000;
 /** Deliveries of one steered message after the first, before it's left to you. */
 const STEER_RETRIES = 2;
+/** Cut off this many times in a row by Beluga stopping (a restart, a crash of the computer): it waits for you instead of going on. */
+export const CUT_OFF_LIMIT = 3;
 
 /** Resuming a moment after the reset, so the first message isn't refused again (a usage limit with no known reset: 30 min after it stopped). */
 export { LIMIT_MARGIN_MS };
@@ -125,7 +127,7 @@ export type TaskPulse =
   | { readonly kind: 'stopped'; readonly reason: string; readonly crashed?: boolean }
   | { readonly kind: 'paused'; readonly until: number }
   | { readonly kind: 'waiting' }
-  | { readonly kind: 'needs_you'; readonly reason: string; readonly answered?: boolean };
+  | { readonly kind: 'needs_you'; readonly reason: string; readonly answered?: boolean; readonly cutOff?: boolean };
 
 const isTurn = (run: RunInfo | undefined): boolean => Boolean(run && TURN.has(run.status));
 const isLongStep = (step: string | undefined): boolean => Boolean(step && LONG_STEP.test(step));
@@ -184,7 +186,7 @@ export function pulseOf(run: RunInfo | undefined, asking: boolean, watch: TaskWa
     if (isLongStep(r.step)) return { kind: 'command', step, since: r.stepAt, ...progress };
     return { kind: 'working', step, since: r.stepAt, ...progress };
   }
-  if (watch?.needsYou) return { kind: 'needs_you', reason: watch.reason, ...(watch.answered ? { answered: true } : {}) };
+  if (watch?.needsYou) return { kind: 'needs_you', reason: watch.reason, ...(watch.answered ? { answered: true } : {}), ...(watch.cutOff ? { cutOff: true } : {}) };
   // Stopped by your usage limit or a crash: never "working", and said as such.
   const failure = failureOf(run);
   if (failure?.kind === 'usage_limit') return { kind: 'paused', until: limitUntil(run!, failure) };
@@ -207,9 +209,9 @@ export function pulseWords(p: TaskPulse, now: number): { readonly label: string;
     case 'paused':
       return { label: 'Paused · usage limit', sub: now < p.until ? `Resumes at ${resetWords(p.until, now)}` : 'Resuming', tone: 'warn' };
     case 'waiting':
-      return { label: 'Waiting for you', sub: 'The agent asked you something', tone: 'warn' };
+      return { label: 'Waiting for your answer', sub: 'The agent asked you something', tone: 'warn' };
     case 'needs_you':
-      return { label: 'Needs you', sub: p.answered ? p.reason : `Stopped twice: ${p.reason}`, tone: 'warn' };
+      return { label: 'Needs you', sub: p.answered || p.cutOff ? p.reason : `Stopped twice: ${p.reason}`, tone: 'warn' };
   }
 }
 
@@ -286,6 +288,21 @@ export function wakePrompt(issue: Issue, reason: string, run: RunInfo | undefine
     ASK_YOU,
     ...(milestone ? ['Then go on with the next task of your milestone (your instructions list them in order), without stopping.'] : []),
   ].join('\n');
+}
+
+/**
+ * The messages at the end of a conversation that never ran because Beluga stopped (queued, cut off
+ * before a step or a word): oldest first. Beluga's own wakes aren't among them.
+ */
+export function cutOffQueue(log: readonly LogItem[], channel: string): string[] {
+  const out: string[] = [];
+  for (let i = log.length - 1; i >= 0; i--) {
+    const l = log[i]!;
+    if (l.type !== 'agent' || l.channel !== channel) continue;
+    if (l.status !== 'interrupted' || l.steps.length || l.text || !l.prompt) break;
+    if (!l.prompt.startsWith('You stopped before handing off')) out.unshift(l.prompt);
+  }
+  return out;
 }
 
 /** What a task's Claude is told when a message the head Claude steered in is sent again in a fresh turn. */
@@ -425,13 +442,14 @@ export class TaskWatchdog {
       else this.follow(s, now);
     }
     const tasks = view.milestones.flatMap((m) => m.tasks);
-    if (!plan.paused && plan.status === 'active') this.resumeHome(plan, runOf(plan.home), now);
+    const autopilot = new Set(view.milestones.filter((m) => m.autonomy === 'autopilot').flatMap((m) => m.tasks.map((t) => t.task.id)));
+    if (!plan.paused && plan.status === 'active') this.resumeHome(plan, runOf(plan.home), now, planAutonomy(plan) === 'autopilot');
     // Tasks paused by your usage limit go on one at a time, within the plan's task limit.
     let room = plan.maxParallel - tasks.filter((t) => t.state === 'running' || this.waking.has(t.task.id)).length;
     // A milestone's one Claude does several tasks in one conversation: it's looked at (and woken) once.
     const looked = new Set<string>();
     for (const t of tasks) {
-      const w = plan.watch?.[t.task.id];
+      let w = plan.watch?.[t.task.id];
       const started = t.state === 'running' || t.state === 'idle' || t.state === 'asking' || t.state === 'stalled';
       // Finished (or not started): nothing to watch any more.
       if (!started || !t.issue || !t.worktree || t.issue.worktreeGone || t.combining) {
@@ -444,6 +462,8 @@ export class TaskWatchdog {
       if (looked.has(channel)) continue;
       looked.add(channel);
       const run = runOf(channel);
+      // You cleared the plan's requests while it waited on this run (BLG-75): left alone until a new turn.
+      if (w?.cleared && (run ? w.run === run.requestId : !w.run)) continue;
       // It waited for you, and a new turn began since (you answered in its chat, or resumed it): it no longer does.
       if (w?.needsYou && run && w.run !== run.requestId) {
         this.deps.plans.setWatch(plan.id, t.task.id, undefined);
@@ -454,6 +474,26 @@ export class TaskWatchdog {
       const alive = this.deps.alive?.(channel);
       const talkedAt = this.talkedAt(channel);
       const { stall, woken, limitUntil: until, answered } = assess({ run, asking: t.state === 'asking', ...(alive !== undefined ? { alive } : {}), now, ...(this.noRun.has(channel) ? { seenAt: this.noRun.get(channel)! } : {}), ...(talkedAt !== undefined ? { talkedAt } : {}) });
+      // A later run that ended by itself: the cut-offs aren't in a row any more.
+      if (w?.cutOff && run && run.requestId !== w.run && run.status !== 'interrupted' && !isTurn(run)) {
+        const { cutOff: _, ...rest } = w;
+        w = rest;
+        this.deps.plans.setWatch(plan.id, t.task.id, w);
+      }
+      // Beluga stopped while it ran (a restart, the computer went down): on Autopilot it goes on by itself, at most
+      // CUT_OFF_LIMIT times in a row; otherwise it waits for you from the first stop.
+      if (stall && run?.status === 'interrupted' && w?.run !== run.requestId) {
+        const cutOff = (w?.cutOff ?? 0) + 1;
+        const auto = autopilot.has(t.task.id);
+        if (auto && cutOff < CUT_OFF_LIMIT) {
+          this.wake(plan, t, t.issue, channel, stall, run, `${t.issue.key} was cut off when Beluga stopped: resumed it at ${hhmm(now)}`, { cutOff });
+          continue;
+        }
+        const line = `${t.issue.key} was cut off when Beluga stopped${auto ? ` ${cutOff} times in a row` : ''}. It waits for you`;
+        this.deps.plans.setWatch(plan.id, t.task.id, { at: now, reason: auto ? `Beluga stopped while it ran, ${cutOff} times in a row` : stall, run: run.requestId, needsYou: true, cutOff, line });
+        this.deps.plans.note(plan.id, 'problem', `${line}: Resume it, or open its chat.`, { kind: 'beluga' });
+        continue;
+      }
       if (until !== undefined && run) {
         if (w?.resumed === run.requestId) continue; // resumed already; its run is on its way
         // Continuing on its own is off (Settings, this chat, or this session): it waits for you. Its line follows the switch.
@@ -519,7 +559,15 @@ export class TaskWatchdog {
    * The plan's head Claude stopped by your usage limit: sent on once it resets (once per run). A
    * crash of its is retried once, 30s after.
    */
-  private resumeHome(plan: Plan, run: RunInfo | undefined, now: number): void {
+  private resumeHome(plan: Plan, run: RunInfo | undefined, now: number, autopilot: boolean): void {
+    // Cut off when Beluga stopped: on Autopilot the plan's agent goes on (once per run).
+    // shortcut: no in-a-row limit for the head's own turn, as tasks have; add one if a head turn is seen to bring Beluga down.
+    if (autopilot && run?.status === 'interrupted' && !this.homeResumed.has(run.requestId)) {
+      this.homeResumed.add(run.requestId);
+      this.deps.plans.note(plan.id, 'note', `The plan’s agent was cut off when Beluga stopped: it went on at ${hhmm(now)}`, { kind: 'beluga' });
+      this.deps.askClaude(CONTINUE_PROMPT, plan.home, false);
+      return;
+    }
     const failure = failureOf(run);
     // A run of its that didn't crash: a later crash is retried again.
     if (run && !failure && run.status !== 'error') this.homeCrashed.delete(plan.id);
@@ -538,14 +586,16 @@ export class TaskWatchdog {
     return limitResumesFor(this.deps.store.getState().prefs, channel, until);
   }
 
-  private wake(plan: Plan, t: TaskView, issue: Issue, channel: string, reason: string, run: RunInfo | undefined, line: string, { counts = true }: { counts?: boolean } = {}): void {
+  private wake(plan: Plan, t: TaskView, issue: Issue, channel: string, reason: string, run: RunInfo | undefined, line: string, { counts = true, cutOff }: { counts?: boolean; cutOff?: number } = {}): void {
     const now = this.now();
     this.waking.add(t.task.id);
     // A resume after your usage limit isn't a wake: stopping again soon after doesn't make it wait for you.
-    this.deps.plans.setWatch(plan.id, t.task.id, counts ? { at: now, reason, ...(run ? { run: run.requestId } : {}), wokeAt: now, line } : { at: now, reason, ...(run ? { run: run.requestId, resumed: run.requestId } : {}), line });
+    this.deps.plans.setWatch(plan.id, t.task.id, counts ? { at: now, reason, ...(run ? { run: run.requestId } : {}), wokeAt: now, line, ...(cutOff ? { cutOff } : {}) } : { at: now, reason, ...(run ? { run: run.requestId, resumed: run.requestId } : {}), line });
     this.deps.plans.note(plan.id, 'note', `${line} (${reason})`, { kind: 'beluga' });
+    // Messages still in its queue when Beluga stopped never ran: the wake carries them.
+    const queued = cutOffQueue(this.deps.store.getState().log, channel);
     void (async () => {
-      const waited = this.deps.takeOver ? await this.deps.takeOver(channel).catch(() => []) : [];
+      const waited = [...queued, ...(this.deps.takeOver ? await this.deps.takeOver(channel).catch(() => []) : [])];
       this.deps.system(channel, `Beluga woke the agent: it stopped before handing off (${reason}).`);
       const milestone = Object.values(plan.runs).some((r) => r?.agent?.worktree === t.worktree);
       this.deps.askClaude(wakePrompt(issue, reason, run, waited, milestone), channel, false);

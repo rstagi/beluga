@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { gitEnv } from '../workspaces/git.js';
+import { mergeComment } from '../workspaces/plastic-tasks.js';
 import { HARMLESS_REDIRECT, isReadOnlyCommand, segments, words } from './read-only.js';
 import { THIS_COMPUTER } from '../shared/assistant.js';
 
@@ -19,6 +21,18 @@ export interface SyncScope {
   readonly midOperation?: () => boolean;
   /** This file (absolute path) has unresolved conflicts: Claude may edit it. */
   readonly conflicted?: (absPath: string) => boolean;
+  /** The main folder is a Plastic workspace: Plastic's sync commands too, and committing what came in. */
+  readonly plastic?: boolean;
+  /** With plastic: the main folder is only a Plastic workspace (no git). Update and undo set-aside files; never check in or merge. */
+  readonly native?: boolean;
+  /** Native Plastic: Claude may write this file (absolute path): one under .beluga/scratch, or one it set aside there first. */
+  readonly writable?: (absPath: string) => boolean;
+  /** Native Plastic: this path (as cm is given it) has a copy in .beluga/scratch, so `cm undo` on it loses nothing. */
+  readonly setAside?: (file: string) => boolean;
+  /** The project's git is kept outside its folder: git commands name it with exactly these two options. */
+  readonly sideGit?: { readonly gitDir: string; readonly workTree: string };
+  /** Whether a path names a folder of the main folder (a Plastic sync run names files only). */
+  readonly folder?: (p: string) => boolean;
 }
 
 /** Environment settings that only keep git from opening an editor or prompting. */
@@ -129,13 +143,20 @@ function syncGit(args: readonly string[], scope: SyncScope): boolean {
     }
     case 'add': {
       const f = flagsOk(rest, ADD_FLAGS);
+      // A Plastic workspace's main folder holds your own edits too: only the files named, never all of them.
+      if (scope.plastic) return f.ok && f.positional.length > 0 && f.positional.every(namedPath(scope)) && !rest.some((a) => ['-A', '--all', '-u', '--update'].includes(a));
       return f.ok && (f.positional.length > 0 || rest.some((a) => a === '-A' || a === '--all' || a === '-u' || a === '--update'));
     }
     case 'commit': {
       // Only to conclude a merge or rebase (never to commit your own changes for you).
-      if (!scope.midOperation?.()) return false;
-      const f = flagsOk(rest, COMMIT_FLAGS, { message: true });
-      return f.ok && f.positional.length === 0;
+      if (scope.midOperation?.()) {
+        const f = flagsOk(rest, COMMIT_FLAGS, { message: true });
+        return f.ok && f.positional.length === 0;
+      }
+      // In a Plastic workspace, also to commit what Plastic brought in: named paths only, so the user's other edits stay out.
+      if (!scope.plastic) return false;
+      const f = flagsOk(rest, new Set([...COMMIT_FLAGS, '--']), { message: true });
+      return f.ok && f.positional.length > 0 && f.positional.every(namedPath(scope));
     }
     default:
       return false;
@@ -148,11 +169,168 @@ function syncSegment(segment: string, scope: SyncScope): boolean {
   if (start < 0) return false;
   if (!all.slice(0, start).every((w) => ENV_OK.test(w))) return false;
   const [program, ...args] = all.slice(start);
-  return program === 'git' && syncGit(args, scope);
+  if (program === 'cm') return scope.plastic === true && syncCm(args, scope);
+  // A native Plastic main folder has no git.
+  return program === 'git' && !scope.native && syncGit(withoutSideGit(args, scope), scope);
+}
+
+/** Paths a check-in names: never none, and never the whole workspace. */
+function checkinPaths(args: readonly string[], scope: SyncScope): boolean {
+  const paths: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === '-c' || a === '--comment') i++;
+    else if (a.startsWith('-c=') || a.startsWith('--comment=')) continue;
+    else if (a.startsWith('-')) {
+      if (!CHECKIN_FLAGS.has(a)) return false;
+    } else paths.push(a);
+  }
+  return paths.length > 0 && paths.every(namedPath(scope));
+}
+
+function syncCm(args: readonly string[], scope: SyncScope): boolean {
+  const [sub = '', ...rest] = args;
+  if (scope.native) {
+    // One file at a time, and only one whose own version was copied to .beluga/scratch first.
+    if (sub === 'undo') return rest.length === 1 && !rest[0]!.startsWith('-') && Boolean(scope.setAside?.(rest[0]!));
+    return PLASTIC_SYNC.has(sub);
+  }
+  if (sub === 'checkin' || sub === 'ci') return checkinPaths(rest, scope);
+  return PLASTIC_SYNC.has(sub);
+}
+
+/** A path with forward slashes: git takes them on Windows too, and a sync command may have no backslash. */
+const slashed = (p: string): string => p.replace(/\\/g, '/');
+
+/** git's arguments without the leading --git-dir/--work-tree that name this project's own side git (any other stays, and is refused). */
+function withoutSideGit(args: readonly string[], scope: SyncScope): readonly string[] {
+  const side = scope.sideGit;
+  if (!side) return args;
+  const own = new Set([`--git-dir=${path.resolve(side.gitDir)}`, `--work-tree=${path.resolve(side.workTree)}`]);
+  let i = 0;
+  while (i < args.length && /^--(git-dir|work-tree)=/.test(args[i]!) && own.has(args[i]!.replace(/=(.*)$/, (_m, p: string) => `=${path.resolve(p)}`))) i++;
+  return args.slice(i);
+}
+
+/**
+ * Plastic's commands a sync run in a Plastic workspace may use: looking and updating (never merge,
+ * undo, remove or delete). Check-ins name their paths (checkinPaths); a native main folder never
+ * checks in, and its `undo` of a set-aside file is checked on its own.
+ */
+const PLASTIC_SYNC = new Set(['status', 'update', 'diff', 'log', 'find', 'wi', 'workspaceinfo', 'history', 'getstatus', 'cat']);
+const CHECKIN_FLAGS = new Set(['--all', '-a', '--private', '--machinereadable']);
+
+/** A file named on its own: not a folder (the whole one or one in it), not a path out of it or from a root, not a pattern or pathspec trick. */
+const namedPath = (scope: SyncScope) => (p: string): boolean =>
+  !/^\.?[\\/]?$/.test(p) && !p.startsWith(':') && !/[*?[]/.test(p) && !p.split(/[\\/]/).includes('..') && !path.isAbsolute(p) && !/^[A-Za-z]:/.test(p) && !/[\\/]$/.test(p) && !scope.folder?.(p);
+
+/**
+ * The task your agent gets when Plastic and main both moved on: in the main folder, which is
+ * the Plastic workspace, it brings Plastic's new changesets in and checks main's own commits in.
+ */
+export function plasticSyncPrompt(ctx: { branch: string; plastic: string; situation: string; dirty?: readonly string[]; sideGit?: { readonly gitDir: string; readonly workTree: string } }): string {
+  const dirty = ctx.dirty?.length ? `\nUncommitted changes in the main folder (keep them): ${ctx.dirty.slice(0, 30).join(', ')}${ctx.dirty.length > 30 ? ` and ${ctx.dirty.length - 30} more` : ''}.` : '';
+  return [
+    `Bring ${ctx.branch} and ${ctx.plastic} together. The main folder is a Plastic SCM workspace and a local git repository at once: Beluga keeps worktrees in git, and Plastic is where the work is shared. ${ctx.branch}'s commits since Plastic last matched are \`git log refs/beluga/plastic..${ctx.branch}\`.`,
+    `What Beluga found: ${ctx.situation}${dirty}`,
+    ...(ctx.sideGit ? [`Beluga keeps this project's git outside its folder, so plain git here finds no repository. Write every git command as git --git-dir=${slashed(ctx.sideGit.gitDir)} --work-tree=${slashed(ctx.sideGit.workTree)} <command>.`] : []),
+    '',
+    '1. Look first: git status, git log --oneline -10, cm status.',
+    `2. Bring Plastic's new changesets into the workspace (cm update; resolve conflicts keeping both sides' intent, and ask me with a question if one needs a decision only I can make), then commit the result on ${ctx.branch}: git add <those files>, then git commit -m "<message>" -- <those files>. Beluga refuses a commit that names no files unless a merge is in progress.`,
+    `3. Check in to Plastic the files ${ctx.branch}'s own commits changed (cm checkin <paths> --all --private -c "<their subjects>"), and nothing else I'm editing.`,
+    '4. Never discard anything (no cm undo, git reset --hard, clean, checkout -- <file>, stash drop), and never delete branches or changesets.',
+    `5. Finish with a short explanation: what you did, what conflicted and how you resolved it, and where ${ctx.branch} and Plastic stand now (git status, cm status).`,
+  ].join('\n');
+}
+
+/** A conflict whose other side is another task's work: that task's agent knows what it meant. */
+const ASK_ITS_AGENT = "When you can't tell what the other side of a conflict meant and it came from another task here, ask that task's agent (list_chats finds its chat, send_to_chat asks it, wait_for_chat waits for its answer), when you have those tools.";
+
+/**
+ * "Solve merge conflict": the worktree's agent merges its branch into the main folder. Where git is
+ * outside that folder plain git finds nothing there, and a Plastic workspace is checked in by the owner.
+ */
+export function mergeIntoMainPrompt(ctx: { branch: string; mainFolder: string; conflicts: readonly string[]; dirty?: readonly string[]; plastic?: boolean; sideGit?: { readonly gitDir: string; readonly workTree: string } }): string {
+  const list = ctx.conflicts.length ? ` Conflicting files: ${ctx.conflicts.join(', ')}.` : '';
+  return [
+    `Merge branch ${ctx.branch} into the main checkout at ${ctx.mainFolder}. Resolve any conflicts carefully, keeping both sides' intent, then run the tests and commit the merge.${list}`,
+    "If git refuses because untracked files in the main checkout would be overwritten: compare each with the branch's version; one that is the same or a generated file (a lockfile an install made) can go; ask the user before you delete anything else.",
+    // force (B2-71): the main folder has the owner's own uncommitted changes; the merge goes in anyway, and they stay.
+    ...(ctx.dirty?.length
+      ? [
+          `The main checkout has uncommitted changes that are mine: ${ctx.dirty.slice(0, 30).join(', ')}${ctx.dirty.length > 30 ? ` and ${ctx.dirty.length - 30} more` : ''}. Keep them: git stash push -m "before merging ${ctx.branch}", merge and commit, then git stash apply (not pop) and resolve what conflicts there, keeping both sides' intent. Leave my changes uncommitted. Drop that stash entry only once git stash apply went in with nothing lost.`,
+          'Never discard anything (no git reset --hard, clean, checkout -- <file>, restore), and end with the merge committed in the main checkout.',
+        ]
+      : []),
+    ASK_ITS_AGENT,
+    ...(ctx.sideGit ? [`Beluga keeps this project's git outside that folder, so plain git there finds no repository. Write every git command for it as git --git-dir=${slashed(ctx.sideGit.gitDir)} --work-tree=${slashed(ctx.sideGit.workTree)} <command>.`] : []),
+    ...(ctx.plastic ? ['The main checkout is also a Plastic SCM workspace: never run cm there and never check in; the owner checks main in to Plastic from Beluga.'] : []),
+  ].join('\n');
+}
+
+/**
+ * "Solve merge conflict" for a Plastic task: Beluga already brought `into` into the task's folder
+ * (Plastic recorded the merge) and wrote conflict markers in `conflicts`. The agent resolves them
+ * and checks in on the task's branch; Merge then has nothing left to conflict on.
+ */
+export function plasticSolvePrompt(ctx: { branch: string; into: string; conflicts: readonly string[]; pending?: boolean; straight?: boolean; kept?: Readonly<Record<string, 'task' | 'branch'>>; aside?: boolean }): string {
+  // Files that aren't text: the owner picked a side of each, and Beluga laid it in place (B2-108). The agent must not undo that pick.
+  const picked = Object.entries(ctx.kept ?? {});
+  const kept = picked.length
+    ? [`The owner picked which version to keep of ${picked.length === 1 ? 'a file' : 'files'} that can’t be merged: ${picked.map(([file, side]) => `${file} (${side === 'task' ? 'this task’s version' : `${ctx.into}’s version`})`).join(', ')}. Beluga already put ${picked.length === 1 ? 'that version' : 'those versions'} in place: leave ${picked.length === 1 ? 'it' : 'them'} exactly as ${picked.length === 1 ? 'it is' : 'they are'}, also when it replaces this task’s own change.`]
+    : [];
+  // Straight to its branch with no branch of its own (B2-171): the files stay pending, and Beluga checks them in on that branch.
+  if (ctx.pending && ctx.straight)
+    return [
+      `Beluga updated this task's folder to the newest ${ctx.into} and kept your pending changes.`,
+      ...kept,
+      `Your changes and ${ctx.into} changed the same lines in: ${ctx.conflicts.join(', ')}. Each place is marked with <<<<<<< (this task), =======, >>>>>>> ${ctx.into}. Resolve each one keeping both sides' intent, remove every marker, and ask me with a question if one needs a decision only I can make. ${ASK_ITS_AGENT}`,
+      'Then run the tests. Check nothing in, and never run cm undo, cm switch or cm update, and never git.',
+      `Then end your turn: Beluga checks the work in on ${ctx.into} when it ends. If something is left unresolved, say what is left.`,
+    ].join('\n');
+  // Pending changes mode: no branch and no check-in. The files stay pending, and Beluga puts them in the main folder.
+  if (ctx.pending)
+    return [
+      `Beluga updated this task's folder to the newest ${ctx.into}, merged in the owner's own pending edits from the main folder in files you changed, and kept your pending changes.`,
+      ...kept,
+      `Your changes and ${ctx.into} or the main folder changed the same lines in: ${ctx.conflicts.join(', ')}. Each place is marked with <<<<<<< (this task), =======, >>>>>>> ${ctx.into} (or >>>>>>> main folder: the owner's edits there, keep them). Resolve each one keeping both sides' intent, remove every marker, and ask me with a question if one needs a decision only I can make. ${ASK_ITS_AGENT}`,
+      'Then run the tests. Check nothing in, and never run cm undo, cm switch or cm update, and never git.',
+      `Then end your turn: Beluga puts the work in the main folder as pending changes when it ends. If something is left unresolved, say what is left.`,
+    ].join('\n');
+  return [
+    `Beluga brought ${ctx.into} into this task's Plastic workspace (on ${ctx.branch}), so it can merge back cleanly.`,
+    ctx.conflicts.length
+      ? `Both branches changed the same lines in: ${ctx.conflicts.join(', ')}. Each place is marked with <<<<<<< ${ctx.branch}, =======, >>>>>>> ${ctx.into}. Resolve each one keeping both sides' intent, remove every marker, and ask me with a question if one needs a decision only I can make. ${ASK_ITS_AGENT}`
+      : 'Nothing conflicted: check that it still builds and its tests pass.',
+    ...kept,
+    // B2-147: the carried files are out of the folder now, so "everything" is only the task's.
+    ...(ctx.aside ? ['The local changes that came along with this folder are set aside until this merge is checked in, and Beluga puts them back after: everything pending here now is this task’s.'] : []),
+    `Then run the tests, and check in everything (the merge included): cm checkin --all --private -c="${mergeComment(ctx.into, ctx.branch)}". Never run cm undo, cm switch or cm update, and never git.`,
+    `Then end your turn: Beluga merges ${ctx.branch} into ${ctx.into} when it ends. If something is left unresolved, don't check in, and say what is left.`,
+  ].join('\n');
+}
+
+/**
+ * A Plastic project's main folder, when Update can't go by itself (your own changes there): a run
+ * there that may look and update with cm, and never checks in or undoes anything.
+ */
+export function plasticMainPrompt(ctx: { branch: string; situation: string }): string {
+  return [
+    `Bring the main folder up to date with Plastic ${ctx.branch}. The main folder is my Plastic SCM workspace; there is no git.`,
+    `What Beluga found: ${ctx.situation}`,
+    '',
+    '1. Look first: cm status, cm status --header.',
+    `2. cm update waits for good on a file I changed that also changed on the server, so first list what's new: cm diff cs:<the changeset in the header> cs:<the head in the header> --format="{status} {path}" (two changesets: a branch as the second one is read as a path).`,
+    '   Never give cm diff a file path: it opens a window nobody can close. To compare one file, save the other version with cm cat <file>#cs:<n> --file=.beluga/scratch/<file>.theirs, then git diff --no-index .beluga/scratch/<file>.theirs <file>.',
+    '   For each file both in that list and changed by me: copy my version to the same path under .beluga/scratch (src/a.cs goes to .beluga/scratch/src/a.cs), then cm undo only that file (cm undo src/a.cs). Beluga refuses cm undo on a file with no copy there.',
+    `3. Run cm update. Then put my changes back into each file you set aside, on top of the new version, keeping both sides' intent; ask me with a question if one needs a decision only I can make. My changes stay pending (not checked in).`,
+    '4. Never check in, never undo any other file, never switch branches, and never delete anything: what is checked in is mine to decide.',
+    '5. Finish with a short explanation: what you did, what conflicted and how you resolved it, and where the workspace stands now (cm status --header).',
+  ].join('\n');
 }
 
 /** Commit messages may say anything: their text is set aside before the syntax check. */
-const withoutMessages = (command: string): string => command.replace(/(\s(?:-m|--message)(?:=|\s+))("[^"\\$`]*"|'[^']*')/g, '$1MSG');
+const withoutMessages = (command: string): string => command.replace(/(\s(?:-m|-c|--message|--format)(?:=|\s+))("[^"\\$`]*"|'[^']*')/g, '$1MSG');
 
 /**
  * True when `command` only syncs git in the main folder (or reads): fetch, pull, merge, rebase
@@ -172,16 +350,33 @@ export function isSyncMainCommand(command: string, scope: SyncScope = {}): boole
 }
 
 /** Where Claude may write in a sync run: files that have conflict markers right now (for ctx.syncMain). */
-export function syncProbes(cwd: string, target: { branch: string; upstream: string }): SyncScope {
-  const gitDir = path.join(cwd, '.git');
+export function syncProbes(cwd: string, target: { branch: string; upstream: string; plastic?: boolean; native?: boolean }): SyncScope {
+  const side = gitEnv(cwd);
+  const gitDir = side.GIT_DIR ?? path.join(cwd, '.git');
+  const root = path.resolve(cwd);
+  const scratch = path.join(root, '.beluga', 'scratch');
+  const under = (dir: string, p: string): boolean => {
+    const rel = path.relative(dir, p);
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  };
+  // The copy of a main-folder file at the same path under .beluga/scratch.
+  const copied = (p: string): boolean => {
+    const abs = path.resolve(root, p);
+    return under(root, abs) && !under(scratch, abs) && statSync(path.join(scratch, path.relative(root, abs)), { throwIfNoEntry: false })?.isFile() === true;
+  };
   return {
     branch: target.branch,
     upstream: target.upstream,
+    ...(target.plastic ? { plastic: true, folder: (p: string) => statSync(path.resolve(root, p), { throwIfNoEntry: false })?.isDirectory() === true } : {}),
+    ...(target.plastic && target.native ? { native: true, writable: (abs: string) => under(scratch, path.resolve(abs)) || copied(abs), setAside: copied } : {}),
+    ...(side.GIT_DIR && side.GIT_WORK_TREE ? { sideGit: { gitDir: side.GIT_DIR, workTree: side.GIT_WORK_TREE } } : {}),
     midOperation: () => ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'].some((f) => existsSync(path.join(gitDir, f))),
     conflicted: (absPath) => {
+      // Plastic's conflicts aren't git's: a file of the main folder with conflict markers in it.
+      if (target.plastic && path.resolve(absPath).startsWith(path.resolve(cwd) + path.sep) && hasMarkers(absPath)) return true;
       try {
         // -z: a name git would quote (non-ASCII, core.quotepath) comes as it is.
-        const out = execFileSync('git', ['--no-optional-locks', 'diff', '--name-only', '-z', '--diff-filter=U'], { cwd, encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] });
+        const out = execFileSync('git', ['--no-optional-locks', 'diff', '--name-only', '-z', '--diff-filter=U'], { windowsHide: true, cwd, env: { ...process.env, ...gitEnv(cwd) }, encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] });
         return out
           .split('\0')
           .filter(Boolean)
@@ -192,6 +387,21 @@ export function syncProbes(cwd: string, target: { branch: string; upstream: stri
     },
   };
 }
+
+const hasMarkers = (file: string): boolean => {
+  try {
+    const text = readFileSync(file, 'utf8');
+    return /^<{7} /m.test(text) && /^>{7} /m.test(text);
+  } catch {
+    return false;
+  }
+};
+
+/** Why an Update-from-Plastic run (a main folder with no git) can't do it. */
+export const PLASTIC_MAIN_REASON =
+  'Beluga blocked this: this run may only bring the Plastic workspace up to date (cm status, diff, find, update; writing under .beluga/scratch; ' +
+  'cm undo of one file you copied to the same path under .beluga/scratch first, and editing it again). Never check in, merge, switch or delete. ' +
+  "If that's what it would take, stop and explain the situation so the user can decide.";
 
 /** Why a sync run can't do it, and what to do instead. */
 export const SYNC_MAIN_REASON =
@@ -258,7 +468,18 @@ export function syncForkPrompt(ctx: { original: string; originalUrl: string; ori
 }
 
 /** Told to Claude at the start of a sync run (instead of the questions-only note). */
-export function buildSyncMainAppend(project: string, branch: string, upstream: string): string {
+export function buildSyncMainAppend(project: string, branch: string, upstream: string, native?: boolean): string {
+  if (native) {
+    return [
+      '',
+      `IMPORTANT: You're in the main folder of ${project}, a Plastic SCM workspace with no git, and this run's job is to bring it up to date with ${upstream}.`,
+      'Beyond reading, you may ONLY do this here (Beluga blocks everything else):',
+      '- cm status, cm diff, cm find, cm update',
+      '- write files under .beluga/scratch; copy a file of yours to the same path there before cm undo <that one file>, and edit it again after',
+      '- edit files that have conflict markers',
+      'Never check in, merge, switch branches or delete anything.',
+    ].join('\n');
+  }
   const remote = upstream.split('/')[0] || 'origin';
   return [
     '',

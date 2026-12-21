@@ -98,6 +98,14 @@
 .stepText {
   color: var(--text-2);
 }
+/* What holds the folder: said where the move is pressed. */
+.inUse {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 8px;
+  color: var(--text);
+}
 .needs {
   display: flex;
   align-items: flex-start;

@@ -1,7 +1,7 @@
 import { familyReads, runChats } from './chat-family.js';
 import { callNotesToolsOf } from '../../core/calls/launch.js';
 import { boardOf } from '../../core/board/registry.js';
-import { boardName, reposOf } from '../../core/board/model.js';
+import { boardName, isOpen, issueById, reposOf } from '../../core/board/model.js';
 import { planPlaces, planTitle } from '../../core/plans/model.js';
 import { plansOf } from '../../core/plans/registry.js';
 import { sentinelOf } from '../../core/sentinel/registry.js';
@@ -30,6 +30,25 @@ export function sessionState(session: Session): StatePort {
     task: (key) => {
       const issue = board().board.get(key);
       return issue && !issue.private ? { key: issue.key, projectId: issue.projectId } : undefined;
+    },
+    taskFacts: (key) => {
+      const issue = board().board.get(key);
+      if (!issue || issue.private) return undefined;
+      const state = board().board.state();
+      const blockedBy = issue.blockedBy.flatMap((id) => {
+        const b = issueById(state, id);
+        return b && !b.private ? [{ key: b.key, status: b.status, open: isOpen(b.status) }] : [];
+      });
+      // Its last worktree, while it is there and not archived: found again after a restart too.
+      const last = issue.worktrees.at(-1);
+      const chat = last && projects().some((p) => p.workspaces.some((w) => w.id === last && !w.archived)) ? last : undefined;
+      return {
+        blockedBy,
+        ...(issue.brief.acceptance ? { acceptance: issue.brief.acceptance } : {}),
+        ...(issue.land ? { land: issue.land } : {}),
+        ...(issue.starting ? { start: { state: issue.starting.state, ...(issue.starting.state === 'failed' ? { reason: issue.starting.reason ?? 'error' } : {}), ...(issue.starting.why ? { why: issue.starting.why } : {}) } } : {}),
+        ...(chat ? { chat } : {}),
+      };
     },
     boardRepos: (name) => {
       const state = board().board.state();

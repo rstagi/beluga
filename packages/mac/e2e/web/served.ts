@@ -30,7 +30,8 @@ export interface Served {
 export async function startServed(): Promise<Served> {
   const home = mkdtempSync(path.join(os.tmpdir(), 'beluga-e2e-web-'));
   writeFileSync(path.join(home, '.klaud-e2e'), 'A demo home for the web e2e.\n');
-  const env = { ...process.env, BELUGA_HOME: home, KLAUD_HOME: home, BELUGA_CLAUDE_HOME: path.join(home, 'claude'), KLAUD_CLAUDE_HOME: path.join(home, 'claude'), BELUGA_WEB_ROOT: dist, BELUGA_NETWORK: '', KLAUD_NETWORK: '', BELUGA_DEMO_PACE: '0.3', KLAUD_DEMO_PACE: '0.3' };
+  // Its input is closed: a parent that passes BELUGA_STOP_ON_INPUT_END on (an agent in Beluga) would stop it at once (B2-120), as e2e/daemon.ts says.
+  const env = { ...process.env, BELUGA_STOP_ON_INPUT_END: '', BELUGA_HOME: home, KLAUD_HOME: home, BELUGA_CLAUDE_HOME: path.join(home, 'claude'), KLAUD_CLAUDE_HOME: path.join(home, 'claude'), BELUGA_WEB_ROOT: dist, BELUGA_NETWORK: '', KLAUD_NETWORK: '', BELUGA_DEMO_PACE: '0.3', KLAUD_DEMO_PACE: '0.3' };
   const child: ChildProcess = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'web', '--listen', '127.0.0.1:0', 'demo'], { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] });
   const kill = (): void => void child.kill('SIGTERM');
   process.once('exit', kill);

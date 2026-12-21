@@ -11,6 +11,13 @@ import { expect, test, type Page } from './fixtures.js';
 
 const SID = '9a2b3c4d-1111-4c3e-9a8b-0123456789cd';
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Sidebar' });
+/** Activity has no sidebar row: ⌘K › Go to Activity opens it. */
+async function openActivity(page: Page): Promise<void> {
+  await page.keyboard.press('Meta+k');
+  await page.keyboard.type('Go to Activity');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: /agent.* running|working|Nothing running/ })).toBeVisible({ timeout: 20_000 });
+}
 const iso = (ms: number): string => new Date(ms).toISOString();
 const line = (o: unknown): string => `${JSON.stringify(o)}\n`;
 
@@ -49,7 +56,7 @@ test('a team of agents shows its members, its messages, and messages in transcri
   );
   appendFileSync(path.join(agents, 'agent-w1team.jsonl'), entry({ type: 'attachment', attachment: { type: 'queued_command', prompt: '<agent-message from="r1team">\nReplace "synergy" in the hero.\n</agent-message>' } }, t + 6100));
 
-  await sidebar(page).getByRole('button', { name: /^Activity/ }).click();
+  await openActivity(page);
   const session = page.getByRole('region', { name: 'Claude Code session Ship the pricing page' });
   const team = session.getByRole('region', { name: 'Team' });
   await expect(team).toContainText('2 members', { timeout: 20_000 });
@@ -68,12 +75,12 @@ test('a team of agents shows its members, its messages, and messages in transcri
   await expect(log).toContainText('→ sent to writer: "Synergy" in the hero is jargon');
 
   // The writer heard from the critic (each agent opens its own page, back in Activity's team).
-  await sidebar(page).getByRole('button', { name: /^Activity/ }).click();
+  await openActivity(page);
   await team.getByRole('button', { name: /^Write the pricing page/ }).click();
   await expect(page.getByRole('log', { name: 'Sub-agent Write the pricing page' }).locator('[data-received-message]')).toContainText('Message from critic');
 
   // The lead's transcript says whom it messaged, by name (in a main folder, the session opens as its transcript).
-  await sidebar(page).getByRole('button', { name: /^Activity/ }).click();
+  await openActivity(page);
   await session.getByRole('button', { name: /^Ship the pricing page.*Open/ }).click();
   await expect(page.getByRole('log', { name: 'Claude Code session Ship the pricing page' })).toContainText('→ sent to critic: Check the copy for jargon');
 

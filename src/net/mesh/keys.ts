@@ -47,6 +47,8 @@ const cardText = (peerId: string, address: string, box: string): Buffer => Buffe
 export const x25519Private = (raw: Buffer): KeyObject => createPrivateKey({ key: Buffer.concat([X25519_PKCS8, raw]), format: 'der', type: 'pkcs8' });
 const x25519Public = (raw: Buffer): KeyObject => createPublicKey({ key: Buffer.concat([X25519_SPKI, raw]), format: 'der', type: 'spki' });
 const rawPublic = (key: KeyObject): Buffer => createPublicKey(key).export({ type: 'spki', format: 'der' }).subarray(-32);
+/** An X25519 key's public half, hex (what others seal to). */
+export const x25519PublicHex = (key: KeyObject): string => rawPublic(key).toString('hex');
 
 /** Derive your network keys (needs hyperdht's key pair maker: the address is an Ed25519 Noise key). */
 export async function meshKeys(identity: Identity): Promise<MeshKeys> {
@@ -179,9 +181,14 @@ export function sealTo(boxHex: string, plain: Buffer, aad: string): Sealed {
 
 /** Open something sealed to you; undefined when it isn't for you or was changed. */
 export function openSealed(keys: Pick<MeshKeys, 'boxPrivate' | 'card'>, sealed: Sealed, aad: string): Buffer | undefined {
+  return openSealedWith(keys.boxPrivate, keys.card.box, sealed, aad);
+}
+
+/** Open something sealed to a box key (its private half, and its public half in hex). */
+export function openSealedWith(boxPrivate: KeyObject, boxHex: string, sealed: Sealed, aad: string): Buffer | undefined {
   try {
     const epk = Buffer.from(sealed.epk, 'base64');
-    const key = sealKey(diffieHellman({ privateKey: keys.boxPrivate, publicKey: x25519Public(epk) }), epk, Buffer.from(keys.card.box, 'hex'));
+    const key = sealKey(diffieHellman({ privateKey: boxPrivate, publicKey: x25519Public(epk) }), epk, Buffer.from(boxHex, 'hex'));
     const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(sealed.iv, 'base64'), { authTagLength: 16 });
     decipher.setAAD(Buffer.from(aad));
     decipher.setAuthTag(Buffer.from(sealed.tag, 'base64'));

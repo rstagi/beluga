@@ -19,6 +19,7 @@ import { type LogItem, type Store, clean, peerName } from './store.js';
 import { trustOf } from './trust.js';
 import type { NameTask, WorkspaceController } from './workspace-controller.js';
 import type { WorkspaceSharing } from './workspace-sharing.js';
+import { branchWithSpace, repOfIdentity, shareableBranch } from '../workspaces/plastic-tasks.js';
 import type { Workspace } from '../workspaces/types.js';
 import type { Intent } from './intents.js';
 import { type HandoffNoteMode, MAX_NOTE_CHARS, continuePrompt, fallbackNote, handoffNotePrompt, noteFile, saveHandoffNote } from './handoff-note.js';
@@ -125,7 +126,7 @@ export function handoffProblem(reason: HandoffReason | undefined, error: string 
   const { who, project } = what;
   switch (reason ?? legacyReason(error)) {
     case 'no_repo':
-      return `${who} doesn't have ${project || 'this repository'} on their computer. Ask them to clone ${what.remote || 'it'} and add it to Beluga, then hand it off again`;
+      return `${who} doesn't have ${project || 'this repository'} on their computer. Ask them to ${getIt(what.remote)} and add it to Beluga, then hand it off again`;
     case 'off':
       return `${who} has turned off work from friends (Settings › Workspaces › Friends may start work here)`;
     case 'bad_branch':
@@ -136,6 +137,12 @@ export function handoffProblem(reason: HandoffReason | undefined, error: string 
       return `${who}'s Beluga couldn't set it up${error?.trim() ? `: ${error.trim()}` : ''}`;
   }
 }
+
+/** How someone gets a repository: a git clone, or a Plastic workspace of a Plastic project's (its identity, "plastic:<rep>"). */
+const getIt = (remote: string): string => {
+  const rep = repOfIdentity(remote);
+  return rep ? `make a Plastic workspace of ${rep}` : `clone ${remote || 'it'}`;
+};
 
 /** A branch or ref name that's safe to hand to git (never an option, no traversal). */
 export const safeRef = (name: string): boolean => /^(?!-)[\w][\w./-]{0,199}$/.test(name) && !name.includes('..') && !name.includes('//') && !name.endsWith('/') && !name.endsWith('.lock');
@@ -457,10 +464,10 @@ export class RemoteWork {
     const ws = ctl?.manager.find(wsId);
     const to = this.name(peerId);
     if (!ctl || !ws || ws.kind !== 'worktree' || !ws.branch) {
-      this.deps.toast('Only worktrees can be handed off', 'warn');
+      this.deps.toast(ws?.plasticTask?.pendingMode ? 'This task’s work isn’t checked in, so Plastic has nothing to send: check it in first' : 'Only worktrees can be handed off', 'warn');
       return false;
     }
-    const why = this.cannotHandOff(peerId);
+    const why = this.cannotHandOff(peerId) ?? (ws.plasticTask && !shareableBranch(ws.branch) ? branchWithSpace(ws.branch) : undefined);
     if (why) {
       this.deps.toast(why, 'warn');
       return false;
@@ -483,15 +490,16 @@ export class RemoteWork {
     ctl.open(wsId);
     const note = await this.writeNote(ws, to, 'takeover');
     try {
-      await ctl.manager.commitAll(wsId, `WIP: hand off to ${to}`);
+      // A Plastic task's work in progress is checked in to its branch: they take it from the server, no bundle.
+      await ctl.manager.commitAll(wsId, ws.plasticTask ? `Work in progress: hand off to ${to}` : `WIP: hand off to ${to}`);
     } catch (err) {
       // A hook or signing setup refused: hand over what's committed, and say so.
-      this.deps.toast(`Couldn't commit the uncommitted changes (${err instanceof Error ? err.message.split('\n')[0] : String(err)}). Only committed work goes to ${to}`, 'warn');
+      this.deps.toast(`Couldn't ${ws.plasticTask ? 'check in the changes' : 'commit the uncommitted changes'} (${err instanceof Error ? err.message.split('\n')[0] : String(err)}). Only ${ws.plasticTask ? 'checked-in' : 'committed'} work goes to ${to}`, 'warn');
     }
     const fresh = ctl.manager.find(wsId) ?? ws;
     const hid = randomUUID();
     let bundle: { share: string; path: string; size: number } | undefined;
-    if ((fresh.status?.ahead ?? 0) > 0 || (await this.hasCommits(fresh))) {
+    if (!fresh.plasticTask && ((fresh.status?.ahead ?? 0) > 0 || (await this.hasCommits(fresh)))) {
       try {
         bundle = await this.makeBundle(fresh, hid, peerId);
       } catch (err) {
@@ -505,7 +513,7 @@ export class RemoteWork {
       .map((l) => (l.type === 'chat' ? { from: l.name, text: l.text.slice(0, 8000), ts: l.ts, byAgent: l.byAgent } : { from: l.type === 'agent' ? agentLabel(l.agent, l.ownerName, false) : '', text: l.type === 'agent' ? l.text.slice(0, 8000) : '', ts: l.ts, byAgent: true }));
     this.handoffs.set(hid, { wsId, to: peerId, project: project?.name ?? '', remote, share: bundle?.share });
     const sent = this.deps.send(
-      { kind: 'ws_handoff', hid, ws: { name: wsWireName(ws.name), project: project?.name ?? '', branch: ws.branch, base: ws.base ?? project?.base ?? 'origin/main' }, remote, note: note.slice(0, MAX_NOTE_CHARS), history, ...(bundle ? { bundle } : {}) },
+      { kind: 'ws_handoff', hid, ws: { name: wsWireName(ws.name), project: project?.name ?? '', branch: ws.branch, base: ws.base ?? project?.base ?? 'origin/main', ...(ws.plasticTask ? { baseCs: ws.plasticTask.baseCs } : {}) }, remote, note: note.slice(0, MAX_NOTE_CHARS), history, ...(bundle ? { bundle } : {}) },
       { to: peerId },
     );
     if (!sent) {
@@ -556,8 +564,8 @@ export class RemoteWork {
   async canHandOff(wsId: string, peerId: string): Promise<{ ok: boolean; why?: string }> {
     const ctl = this.deps.controller;
     const ws = ctl?.manager.find(wsId);
-    if (!ctl || !ws || ws.kind !== 'worktree' || !ws.branch) return { ok: false, why: 'Only worktrees can be handed off' };
-    const why = this.cannotHandOff(peerId);
+    if (!ctl || !ws || ws.kind !== 'worktree' || !ws.branch) return { ok: false, why: ws?.plasticTask?.pendingMode ? 'This task’s work isn’t checked in, so Plastic has nothing to send: check it in first' : 'Only worktrees can be handed off' };
+    const why = this.cannotHandOff(peerId) ?? (ws.plasticTask && !shareableBranch(ws.branch) ? branchWithSpace(ws.branch) : undefined);
     if (why) return { ok: false, why };
     const remote = await ctl.manager.remoteOf(ws.projectId);
     if (!remote) return { ok: false, why: NO_REMOTE };
@@ -636,13 +644,17 @@ export class RemoteWork {
     const ctl = this.deps.controller;
     const who = this.name(from);
     if (!ctl || this.state.prefs.friendWorktrees === 'off') return void reply(false, 'off', 'they turned off work from friends');
-    if (!safeRef(body.ws.branch) || !safeRef(body.ws.base) || !/^[\w-]{1,64}$/.test(body.hid)) return void reply(false, 'bad_branch', 'that branch name is not allowed');
+    // A Plastic project's branch ("/main/beluga-x"): no git touches it, it only goes to cm.
+    const plastic = repOfIdentity(body.remote) !== undefined;
+    const okRef = plastic ? shareableBranch : safeRef;
+    if (!okRef(body.ws.branch) || !okRef(body.ws.base) || !/^[\w-]{1,64}$/.test(body.hid)) return void reply(false, 'bad_branch', 'that branch name is not allowed');
     // Without the repository there's nothing to approve: say so, to you and to them, before asking.
     const project = await ctl.manager.projectForRemote(body.remote);
     if (!project) {
       const what = clean(body.ws.project) || 'that repository';
-      this.deps.notify({ kind: 'people', title: `${who} wanted to hand you ${clean(body.ws.name)}`, body: `You don't have ${what} here. Clone ${clean(body.remote)} and add it to Beluga, then ask ${who} to hand it off again` });
-      this.deps.toast(`${who} wanted to hand you ${clean(body.ws.name)}, but you don't have ${what} here. Clone ${clean(body.remote)}, then ask them again`, 'warn');
+      const howTo = getIt(clean(body.remote));
+      this.deps.notify({ kind: 'people', title: `${who} wanted to hand you ${clean(body.ws.name)}`, body: `You don't have ${what} here. ${howTo[0]!.toUpperCase()}${howTo.slice(1)} and add it to Beluga, then ask ${who} to hand it off again` });
+      this.deps.toast(`${who} wanted to hand you ${clean(body.ws.name)}, but you don't have ${what} here. ${howTo[0]!.toUpperCase()}${howTo.slice(1)}, then ask them again`, 'warn');
       return void reply(false, 'no_repo', `${this.state.self?.name ?? 'they'} don't have that repository cloned`);
     }
     const note = clean(body.note);
@@ -654,8 +666,9 @@ export class RemoteWork {
     if (!ok) return void reply(false, 'declined', 'declined');
     let branch: string | undefined;
     try {
-      branch = await ctl.manager.freeBranchName(project.root, body.ws.name);
-      if (body.bundle) {
+      // A Plastic task's branch is on the server, nothing to fetch: the folder made here takes it over (theirs is archived once they hear back).
+      branch = plastic ? body.ws.branch : await ctl.manager.freeBranchName(project.root, body.ws.name);
+      if (!plastic && body.bundle) {
         const bytes = await fetchBytes({ owner: from, share: body.bundle.share, path: body.bundle.path }, this.deps.request, MAX_DOWNLOAD_BYTES);
         const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'beluga-handoff-'));
         const tmp = path.join(tmpDir, 'branch.bundle');
@@ -665,12 +678,12 @@ export class RemoteWork {
         } finally {
           await fs.rm(tmpDir, { recursive: true, force: true });
         }
-      } else {
+      } else if (!plastic) {
         await git(project.root, ['branch', '--no-track', branch, body.ws.base]);
       }
       // Their branch is their code: your .env files and the setup script only come in if you fully trust them.
       const full = trustOf(this.state, from) === 'full';
-      const ws = await ctl.manager.createWorktreeOn(project.id, body.ws.name, branch, { handedFrom: who }, { copyEnv: full });
+      const ws = await ctl.manager.createWorktreeOn(project.id, body.ws.name, branch, { handedFrom: who }, { copyEnv: full, ...(body.ws.baseCs !== undefined ? { baseCs: body.ws.baseCs } : {}) });
       const channel = `ws:${ws.id}`;
       const now = Date.now();
       const items: LogItem[] = [
@@ -692,8 +705,8 @@ export class RemoteWork {
       this.deps.notify({ kind: 'people', title: `You took over ${ws.name} from ${who}`, body: `${this.yours(true)} is picking it up`, channel });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      // Don't leave a half-made branch behind.
-      if (branch && !ctl.manager.list.some((p) => p.workspaces.some((w) => w.branch === branch))) await git(project.root, ['branch', '-D', branch]).catch(() => undefined);
+      // Don't leave a half-made branch behind (a Plastic one is theirs: never touched).
+      if (branch && !plastic && !ctl.manager.list.some((p) => p.workspaces.some((w) => w.branch === branch))) await git(project.root, ['branch', '-D', branch]).catch(() => undefined);
       this.deps.toast(`Couldn't take over ${clean(body.ws.name)}: ${message}`, 'error');
       reply(false, 'failed', message.slice(0, 400));
     }
@@ -712,9 +725,17 @@ export class RemoteWork {
       if (offer.share) this.deps.shares.remove(offer.share);
       return;
     }
-    this.deps.controller?.manager.markHandedOff(offer.wsId, who);
-    void this.deps.controller?.refresh();
-    this.deps.store.dispatch({ type: 'system', text: `${who} took this over. Their agent continues on their computer; it's in Projects so you can follow along. Archive this one when you like.`, channel });
+    const ctl = this.deps.controller;
+    ctl?.manager.markHandedOff(offer.wsId, who);
+    // A Plastic task: its branch is theirs now, and only one folder may check in there (cm refuses a folder that's behind).
+    if (ctl?.manager.find(offer.wsId)?.plasticTask) {
+      // When it can't go (something changed since the check-in), the archive says why and it stays.
+      void ctl.archive(offer.wsId, false, { quiet: true });
+      this.deps.store.dispatch({ type: 'system', text: `${who} took this over on its Plastic branch. Their agent continues on their computer, so this folder is archived here; it's in Projects so you can follow along.`, channel });
+    } else {
+      void ctl?.refresh();
+      this.deps.store.dispatch({ type: 'system', text: `${who} took this over. Their agent continues on their computer; it's in Projects so you can follow along. Archive this one when you like.`, channel });
+    }
     this.deps.notify({ kind: 'people', title: `${who} took over the workspace`, body: 'Follow along in Projects', channel });
   }
 }

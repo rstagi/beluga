@@ -7,6 +7,7 @@ import { type GroupReact, parseGroupReact } from './reactions.js';
 import { bodyOf, signEntry } from './entry.js';
 import { GroupLog } from './log.js';
 import { type GroupModel, MAX_MEMBERS, buildModel, chainKey } from './model.js';
+import type { OwnChains } from './own-chains.js';
 import { Ratchets, decrypt, encrypt, keyAad, messageAad, newChainId, newChainKey } from './sender-keys.js';
 
 /** The longest message text. */
@@ -41,9 +42,11 @@ export class GroupEngine {
   /** Next message number per chain of yours (counts sends not yet folded into the model). */
   private readonly nextN = new Map<string, number>();
 
+  /** `chains`: which of your chains this computer made (BLG-1483); none: every chain of yours is this one's (tests, one computer). */
   constructor(
     private readonly keys: MeshKeys,
     readonly log: GroupLog,
+    private readonly chains?: OwnChains,
   ) {
     // Only an admin's add (as the log stands right then) makes someone's entries checkable.
     log.canIntroduce = (e) => buildModel(log.ordered())?.members.get(e.author)?.admin === true;
@@ -54,7 +57,7 @@ export class GroupEngine {
   }
 
   /** Start a new group with you as its admin. */
-  static create(keys: MeshKeys, groupName: string, myName: string, logFile?: (groupId: string) => string): GroupEngine {
+  static create(keys: MeshKeys, groupName: string, myName: string, logFile?: (groupId: string) => string, chains?: OwnChains): GroupEngine {
     const genesis = signEntry(keys.identity, {
       group: '',
       author: keys.identity.peerId,
@@ -65,7 +68,7 @@ export class GroupEngine {
       body: { name: groupName, creator: { card: keys.card, name: myName }, nonce: randomBytes(12).toString('hex') },
     });
     const groupId = genesis.id.slice(0, 32);
-    const engine = new GroupEngine(keys, new GroupLog(groupId, logFile?.(groupId)));
+    const engine = new GroupEngine(keys, new GroupLog(groupId, logFile?.(groupId)), chains);
     engine.ingest([genesis]);
     return engine;
   }
@@ -227,11 +230,19 @@ export class GroupEngine {
     return out;
   }
 
-  /** Your chain for the group as it is now (made after the last change to who's in it). */
+  /** Your chains in this group (every computer of yours), by id: for taking in the ones made before chains.json. */
+  myChainIds(): string[] {
+    return [...(this.model?.chains.values() ?? [])].filter((c) => c.author === this.me).map((c) => c.body.chain);
+  }
+
+  /**
+   * This computer's chain for the group as it is now (made after the last change to who's in it).
+   * Another computer of yours sends on its own (BLG-1483): never on one this computer didn't make.
+   */
   private myChain(): string | undefined {
     const model = this.model;
     if (!model) return undefined;
-    const mine = [...model.chains.values()].filter((c) => c.author === this.me && c.basis === model.basis);
+    const mine = [...model.chains.values()].filter((c) => c.author === this.me && c.basis === model.basis && (!this.chains || this.chains.has(this.id, c.body.chain)));
     const chain = mine.at(-1)?.body.chain;
     if (chain && !this.nextN.has(chain)) {
       const used = model.messages.filter((m) => m.author === this.me && bodyOf(m, 'message').chain === chain).map((m) => bodyOf(m, 'message').n);
@@ -255,6 +266,7 @@ export class GroupEngine {
       }),
     );
     const entry = this.write('sender_key', { chain, basis: model.basis, keys });
+    this.chains?.add(this.id, chain);
     this.chainKeys.set(chainKey(this.me, chain), key);
     this.nextN.set(chain, 0);
     return { chain, entry };

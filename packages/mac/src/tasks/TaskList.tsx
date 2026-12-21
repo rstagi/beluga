@@ -21,7 +21,7 @@ import { WaitingMark, WorkingMark } from '../team/Team.js';
  * ↑↓ move, Return opens, right-click for everything else.
  */
 /** `projectId`: the board shown; `repo`: the one repo you're looking at on a board of several (new tasks run there). */
-export function TaskList({ issues, stages, pipeline, projectId, repo, emptyGroups, archived = false }: { issues: readonly Issue[]; stages: readonly Stage[]; pipeline: readonly Stage[]; projectId?: string; repo?: string; emptyGroups: boolean; archived?: boolean }) {
+export function TaskList({ issues, entering, leaving, stages, pipeline, projectId, repo, emptyGroups, archived = false }: { issues: readonly Issue[]; /** A filter just changed: the tasks it brings and the ones it hides (filter-motion.ts). */ entering?: ReadonlySet<string>; leaving?: ReadonlySet<string>; stages: readonly Stage[]; pipeline: readonly Stage[]; projectId?: string; repo?: string; emptyGroups: boolean; archived?: boolean }) {
   const prefs = useTasksPrefs();
   const { open } = useTaskActions();
   const [cursor, setCursor] = useState<string>();
@@ -54,14 +54,20 @@ export function TaskList({ issues, stages, pipeline, projectId, repo, emptyGroup
 
   // Sub-tasks just opened out pop in one after another, top to bottom; tucked back, bottom to top.
   let pop = 0;
+  // A filter changed: rows fold open or away, one after another down the list.
+  let turn = 0;
   const outs = tuckOrder(useTucking(), visible);
   return (
     <div ref={list} className={t.list} role="grid" aria-label="Tasks" tabIndex={0} onKeyDown={onKeyDown}>
       {groups.map((g) => {
         const folded = prefs.folded.includes(g.status);
+        // A group all its tasks come into or leave folds with them (where empty groups don't stay).
+        const all = (ids?: ReadonlySet<string>): boolean => !emptyGroups && g.items.length > 0 && g.items.every((i) => ids?.has(i.id));
+        const head = all(leaving) ? t.filterOut : all(entering) ? t.filterIn : undefined;
+        const headTurn = turn;
         return (
-          <section key={g.status} className={t.group} aria-label={g.stage.name}>
-            <header className={t.groupHead}>
+          <section key={g.status} className={cx(t.group, head && (head === t.filterOut ? t.filterGroupOut : t.filterGroupIn))} style={head ? ({ '--turn': headTurn } as CSSProperties) : undefined} aria-label={g.stage.name}>
+            <header className={cx(t.groupHead, head)} style={head ? ({ '--turn': headTurn } as CSSProperties) : undefined}>
               <button type="button" className={t.groupToggle} onClick={() => fold(g.status)} aria-expanded={!folded}>
                 <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={11} />
                 <StatusIcon status={g.stage.status} />
@@ -71,7 +77,7 @@ export function TaskList({ issues, stages, pipeline, projectId, repo, emptyGroup
               {g.stage.status === 'done' && !archived ? <ArchiveDoneButton projectId={projectId} /> : null}
               {archived ? null : <IconButton size="small" icon="plus" label={`New Task in ${g.stage.name}`} onClick={() => openSheet({ kind: 'new_task', status: g.stage.status, ...(g.stage.id !== g.stage.status ? { stage: g.stage.id } : {}), ...(projectId ? { boardId: projectId } : {}), ...(repo ? { projectId: repo } : {}) })} />}
             </header>
-            {folded ? null : g.items.map((issue) => <Row key={issue.id} issue={issue} {...(revealing(issue.parent) ? { pop: pop++ } : {})} {...(outs?.has(issue.id) ? { out: outs.get(issue.id)! } : {})} cursor={cursor === issue.id} onCursor={() => setCursor(issue.id)} />)}
+            {folded ? null : g.items.map((issue) => <Row key={issue.id} issue={issue} {...(revealing(issue.parent) ? { pop: pop++ } : {})} {...(outs?.has(issue.id) ? { out: outs.get(issue.id)! } : {})} {...(leaving?.has(issue.id) ? { going: turn++ } : entering?.has(issue.id) ? { coming: turn++ } : {})} cursor={cursor === issue.id} onCursor={() => setCursor(issue.id)} />)}
             {!folded && !g.items.length ? <div className={t.groupEmpty}>Nothing here</div> : null}
           </section>
         );
@@ -80,7 +86,7 @@ export function TaskList({ issues, stages, pipeline, projectId, repo, emptyGroup
   );
 }
 
-const Row = memo(function Row({ issue, pop, out, cursor, onCursor }: { issue: Issue; pop?: number; out?: number; cursor: boolean; onCursor: () => void }) {
+const Row = memo(function Row({ issue, pop, out, coming, going, cursor, onCursor }: { issue: Issue; pop?: number; out?: number; /** Its turn folding open or away as a filter changes. */ coming?: number; going?: number; cursor: boolean; onCursor: () => void }) {
   const selfId = useSelfId();
   const solo = useSolo(issue.projectId);
   const { api, act, open } = useTaskActions();
@@ -95,8 +101,8 @@ const Row = memo(function Row({ issue, pop, out, cursor, onCursor }: { issue: Is
         tabIndex={-1}
         data-issue={issue.id}
         {...taskDropProps(issue)}
-        className={cx(t.row, cursor && t.rowCursor, out !== undefined ? t.tuckOut : pop !== undefined && t.pop)}
-        style={(out ?? pop) !== undefined ? ({ '--pop': out ?? pop } as CSSProperties) : undefined}
+        className={cx(t.row, cursor && t.rowCursor, out !== undefined ? t.tuckOut : going !== undefined ? t.filterOut : pop !== undefined ? t.pop : coming !== undefined && t.filterIn)}
+        style={(out ?? pop) !== undefined ? ({ '--pop': out ?? pop } as CSSProperties) : (going ?? coming) !== undefined ? ({ '--turn': going ?? coming } as CSSProperties) : undefined}
         onClick={() => open(issue)}
         onMouseDown={onCursor}
         aria-label={`${issue.key} ${issue.title}, ${stage}${issue.private ? ', private' : ''}`}

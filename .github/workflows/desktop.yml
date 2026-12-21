@@ -47,6 +47,8 @@ jobs:
           mkdir -p dist src-tauri/binaries src-tauri/resources/daemon
           echo '<!doctype html>' > dist/index.html
           touch src-tauri/resources/daemon/.keep
+          # Windows ships the daemon as one archive (tauri.windows.conf.json).
+          touch src-tauri/resources/daemon.tar
           ext=""; [ "$RUNNER_OS" = Windows ] && ext=".exe"
           name=node; [ "$RUNNER_OS" = Linux ] && name=beluga-node
           cp "$(which node)" "src-tauri/binaries/$name-${{ matrix.triple }}$ext"

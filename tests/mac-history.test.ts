@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { layoutGraph } from '../packages/mac/src/views/history/graph.js';
-import { authorColor, branchChoices, commitPage, initials, pillsOf } from '../packages/mac/src/views/history/history-model.js';
+import { authorColor, branchChoices, commitPage, initials, pillsOf, unpushedLine } from '../packages/mac/src/views/history/history-model.js';
 import { defaultLineOf, mainLineOf } from '../packages/mac/src/views/project/home-model.js';
 import type { ProjectSync } from '../src/workspaces/types.js';
 
@@ -115,5 +115,15 @@ describe('the project home’s line about the default branch', () => {
     expect(defaultLineOf(sync({ upstream: undefined }))).toMatchObject({ label: 'Not tracking a remote branch', tone: 'muted' });
     expect(defaultLineOf(sync({ current: undefined, onDefault: false })).elsewhere).toBe('The main folder is on a detached HEAD');
     expect(mainLineOf(undefined, sync({ behind: 1 })).canUpdate).toBe(true);
+  });
+});
+
+describe('the not-pushed line', () => {
+  it('goes below the last commit not on the upstream, only when something is ahead and a row follows', () => {
+    const o = { outgoing: true };
+    expect(unpushedLine([o, o, {}, {}])).toBe(2);
+    expect(unpushedLine([{ incoming: true }, o, {}, {}] as never)).toBe(2);
+    expect(unpushedLine([{}, {}])).toBeUndefined();
+    expect(unpushedLine([o, o])).toBeUndefined();
   });
 });

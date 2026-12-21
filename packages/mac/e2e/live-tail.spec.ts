@@ -85,6 +85,8 @@ test('a message steered in mid-turn lands above Claude’s live part, which stay
   await expect(tail).toHaveCount(1);
   await expect(head).toHaveCount(1);
   await expect(head).toContainText('Still working · continues below');
+  // One now row (a step that just finished may still be sliding away).
+  await expect(tail.locator('[data-working]')).toHaveCount(1);
   await expect(tail.locator('[data-working]')).toBeVisible();
   rows = await rowsInOrder(page);
   expect(rows.at(-1)?.part).toBe('tail');
@@ -147,6 +149,8 @@ test('a queued message steered from the tray: its note sits above the live part,
   await queued.getByRole('button', { name: 'Steer' }).click();
   await expect(tray).toBeHidden();
   const tail = page.locator('[data-turn-part="tail"]');
+  // One now row (a step that finished may still be leaving).
+  await expect(tail.locator('[data-working]')).toHaveCount(1);
   await expect(tail.locator('[data-working]')).toBeVisible();
   // Sent, not read yet: said on the message itself (BLG-54), till Claude's next step; then it reads as any message.
   const message = page.locator('[data-index]', { hasText: 'check the tests while you are at it' }).first();

@@ -18,9 +18,13 @@ export type Skew = 'same' | 'older' | 'newer';
 
 export const skewOf = (app: number, computer: number | undefined): Skew => (computer === undefined || computer === app ? 'same' : computer < app ? 'older' : 'newer');
 
-/** The words for a computer on another version, and which side to update. */
-export function skewWords(name: string, version: string | undefined, skew: Skew): { text: string; update: 'computer' | 'app' } | undefined {
+/**
+ * The words for a computer on another version, and which side to update. Your other device with the
+ * app (a peer) updates itself, so it has no Update It here: open Beluga there (BLG-1426).
+ */
+export function skewWords(name: string, version: string | undefined, skew: Skew, peer = false): { text: string; update: 'computer' | 'app' } | undefined {
   const v = version ? ` (${version})` : '';
+  if (skew === 'older' && peer) return { text: `${name} runs an older Beluga${v}: open Beluga there and update it to work there again.`, update: 'computer' };
   if (skew === 'older') return { text: `${name} runs an older Beluga${v}: Update It to work there again.`, update: 'computer' };
   if (skew === 'newer') return { text: `${name} runs a newer Beluga${v} than this app: update this app to work there.`, update: 'app' };
   return undefined;
@@ -73,7 +77,7 @@ export function busyTerminals(procs: readonly Proc[], shells: readonly number[])
 export function psHere(): Promise<Proc[] | undefined> {
   if (process.platform === 'win32') return Promise.resolve(undefined);
   return new Promise((resolve) => {
-    execFile('ps', ['-A', '-o', 'pid=,ppid=,pgid=,tpgid='], { timeout: 5_000 }, (err, out) => resolve(err ? undefined : parsePs(String(out))));
+    execFile('ps', ['-A', '-o', 'pid=,ppid=,pgid=,tpgid='], { windowsHide: true, timeout: 5_000 }, (err, out) => resolve(err ? undefined : parsePs(String(out))));
   });
 }
 

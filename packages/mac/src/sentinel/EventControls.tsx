@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { isoLocal } from '../chat/schedule-model.js';
-import type { BelugaTrigger, GitHubTrigger, OnceTrigger, Sentinel, SentryTrigger, StripeTrigger, Trigger, UptimeTrigger, WebhookAddress, WebhookTrigger } from '@beluga/core/sentinel/model.js';
+import type { BelugaTrigger, GitHubTrigger, OnceTrigger, PlasticTrigger, Sentinel, SentryTrigger, StripeTrigger, Trigger, UptimeTrigger, WebhookAddress, WebhookTrigger } from '@beluga/core/sentinel/model.js';
 import { TextInput } from '../components/FormSheet.js';
 import { Icon } from '../components/Icon.js';
 import { Select } from '../components/Select.js';
@@ -27,7 +27,7 @@ export function EventControls({ item, save }: { item: Sentinel; save: Save }) {
   const repo = useRepo(t.kind === 'github' ? item.projectId : undefined);
   const set = (next: Trigger): void => save({ trigger: next });
   const cards = eventCards(t.kind);
-  const sentence = eventSentence(t, { ...(project ? { project: project.name } : {}), ...(repo ? { repo } : {}) });
+  const sentence = eventSentence(t, { ...(project ? { project: project.name } : {}), ...(repo ? { repo } : {}), ...(project?.plastic?.branch ? { branch: project.plastic.branch } : {}) });
   return (
     <>
       {cards && 'what' in t ? <EventCards cards={cards} value={t.what} label="What starts it" onChange={(what) => set({ ...t, what } as Trigger)} /> : null}
@@ -37,6 +37,7 @@ export function EventControls({ item, save }: { item: Sentinel; save: Save }) {
       {t.kind === 'uptime' ? <UptimeFields t={t} set={set} /> : null}
       {t.kind === 'sentry' ? <SentryFields t={t} set={set} /> : null}
       {t.kind === 'webhook' ? <WebhookFields t={t} item={item} set={set} /> : null}
+      {t.kind === 'plastic' ? <PlasticFields t={t} set={set} branch={project?.plastic?.branch} /> : null}
       {sentence ? <p className={s.eventSentence}>{sentence}</p> : null}
       {trouble ? (
         <p className={s.trouble} role="status" data-testid="sentinel-trouble">
@@ -175,6 +176,30 @@ function GitHubFields({ t, set, repo, hasProject }: { t: GitHubTrigger; set: (t:
       <div className={s.controlRow}>
         <span className={s.controlLabel}>Look</span>
         <Select label="How often GitHub is asked" size="small" value={String(minutes)} options={choices.map((m) => ({ value: String(m), label: m === 1 ? 'Every minute' : `Every ${m} minutes` }))} onChange={(v) => set({ ...t, minutes: Number(v) })} />
+      </div>
+    </>
+  );
+}
+
+/** The branch (empty: the project's own, as cm last said) and how often cm is asked. */
+function PlasticFields({ t, set, branch }: { t: PlasticTrigger; set: (t: Trigger) => void; branch: string | undefined }) {
+  const draft = useDraft(t.branch ?? '', (v) => {
+    const next = v.trim();
+    if (next === (t.branch ?? '')) return;
+    const { branch: _b, ...rest } = t;
+    set(next ? { ...rest, branch: next } : rest);
+  });
+  const minutes = t.minutes ?? 2;
+  const choices = GITHUB_MINUTES.includes(minutes) ? GITHUB_MINUTES : [...GITHUB_MINUTES, minutes].sort((a, b) => a - b);
+  return (
+    <>
+      <div className={s.controlRow}>
+        <span className={s.controlLabel}>Branch</span>
+        <TextInput className={s.shortField} value={draft.text} onChange={draft.change} onBlur={draft.flush} placeholder={branch ?? '/main'} aria-label="Plastic branch" />
+      </div>
+      <div className={s.controlRow}>
+        <span className={s.controlLabel}>Look</span>
+        <Select label="How often Plastic is asked" size="small" value={String(minutes)} options={choices.map((m) => ({ value: String(m), label: m === 1 ? 'Every minute' : `Every ${m} minutes` }))} onChange={(v) => set({ ...t, minutes: Number(v) })} />
       </div>
     </>
   );

@@ -63,7 +63,7 @@ export function setupWords(p: Project): string {
 /** `git clone` into `dest`, its progress shown on this terminal. */
 export function gitClone(url: string, dest: string, io: Io): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn('git', ['clone', '--', url, dest], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('git', ['clone', '--', url, dest], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const relay = (d: Buffer): void => io.err(d.toString());
     child.stdout.on('data', relay);
     child.stderr.on('data', relay);

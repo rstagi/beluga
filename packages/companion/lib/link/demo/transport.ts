@@ -27,6 +27,7 @@ import { demoRows } from './render-demo';
 import type { ViewQuery } from '../../render';
 import { DEMO_IMAGES } from './images.generated';
 import { DemoShell, demoAttach, demoFind, demoFolder, demoRead } from './worktree';
+import { demoFactoryNeeds, demoPhoneFactory } from './factory';
 import { makeSentinels, runOf, sentinelNeeds, sentinelOf, sentinelPage, sentinelsView } from './sentinel';
 import { dashboardSentinels, dashboardView, widgetsView } from './dashboard';
 import { questionSteps } from '../../../../../src/companion/question-steps';
@@ -220,7 +221,16 @@ export class DemoTransport implements Transport {
     const w = this.world;
     if (topic === 'home') return this.home();
     // Your Mac isn't a project: Home and the Ask sheet have it (1.5).
-    if (topic === 'work') return { projects: w.projects.map((p) => ({ id: p.id, name: p.name, conversations: p.convs.map((t) => ({ ...this.summary(w.convs.get(t)!), ...this.triageOf(w.convs.get(t)!) })), ...(w.icons[p.id] ? { icon: w.icons[p.id]!.sum } : {}) })), categories: true };
+    if (topic === 'work') {
+      const row = (t: string): ConvSummary => ({ ...this.summary(w.convs.get(t)!), ...this.triageOf(w.convs.get(t)!), ...(w.worksIn[t] ? { worksIn: [...w.worksIn[t]!] } : {}) });
+      // A chat's worktree in its project (1.76): the chat's row under the worktree's name, opening the chat.
+      const worktrees = (id: string): ConvSummary[] =>
+        w.worktreeRows.filter((r) => r.projectId === id).map((r) => {
+          const { worksIn: _w, ...of } = row(r.of);
+          return { ...of, title: r.title, project: w.projects.find((p) => p.id === id)?.name ?? id, projectId: id, worktreeOf: of.title };
+        });
+      return { projects: w.projects.map((p) => ({ id: p.id, name: p.name, conversations: [...p.convs.map(row), ...worktrees(p.id)], ...(w.icons[p.id] ? { icon: w.icons[p.id]!.sum } : {}) })), categories: true, factories: [demoPhoneFactory(Date.now())] };
+    }
     if (topic === 'tasks') return this.tasks();
     if (topic.startsWith('task:')) return w.tasks.find((t) => t.topic === topic);
     if (topic === 'sentinels') return sentinelsView(this.sentinels);
@@ -430,6 +440,16 @@ export class DemoTransport implements Transport {
       case 'triage.unsettle':
         w.triage.delete(`conv:${str(0)}`);
         this.touch('work');
+        return ok();
+      // ---- the factory (BLG-1543): its knock and join request answered, your item's Unattended and Take Over
+      case 'factory.knock.answer':
+      case 'factory.requests.approve':
+      case 'factory.requests.decline':
+        this.resolve(item);
+        this.touch('home', 'work');
+        return ok();
+      case 'factory.unattended.set':
+      case 'factory.takeOver':
         return ok();
       // ---- what needs you (the calls views.ts puts on the buttons)
       case 'needs.dismiss':
@@ -648,6 +668,15 @@ export class DemoTransport implements Transport {
           chat.messages =
             method === 'network.clear' ? [] : method === 'network.messages.delete' ? chat.messages.filter((m) => m.id !== str(1)) : chat.messages.map((m) => (m.id === str(1) ? { ...m, text: str(2), edited: Date.now() } : m));
           this.touch(topic, 'chats');
+        }
+        return ok();
+      }
+      // BLG-1422: a task-run notice's row leaves the chat; nothing else changes.
+      case 'session.dismissTaskRun': {
+        const c = w.convs.get(`conv:${str(0)}` as Topic);
+        if (c) {
+          c.turns = c.turns.filter((t) => !(t.id === str(1) && t.taskRun));
+          this.touch(`conv:${str(0)}` as Topic);
         }
         return ok();
       }
@@ -1129,7 +1158,8 @@ export class DemoTransport implements Transport {
 
   private seedSentinels() {
     const d = makeSentinels();
-    this.world.needs = [...this.world.needs, ...sentinelNeeds(d)];
+    // build-box, the team's factory (BLG-1543): a knock and a join request wait on you there.
+    this.world.needs = [...this.world.needs, ...sentinelNeeds(d), ...demoFactoryNeeds(Date.now())];
     return d;
   }
 

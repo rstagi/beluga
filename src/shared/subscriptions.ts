@@ -26,6 +26,8 @@ export const SUBSCRIPTION_SIGN_IN = 'Sign in to this subscription in Settings â€
 export const SUBSCRIPTION_NAME_MAX = 40;
 /** At most this many more than the first, per provider. */
 export const SUBSCRIPTIONS_MAX = 10;
+/** At most this many kept per provider: a factory holds two per member (factory/sign-ins.ts). */
+export const SUBSCRIPTIONS_KEPT_MAX = 64;
 
 /** An added one's id: also its folder's name. */
 const ADDED_ID = /^sub-[0-9a-f]{8}$/;
@@ -38,7 +40,7 @@ const AddedSubscription = z.object({ id: z.string().regex(ADDED_ID), name: Subsc
 const ProviderSubscriptions = z.object({
   /** The first one's name, when you gave it one. */
   mainName: SubscriptionName.optional().catch(undefined),
-  extra: z.preprocess((list) => (Array.isArray(list) ? list.filter((s) => AddedSubscription.safeParse(s).success).slice(0, SUBSCRIPTIONS_MAX) : []), z.array(AddedSubscription)),
+  extra: z.preprocess((list) => (Array.isArray(list) ? list.filter((s) => AddedSubscription.safeParse(s).success).slice(0, SUBSCRIPTIONS_KEPT_MAX) : []), z.array(AddedSubscription)),
   /** Which one new conversations use; unset: the first. */
   default: SubscriptionId.optional().catch(undefined),
   /** What a project's conversations use instead, by the project's id; not there: the default. */

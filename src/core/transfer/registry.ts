@@ -6,6 +6,7 @@ import type { Store, Transfer, TransferAsk } from '../store.js';
 import { type DiskCheck, checkDisk, freeBytes } from './disk.js';
 import { type Journal, type Partial, PartialFiles, type Source, newTransferId } from './partial.js';
 import { type FetchPiece, FatalTransferError, TransferCancelled, pull } from './pull.js';
+import { THIS_COMPUTER } from '../../shared/assistant.js';
 
 /**
  * Every big file coming or going (BLG-1294), whichever path it takes (get_file, get_peer_file,
@@ -154,7 +155,7 @@ export class TransferRegistry {
       return {
         ok: false,
         reason: 'disk',
-        message: `${a.files && a.files > 1 ? 'These files don’t' : `${a.name} doesn’t`} fit on this Mac: ${disk.message}`,
+        message: `${a.files && a.files > 1 ? 'These files don’t' : `${a.name} doesn’t`} fit on ${THIS_COMPUTER}: ${disk.message}`,
         disk,
       };
     const quiet = QUIET_BYTES[a.path];

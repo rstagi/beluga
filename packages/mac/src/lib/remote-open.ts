@@ -1,6 +1,7 @@
 import type { SocketClient } from '@beluga/ipc/socket-client.js';
-import { remoteEditorUrl, revealThere, revealThereLabel } from '@beluga/machines/open.js';
+import { POSTED_COPY_BYTES, remoteEditorUrl, revealThere, revealThereLabel } from '@beluga/machines/open.js';
 import { joinPath } from '@beluga/shared/os-path.js';
+import type { SshAccess, SshStatus } from '@beluga/machines/ssh-access.js';
 import { useMachine } from './beluga.js';
 import { revealLabel } from './os-words.js';
 import { currentMachines } from '../machines/use-machines.js';
@@ -8,8 +9,9 @@ import { currentMachines } from '../machines/use-machines.js';
 /**
  * Open in Finder and editors on a computer's page (BLG-794, src/machines/open.ts): what names a
  * path there does the right thing here. Open in Editor opens it in VS Code or Cursor over
- * Remote-SSH when the computer was added over SSH; Show in Finder downloads a single file to this
- * Mac (and shows it in Finder) or copies a folder's path. On this Mac's own pages, nothing changes.
+ * Remote-SSH when the computer was added over SSH, or through its <name>.beluga host (BLG-1531); a single file is copied to this Mac when you use
+ * it (BLG-1417, machines/copies.ts), and Show in Finder and Open act on that copy; a folder's path
+ * is copied. On this Mac's own pages, nothing changes.
  */
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -28,7 +30,22 @@ async function where(client: SocketClient): Promise<There | undefined> {
   if (!on) return undefined;
   const { currentMachines } = await import('../machines/use-machines.js');
   const view = currentMachines().find((m) => m.id === on.id);
-  return { ...on, name: view?.name ?? 'your computer', ...(view?.ssh ? { sshHost: view.ssh } : {}) };
+  const sshHost = view?.ssh ?? (await belugaHost(on.home, on.id));
+  return { ...on, name: view?.name ?? 'your computer', ...(sshHost ? { sshHost } : {}) };
+}
+
+/**
+ * Any computer of yours over Beluga's own ssh (BLG-1531): its <name>.beluga Host, once your ssh
+ * config includes Beluga's hosts (Remote-SSH reads ~/.ssh/config). Set up for it on first use.
+ */
+async function belugaHost(home: SocketClient, id: string): Promise<string | undefined> {
+  try {
+    const status = (await home.call('machines.ssh.status')) as SshStatus;
+    if (!status.included) return undefined;
+    return status.hosts[id] ?? ((await home.call('machines.ssh.setUp', id)) as SshAccess).host;
+  } catch {
+    return undefined;
+  }
 }
 
 const say = (client: SocketClient, text: string, level: 'info' | 'success' | 'warn' | 'error' = 'info'): void => client.store.dispatch({ type: 'toast', text, level });
@@ -49,17 +66,16 @@ export async function openThere(client: SocketClient, path: string, how: 'reveal
         return true;
       }
     }
-    const [info] = await client.api.local.statFiles([path]);
-    if (!info || info.kind === 'missing') {
+    // Offline, it can't say: a file's copy kept here still opens (or the copy says why not).
+    const info = await client.api.local.statFiles([path]).then(([i]) => i, () => undefined);
+    if (info?.kind === 'missing') {
       say(on.home, `Can’t find ${path} on ${on.name}`, 'warn');
       return true;
     }
-    if (revealThere(info.kind) === 'download') {
-      say(on.home, `Downloading ${info.name} from ${on.name}…`);
-      const saved = await on.home.call('machines.download.fetch', on.id, path);
-      say(on.home, `Downloaded ${info.name} to ${saved}`, 'success');
-      const { revealInFinder } = await import('./files.js');
-      await revealInFinder(on.home, saved);
+    if (!info || revealThere(info.kind) === 'download') {
+      const copy = await copyOn(on, path);
+      const { revealInFinder, openWithDefaultApp } = await import('./files.js');
+      await (how === 'open' ? openWithDefaultApp(on.home, copy) : revealInFinder(on.home, copy));
       return true;
     }
     const { copyText } = await import('./copy.js');
@@ -69,6 +85,49 @@ export async function openThere(client: SocketClient, path: string, how: 'reveal
     say(on.home, `Couldn’t open it from ${on.name}: ${errorText(err)}`, 'error');
   }
   return true;
+}
+
+/** A file of computer `on`, copied to this Mac (or the copy kept here) → where the copy is. */
+async function copyOn(on: There, path: string, maxBytes?: number): Promise<string> {
+  const copy = await on.home.call('machines.download.copy', on.id, path, ...(maxBytes ? [{ maxBytes }] : []));
+  return copy.path;
+}
+
+/**
+ * A file named on the computer `client` is a screen of, as a file on this Mac: copied here when it
+ * isn't kept or changed there (BLG-1417). → its path here; undefined on this Mac's own screen (the
+ * path is already here). Fails with words when it can't (offline with nothing kept, a secret).
+ */
+export async function localCopy(client: SocketClient, path: string): Promise<string | undefined> {
+  const on = await where(client);
+  return on ? copyOn(on, path) : undefined;
+}
+
+/**
+ * A file a chat on a computer names, copied here as you open it (small ones only, BLG-1424: never
+ * ahead), so Show in Finder and Copy Path are at once and it stays when the computer is offline.
+ * Quiet: nothing is said when it can't.
+ */
+export function copyPosted(client: SocketClient, path: string): void {
+  void where(client)
+    .then((on) => on && copyOn(on, path, POSTED_COPY_BYTES))
+    .catch(() => undefined);
+}
+
+/** Copy Path for a file on the computer `client` is a screen of: the path of its copy here, or why there's none. */
+export async function copyPathThere(client: SocketClient, path: string): Promise<void> {
+  const on = await where(client);
+  const { copyText } = await import('./copy.js');
+  if (!on) {
+    await copyText(path);
+    return say(client, 'Copied the path', 'success');
+  }
+  try {
+    await copyText(await copyOn(on, path));
+    say(on.home, 'Copied the path of its copy on this computer', 'success');
+  } catch (err) {
+    say(on.home, errorText(err), 'warn');
+  }
 }
 
 const worktreeOf = (client: SocketClient, wsId: string) =>
@@ -121,9 +180,9 @@ export function useOpenFolderLabel(open: string, copy: string): string {
   return currentMachines().find((m) => m.id === machine)?.ssh ? `${open} in Your Editor` : copy;
 }
 
-/** The same for a single file: on a computer's page, Download (it comes to this Mac). */
+/** The same for a single file: as on this Mac (on a computer's page, its copy here shows, BLG-1417). */
 export function useRevealFileLabel(what?: string): string {
-  return useMachine() ? (what ? `Download ${what}` : revealThereLabel('file')) : revealLabel(what);
+  return revealLabel(what);
 }
 
 /** An editor's own link (vscode://, cursor://): the system hands it to the editor. */

@@ -3,6 +3,7 @@ import { type PreviewRef, parsePreviewRef, previewTitle } from '@beluga/shared/p
 import { findWorkspace } from '@beluga/shared/preview/where.js';
 import { webServed } from '../../lib/boot.js';
 import { useApp, useBeluga } from '../../lib/beluga.js';
+import { thisComputer } from '../../lib/os-words.js';
 import { Icon } from '../Icon.js';
 import { Button, cx } from '../ui.js';
 import s from './preview.module.css';
@@ -53,7 +54,7 @@ export function PreviewNotice({ code, local }: { code: string; local: boolean })
   const title = previewTitle(ref);
   if (!local) return <Notice icon="lock" title={`A preview of ${title}`} detail="Previews run only for your own agent’s answers, on your own computer." />;
   if (webServed()) return <Notice title={`A preview of ${title}`} detail="Live previews show in the Beluga app on the computer that runs them." />;
-  if (lost) return <Notice title={`A preview of ${title}`} detail={`It’s of ${lost}, which isn’t a worktree on this Mac (any more).`} />;
+  if (lost) return <Notice title={`A preview of ${title}`} detail={`It’s of ${lost}, which isn’t a worktree on ${thisComputer()} (any more).`} />;
   if (!wsId) return <Notice title={`A preview of ${title}`} detail="It shows in its worktree’s conversation." />;
   if (!on) return <Notice title={`A preview of ${title}`} detail="Live previews are an experimental feature, off until you turn them on." action={{ label: 'Turn On…', run: () => ui.patch({ settings: 'experimental' }) }} />;
   return null;

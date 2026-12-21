@@ -84,6 +84,8 @@ describe('a teamed project’s env, in step', () => {
     expect(t.k.store.getState().team.envShares).toHaveLength(1);
     await t.env(t.k).use(second.id);
     await settle(() => (readFileSync(path.join(t.kayRoot, '.env'), 'utf8') === 'KEY=three\n' ? true : undefined));
+    // The used share leaves the list a moment after its file is written (later still on a busy machine).
+    await settle(() => (t.k.store.getState().team.envShares ?? []).length === 0 || undefined);
 
     // The first share again, as a mailbox would bring it days later: nothing to use, nothing changes.
     const link = t.k.team.linksOf('pk')[0]!;

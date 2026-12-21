@@ -22,7 +22,7 @@ const HOUR = 3_600_000;
 
 function run(cwd: string, who: Person, hoursAgo: number, args: readonly string[]): void {
   const when = new Date(Date.now() - hoursAgo * HOUR).toISOString();
-  execFileSync('git', ['-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`, ...args], {
+  execFileSync('git', ['-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`, ...args], { windowsHide: true,
     cwd,
     stdio: 'ignore',
     env: { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when },
@@ -38,8 +38,8 @@ function commit(cwd: string, who: Person, hoursAgo: number, message: string, fil
   run(cwd, who, hoursAgo, ['commit', '-q', '-m', message]);
 }
 
-const branch = (cwd: string, name: string, from = 'main'): void => void execFileSync('git', ['switch', '-q', '-c', name, from], { cwd, stdio: 'ignore' });
-const checkout = (cwd: string, name: string): void => void execFileSync('git', ['switch', '-q', name], { cwd, stdio: 'ignore' });
+const branch = (cwd: string, name: string, from = 'main'): void => void execFileSync('git', ['switch', '-q', '-c', name, from], { windowsHide: true, cwd, stdio: 'ignore' });
+const checkout = (cwd: string, name: string): void => void execFileSync('git', ['switch', '-q', name], { windowsHide: true, cwd, stdio: 'ignore' });
 const merge = (cwd: string, who: Person, hoursAgo: number, name: string): void => run(cwd, who, hoursAgo, ['merge', '-q', '--no-ff', name, '-m', `Merge branch '${name}'`]);
 
 /** Fill `dir` (a fresh clone of `origin` on main) with history, push it, then let a teammate push more. */
@@ -67,12 +67,12 @@ export function seedLandingHistory(dir: string, origin: string, scratch: string)
   commit(dir, KAY, 4 * d + 7, 'Tighten the hero spacing', { 'src/styles/hero.css': '.hero { padding: 96px 0 72px; }\n' });
   merge(dir, KAY, 4 * d, 'fix/mobile-nav');
   commit(dir, MIA, 3 * d, 'Add launch announcement banner', { 'src/components/Banner.astro': '<div class="banner">We’re live! 🎉</div>\n' });
-  execFileSync('git', ['branch', '-q', '-D', 'feat/pricing', 'fix/mobile-nav'], { cwd: dir, stdio: 'ignore' });
-  execFileSync('git', ['push', '-q', 'origin', 'main', 'feat/blog', '--tags'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['branch', '-q', '-D', 'feat/pricing', 'fix/mobile-nav'], { windowsHide: true, cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['push', '-q', 'origin', 'main', 'feat/blog', '--tags'], { windowsHide: true, cwd: dir, stdio: 'ignore' });
 
   // A teammate keeps going after your last pull: origin/main moves on, and a branch is still open.
   const mate = path.join(scratch, 'landing-teammate');
-  execFileSync('git', ['clone', '-q', origin, mate], { stdio: 'ignore' });
+  execFileSync('git', ['clone', '-q', origin, mate], { windowsHide: true, stdio: 'ignore' });
   commit(mate, MIA, 2 * d + 3, 'Testimonials section', { 'src/components/Testimonials.astro': '<blockquote>“We shipped in a weekend.”</blockquote>\n' });
   commit(mate, SAM, d + 5, 'Compress the hero images', { 'public/hero.webp.txt': 'webp, 84 KB (was 410 KB)\n' });
   branch(mate, 'feat/dark-mode');
@@ -80,9 +80,9 @@ export function seedLandingHistory(dir: string, origin: string, scratch: string)
   commit(mate, MIA, 9, 'Dark mode: toggle in the nav', { 'src/components/ThemeToggle.astro': '<button aria-label="Theme">◐</button>\n' });
   checkout(mate, 'main');
   commit(mate, BOB, 6, 'Update the pricing copy', { 'src/components/Pricing.astro': '<Toggle />\n<table class="pricing">\n  <tr><td>Solo</td><td>Free</td></tr>\n  <tr><td>Team</td><td>$12 / seat</td></tr>\n</table>\n' });
-  execFileSync('git', ['push', '-q', 'origin', 'main', 'feat/dark-mode'], { cwd: mate, stdio: 'ignore' });
+  execFileSync('git', ['push', '-q', 'origin', 'main', 'feat/dark-mode'], { windowsHide: true, cwd: mate, stdio: 'ignore' });
   // Your copy knows about it (as after a fetch), so it shows as 3 behind.
-  execFileSync('git', ['fetch', '-q', 'origin'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['fetch', '-q', 'origin'], { windowsHide: true, cwd: dir, stdio: 'ignore' });
 }
 
 /**
@@ -92,7 +92,7 @@ export function seedLandingHistory(dir: string, origin: string, scratch: string)
  */
 export function seedBobPulls(origin: string, scratch: string): void {
   const mate = path.join(scratch, 'bob-api-teammates');
-  execFileSync('git', ['clone', '-q', origin, mate], { stdio: 'ignore' });
+  execFileSync('git', ['clone', '-q', origin, mate], { windowsHide: true, stdio: 'ignore' });
   branch(mate, 'fix/plus-in-email');
   commit(mate, SAM, 3, 'Decode emails before the user lookup', { 'src/users.ts': 'export const lookupEmail = (raw: string) => decodeURIComponent(raw).toLowerCase();\n' });
   branch(mate, 'feat/read-only-keys');
@@ -101,5 +101,5 @@ export function seedBobPulls(origin: string, scratch: string): void {
   commit(mate, KAY, 98, 'Bump express from 4.19.2 to 4.21.0', { 'package.json': '{ "name": "bob-api", "dependencies": { "express": "^4.21.0" } }\n' });
   branch(mate, 'docs/refunds');
   commit(mate, MIA, 146, 'Explain refunds in the README', { 'docs/refunds.md': '# Refunds\n\nRefunds go back to the card within 5 days.\n' });
-  execFileSync('git', ['push', '-q', 'origin', 'fix/plus-in-email', 'feat/read-only-keys', 'dependabot/npm_and_yarn/express-4.21.0', 'docs/refunds:refs/pull/44/head'], { cwd: mate, stdio: 'ignore' });
+  execFileSync('git', ['push', '-q', 'origin', 'fix/plus-in-email', 'feat/read-only-keys', 'dependabot/npm_and_yarn/express-4.21.0', 'docs/refunds:refs/pull/44/head'], { windowsHide: true, cwd: mate, stdio: 'ignore' });
 }

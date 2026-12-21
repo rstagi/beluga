@@ -16,7 +16,7 @@ export type SettleWhy = 'you' | 'pr_merged' | 'merged_here' | 'idle';
 /** One chat's record, by channel: `ws:<id>` for own and shared chats (its threads' too), `plan:<id>` for a plan's row. */
 export interface ChatTriage {
   readonly settled?: { readonly at: number; readonly why: SettleWhy; readonly pr?: number };
-  /** `seen`: the approval and question ids open when you snoozed; those don't end the snooze. */
+  /** `seen`: the approval and question ids open when you snoozed; those raise no hand. Nothing raised ends a snooze before `until` (BLG-74). */
   readonly snoozed?: { readonly at: number; readonly until: number; readonly seen: readonly string[] };
   /** A snooze ended on its own at this time; the chat shows Back until you open it. */
   readonly backAt?: number;
@@ -88,10 +88,13 @@ export function triageKey(state: TriageSource, channel: string): string | undefi
   return state.shared.some((w) => w.id === id) ? channel : undefined;
 }
 
-/** The category a chat shows: a raised hand wins over all, then a snooze, a settle, a running turn. */
+/**
+ * The category a chat shows: a snooze (Later) wins over all, then a raised hand, a settle, a running turn.
+ * What asks you during a snooze waits for its time to end (BLG-74); the daemon wakes it then (wake).
+ */
 export function categoryOf(record: ChatTriage | undefined, facts: TriageFacts): ChatCategory {
-  if (facts.handRaised) return 'active';
   if (record?.snoozed) return 'snoozed';
+  if (facts.handRaised) return 'active';
   if (record?.settled) return 'settled';
   if (facts.working) return 'working';
   return 'active';
@@ -103,7 +106,8 @@ export const inboxAt = (record: ChatTriage | undefined, saidAt: number): number 
 /**
  * Whether the chat needs you. What was open when you snoozed stays quiet, and a failed run counts
  * only against a snooze: without one, a failure is just the turn's end. Merge conflicts and failing
- * checks show on the row but never raise a hand.
+ * checks show on the row but never raise a hand. A hand raised during a snooze keeps the chat in
+ * Later (categoryOf); it only orders the Inbox once the snooze ends.
  */
 export function handRaisedOf(record: ChatTriage | undefined, source: HandSource): boolean {
   if (source.planStuck) return true;
@@ -134,8 +138,10 @@ export function applyTriage(record: ChatTriage | undefined, event: TriageEvent):
     case 'answer':
       return touched(without(was, 'snoozed', 'settled', 'backAt'), event.at);
     case 'mention':
-    case 'hand_raised':
       return touched(raised(was, event.at), event.at);
+    case 'hand_raised':
+      // Later wins over a raised hand: the snooze stays till its time (BLG-74).
+      return touched(was.snoozed ? was : raised(was, event.at), event.at);
     case 'person_message':
       return touched(without(was, 'settled'), event.at);
     case 'turn_start':
@@ -157,7 +163,7 @@ function settle(was: ChatTriage, event: Extract<TriageEvent, { kind: 'settle' }>
   return { ...without(was, 'snoozed', 'backAt', 'holdIdle', 'mergedHere'), settled, ...(event.pr !== undefined ? { settledPr: event.pr } : {}) };
 }
 
-/** Someone or something needs you: a settle or a snooze ends, and a snooze that ended shows Back. */
+/** Someone needs you: a settle or a snooze ends, and a snooze that ended shows Back. */
 function raised(was: ChatTriage, at: number): ChatTriage {
   const rest = without(was, 'settled', 'snoozed');
   return was.snoozed ? { ...rest, backAt: at } : rest;

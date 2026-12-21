@@ -1,3 +1,4 @@
+import { modelTitle } from '../../shared/agent-label.js';
 /**
  * Claude Code sessions running outside Beluga (in a terminal, through Conductor…), as screens see
  * them: each live session, where it runs, what it's doing, and its sub-agents. Read-only: Beluga
@@ -10,6 +11,15 @@ export const outsideSessions = (sessions: readonly CcSession[]): readonly CcSess
 
 /** The app a session runs in, for people: "Codex", or "Claude Code". */
 export const sessionApp = (s: Pick<CcSession, 'agent'>): string => (s.agent === 'codex' ? 'Codex' : 'Claude Code');
+
+/** Model ids of the providers the apps sign in to (Anthropic's, OpenAI's): any other is a local model's. */
+const PROVIDER_MODEL = /^(?:<|claude|opus|sonnet|haiku|fable|gpt|o\d|codex|chatgpt)/i;
+
+/** The app and, when it runs on a local model, that model: "Claude Code · Qwen3.8 Flash Next". */
+export function sessionAppLine(s: Pick<CcSession, 'agent' | 'model'>): string {
+  const model = s.model?.trim().split('/').at(-1);
+  return model && !PROVIDER_MODEL.test(model) ? `${sessionApp(s)} · ${modelTitle(model)}` : sessionApp(s);
+}
 
 /** running: working now · finished · failed · stopped (killed or interrupted) · idle: no writes for a while and no final answer. */
 export type CcAgentStatus = 'running' | 'finished' | 'failed' | 'stopped' | 'idle';

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './fixtures.js';
+import { newWorktreeNoChat } from './helpers.js';
 
 /**
  * Any agent, shown by its mark (BLG-497): Settings' "Your agent" lists every runtime with its
@@ -27,7 +28,7 @@ test('your agent can be any runtime, and pickers show each one by its mark', asy
   await page.keyboard.press('Escape');
 
   await sidebar(page).getByRole('button', { name: 'bob-api' }).first().hover();
-  await sidebar(page).getByRole('button', { name: 'New worktree in bob-api', exact: true }).click();
+  await newWorktreeNoChat(page, 'bob-api');
   await chip(page).click();
   await page.getByRole('tab', { name: 'Codex' }).click();
   await expect(page.getByRole('radiogroup', { name: 'Codex models' })).toBeVisible({ timeout: 15_000 });

@@ -6,7 +6,7 @@ import { Button, Empty, IconButton, Tip, cx } from '../../components/ui.js';
 import { quoteInBox } from '../../chat/message-menu.js';
 import { useActions } from '../../lib/actions.js';
 import { copyText } from '../../lib/copy.js';
-import { toast, useApi, useBeluga } from '../../lib/beluga.js';
+import { toast, useApi, useApp, useBeluga } from '../../lib/beluga.js';
 import { useMyAgentName } from '../../lib/agent-words.js';
 import { openExternal } from '../../lib/system.js';
 import { STATE, UnifiedDiff } from '../DiffView.js';
@@ -84,6 +84,9 @@ export interface CommitDetailProps {
 /** One commit: its message, who and when, its parents, what it changed (with the diffs), and what to do with it. */
 export function CommitDetail({ target, projectId, hash, refs, onSelect, onClose, compact }: CommitDetailProps) {
   const { detail, error } = useCommit(target, hash);
+  // A Plastic project has changesets with a number, where git has commits with a hash (B2-83).
+  const plastic = useApp((st) => Boolean(st.projects.find((p) => p.id === projectId)?.plastic?.native));
+  const one = plastic ? 'changeset' : 'commit';
   const agent = useMyAgentName();
   const { client, ui } = useBeluga();
   const api = useApi();
@@ -97,8 +100,8 @@ export function CommitDetail({ target, projectId, hash, refs, onSelect, onClose,
     setAllOpen(undefined);
   }, [hash]);
 
-  if (error) return <Empty icon="alert" title="Couldn’t read this commit" detail={error} />;
-  if (!detail) return <div className={s.dimPad}>Loading the commit…</div>;
+  if (error) return <Empty icon="alert" title={`Couldn’t read this ${one}`} detail={error} />;
+  if (!detail) return <div className={s.dimPad}>Loading the {one}…</div>;
   const c = detail.commit;
   const totals = detail.files.reduce((t, f) => ({ add: t.add + f.added, del: t.del + f.removed }), { add: 0, del: 0 });
   const small = totals.add + totals.del <= OPEN_ALL_LINES && detail.files.length <= 12;
@@ -110,10 +113,10 @@ export function CommitDetail({ target, projectId, hash, refs, onSelect, onClose,
   const askClaude = (): void => {
     if (ws) {
       actions.run({ type: 'open_ws', id: ws, tab: 'chat' });
-      setTimeout(() => quoteInBox(ui, `${c.short} ${c.subject}`, 'About this commit: '), 60);
+      setTimeout(() => quoteInBox(ui, `${c.short} ${c.subject}`, `About this ${one}: `), 60);
       return;
     }
-    void api.workspaces.startChat(projectId, `Explain commit ${c.short} (“${c.subject}” by ${c.author.name}, ${fullDate(c.date)}): what it changed and why, and anything risky in it.`);
+    void api.workspaces.startChat(projectId, `Explain ${one} ${c.short} (“${c.subject}” by ${c.author.name}, ${fullDate(c.date)}): what it changed and why, and anything risky in it.`);
   };
   const startHere = (): void => {
     if (starting) return;
@@ -126,17 +129,17 @@ export function CommitDetail({ target, projectId, hash, refs, onSelect, onClose,
   const repo = gh?.kind === 'github' ? gh.repo : undefined;
 
   return (
-    <article className={cx(s.detail, compact && s.detailCompact)} aria-label={`Commit ${c.short}`}>
+    <article className={cx(s.detail, compact && s.detailCompact)} aria-label={`${plastic ? 'Changeset' : 'Commit'} ${c.short}`}>
       <div className={s.detailBar}>
         {compact ? (
           <Button size="small" variant="quiet" icon="back" onClick={onClose}>
             All Commits
           </Button>
         ) : (
-          <span className={s.detailKicker}>Commit</span>
+          <span className={s.detailKicker}>{plastic ? 'Changeset' : 'Commit'}</span>
         )}
         <span className={s.flex} />
-        <Tip label="Copy the full hash">
+        <Tip label={plastic ? 'Copy the changeset number' : 'Copy the full hash'}>
           <button type="button" className={s.hashButton} onClick={() => void copyText(c.hash).then(() => say(`Copied ${c.short}`))}>
             {c.short}
             <Icon name="copy" size={11} />
@@ -175,13 +178,13 @@ export function CommitDetail({ target, projectId, hash, refs, onSelect, onClose,
                 </button>
               ))
             ) : (
-              <span className={s.dim}>None: the first commit</span>
+              <span className={s.dim}>None: the first {one}</span>
             )}
           </dd>
         </dl>
         <div className={s.detailActions}>
           <Button size="small" icon="copy" onClick={() => void copyText(c.hash).then(() => say(`Copied ${c.short}`))}>
-            Copy Hash
+            {plastic ? 'Copy Number' : 'Copy Hash'}
           </Button>
           {repo ? (
             <Tip label={commitPage(repo.url, c.hash)}>
@@ -192,10 +195,10 @@ export function CommitDetail({ target, projectId, hash, refs, onSelect, onClose,
           ) : null}
           <Tip label={ws ? 'Quote it in this worktree’s chat' : 'A questions-only chat in the main folder'}>
             <Button size="small" icon="claude" onClick={askClaude}>
-              Ask {agent} About This Commit
+              Ask {agent} About This {plastic ? 'Changeset' : 'Commit'}
             </Button>
           </Tip>
-          <Tip label="A new worktree on its own branch, starting at this commit">
+          <Tip label={`A new worktree on its own branch, starting at this ${one}`}>
             <Button size="small" icon="branch" disabled={starting} onClick={startHere}>
               {starting ? 'Starting…' : 'Start a Worktree Here'}
             </Button>
@@ -213,12 +216,12 @@ export function CommitDetail({ target, projectId, hash, refs, onSelect, onClose,
             </Button>
           ) : null}
         </div>
-        {detail.truncated ? <div className={s.note}>A big commit: some diffs are left out here.</div> : null}
+        {detail.truncated ? <div className={s.note}>A big {one}: some diffs are left out here.</div> : null}
         <div className={s.files}>
           {detail.files.map((f) => (
             <FileDiff key={f.path} file={f} open={isOpen(f)} onToggle={() => toggle(f)} />
           ))}
-          {!detail.files.length ? <div className={s.dimPad}>No file changes (an empty commit, or a merge that changed nothing).</div> : null}
+          {!detail.files.length ? <div className={s.dimPad}>No file changes (an empty {one}, or a merge that changed nothing).</div> : null}
         </div>
       </div>
     </article>

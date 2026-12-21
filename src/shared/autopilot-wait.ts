@@ -28,3 +28,13 @@ export function autopilotWaitWords(minutes: number): string {
   if (minutes % 60 === 0) return minutes === 60 ? '1 hour' : `${minutes / 60} hours`;
   return minutes === 1 ? '1 minute' : `${minutes} minutes`;
 }
+
+/** The most your own instructions for Full Autopilot's stand-in may hold. */
+export const STAND_IN_NOTE_MAX = 2_000;
+
+/** Your instructions for the stand-in, tidied: trimmed and cut to fit; empty reads as none. */
+export function standInNoteOf(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim().slice(0, STAND_IN_NOTE_MAX);
+  return text || undefined;
+}

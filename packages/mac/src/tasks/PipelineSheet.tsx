@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { DEFAULT_STAGES, ISSUE_STATUSES, type IssueStatus, MAX_STAGES, MAX_STAGE_NAME, STATUS_INFO, type Stage, pipelineProblem } from '@beluga/core/board/model.js';
 import { FormSheet, Popup, TextInput } from '../components/FormSheet.js';
 import { Button, IconButton } from '../components/ui.js';
-import { toast, useBeluga } from '../lib/beluga.js';
+import { toast, useApp, useBeluga } from '../lib/beluga.js';
 import { StatusIcon } from './marks.js';
 import { usePipeline, useTaskActions } from './use-tasks.js';
 import p from './PipelineSheet.module.css';
@@ -30,6 +30,10 @@ export function PipelineSheet({ boardId, close }: { boardId: string; close: () =
   const { api, act } = useTaskActions();
   const saved = usePipeline(boardId);
   const [list, setList] = useState(() => toRows(saved));
+  // A Plastic project's board: what a finished task does (merge, or a Plastic code review).
+  const plastic = useApp((s) => s.projects.find((x) => x.id === boardId)?.plastic?.native === true);
+  const savedFinish = useApp((s) => s.board.projects[boardId]?.plasticFinish ?? 'merge');
+  const [finish, setFinish] = useState<'merge' | 'review'>(savedFinish);
   const problem = pipelineProblem(list);
   const set = (key: string, patch: Partial<Row>): void => setList((l) => l.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const moveBy = (at: number, by: number): void =>
@@ -39,7 +43,8 @@ export function PipelineSheet({ boardId, close }: { boardId: string; close: () =
       next.splice(at + by, 0, row!);
       return next;
     });
-  const unchanged = list.length === saved.length && list.every((r, n) => r.id === saved[n]!.id && r.name.trim() === saved[n]!.name && r.status === saved[n]!.status);
+  const sameStages = list.length === saved.length && list.every((r, n) => r.id === saved[n]!.id && r.name.trim() === saved[n]!.name && r.status === saved[n]!.status);
+  const unchanged = sameStages && finish === savedFinish;
   return (
     <FormSheet
       title="Pipeline"
@@ -52,7 +57,8 @@ export function PipelineSheet({ boardId, close }: { boardId: string; close: () =
       onCancel={close}
       footer={<Button size="small" disabled={list.length === DEFAULT_STAGES.length && list.every((r, n) => r.id === DEFAULT_STAGES[n]!.id && r.name === DEFAULT_STAGES[n]!.name)} onClick={() => setList(toRows(DEFAULT_STAGES))}>Use the Built-in Stages</Button>}
       onSubmit={async () => {
-        const done = await act(() => api.setPipeline(boardId, list.map((r) => ({ ...(r.id ? { id: r.id } : {}), name: r.name.trim(), status: r.status }))));
+        if (finish !== savedFinish && (await act(() => api.setFinish(boardId, finish).then(() => true))) !== true) return;
+        const done = sameStages || (await act(() => api.setPipeline(boardId, list.map((r) => ({ ...(r.id ? { id: r.id } : {}), name: r.name.trim(), status: r.status })))));
         if (!done) return;
         close();
         toast(client, 'The board’s pipeline is saved', 'success');
@@ -76,6 +82,19 @@ export function PipelineSheet({ boardId, close }: { boardId: string; close: () =
         </Button>
         {problem ? <span className={p.problem} role="alert">{problem}</span> : null}
       </div>
+      {plastic ? (
+        <div className={p.foot}>
+          <Popup
+            label="Finished tasks"
+            value={finish}
+            options={[
+              { value: 'merge', label: 'Merge into their branch' },
+              { value: 'review', label: 'Request a Plastic review' },
+            ]}
+            onChange={setFinish}
+          />
+        </div>
+      ) : null}
     </FormSheet>
   );
 }

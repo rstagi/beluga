@@ -1,16 +1,21 @@
 import { isExternalRequester } from '../core/trust.js';
+import { isQuietPlan } from '../core/plans/owner.js';
+import { quietPlanChannels } from '../core/triage/facts.js';
 import type { Approval, DomainState, TransferAsk } from '../core/store.js';
 import { transmitLabel } from '../shared/transfer-policy.js';
+import { alwaysChoices } from '../core/approval-choices.js';
 import { OFFER_DETAIL, knockWords, offerWords } from '../core/team/model.js';
 import { teamEnvDetail, teamEnvWords, teamOfferWords, teamShareDetail, teamShareWords, wantedKeys } from '../shared/team-env.js';
 import type { PendingQuestion } from '../core/collab-store.js';
 import type { TaskView as GwTask } from '../core/gateway/model.js';
 import { parseDecisionQid } from '../core/plans/decisions.js';
-import { type Plan, planMainMerge, planTitle, reviewState, tasksWithoutProject } from '../core/plans/model.js';
+import { type Plan, planMainMerge, planTitle, reviewState, stuckLine, tasksWithoutProject } from '../core/plans/model.js';
 import { firstLine, sentinelById } from '../core/sentinel/model.js';
 import { type PlanView as PlanProgress, planView } from '../core/plans/progress.js';
 import { type NeedsYou, Topic } from './protocol.js';
+import { factoryNeeds } from '../factory/needs.js';
 import { questionSteps } from './question-steps.js';
+import { laterUntil } from '../core/triage/facts.js';
 import { plainLine, stripCode } from './strip.js';
 import { agentLabel } from '../shared/agent-label.js';
 import { type AgentRef, defaultAgentOf } from '../protocol.js';
@@ -64,18 +69,18 @@ function approvalItem(state: DomainState, a: Approval): NeedsYou {
     kind: a.kind === 'chain' ? 'decision' : a.kind === 'request' ? 'request' : 'approval',
     title: clip(a.title, 500),
     // What saying yes means comes first, in plain words; then exactly what it would touch.
-    ...(a.detail || a.why ? { detail: clip([a.why, a.detail ? plainLine(a.detail, 64_000) : undefined, a.transfer && a.transfer.tier !== 'ask' ? 'Over 2 GB: confirm it on your Mac, where you type its size.' : undefined].filter(Boolean).join('\n'), 64_000) } : {}),
+    ...(a.detail || a.why ? { detail: clip([a.why, a.detail ? plainLine(a.detail, 64_000) : undefined, a.transfer && a.transfer.tier !== 'ask' ? 'Over 2 GB: confirm it on your computer, where you type its size.' : undefined].filter(Boolean).join('\n'), 64_000) } : {}),
     from,
     ...(topic ? { topic } : {}),
     ...(a.askedAt !== undefined ? { askedAt: a.askedAt } : {}),
     ...(a.timeoutMs !== undefined ? { timeoutMs: a.timeoutMs } : {}),
     actions: a.transfer ? transferActions(a, a.transfer) : [
-      { label: a.kind === 'chain' ? 'Continue' : a.once ? 'Allow once' : 'Approve', tone: 'main', method: 'host.answerApproval', args: ['yes', a.id] },
-      { label: a.kind === 'chain' ? 'Stop' : 'Decline', tone: 'danger', method: 'host.answerApproval', args: ['no', a.id] },
-      // A friend's request for a secret is asked each time: no Always.
-      ...(a.once ? [] : [{ label: 'Always', tone: 'plain' as const, method: 'host.answerApproval', args: ['always', a.id] }]),
-      // Your agent's Chrome in a project: Always for that project (a .env card keeps its Always on the Mac).
-      ...(a.once && a.project && a.kind === 'tool' ? [{ label: `Always for ${clip(a.project, 60)}`, tone: 'plain' as const, method: 'host.answerApproval', args: ['project', a.id] }] : []),
+      { label: a.words ? clip(a.words.yes, 40) : a.kind === 'chain' ? 'Continue' : a.once ? 'Allow once' : 'Approve', tone: 'main', method: 'host.answerApproval', args: ['yes', a.id] },
+      { label: a.words ? clip(a.words.no, 40) : a.kind === 'chain' ? 'Stop' : 'Decline', tone: a.words ? 'plain' : 'danger', method: 'host.answerApproval', args: ['no', a.id] },
+      // The Mac's Always (B2-137), in the phone's words; a .env card keeps its Always for the project on the Mac.
+      ...alwaysChoices({ ...a, ...(a.project ? { project: clip(a.project, 60) } : {}) })
+        .filter((c) => a.kind !== 'secret' || c.answer === 'always')
+        .map((c) => ({ label: c.answer === 'always' ? 'Always' : c.label, tone: 'plain' as const, method: 'host.answerApproval', args: [c.answer, a.id] })),
     ],
   };
 }
@@ -200,7 +205,7 @@ function gatewayItems(state: DomainState, t: GwTask): NeedsYou[] {
  * (Resume), or a milestone it couldn't move on after every rescue step (saying what it tried).
  */
 function stuckItems(plan: Plan, progress: PlanProgress, at: Pick<NeedsYou, 'topic' | 'from'>): NeedsYou[] {
-  if (plan.status !== 'active') return [];
+  if (plan.status !== 'active' || plan.paused) return [];
   const titles = new Map((progress.body?.milestones ?? []).flatMap((m) => [[m.id, m.title] as const, ...m.tasks.map((t) => [t.id, t.title] as const)]));
   const stalled = Object.entries(plan.watch ?? {})
     .filter(([, w]) => w.needsYou)
@@ -208,7 +213,7 @@ function stuckItems(plan: Plan, progress: PlanProgress, at: Pick<NeedsYou, 'topi
       id: `plan:${plan.id}:stalled:${taskId}`,
       kind: 'decision',
       // What it said last is usually what it waits on you for: shown first, with what to do.
-      title: clip(w.said ? `“${titles.get(taskId) ?? 'A task'}” needs you` : `“${titles.get(taskId) ?? 'A task'}” ${w.answered ? 'stopped on your answer' : 'stopped twice'}: resume it?`, 500),
+      title: clip(w.said ? `“${titles.get(taskId) ?? 'A task'}” needs you` : `“${titles.get(taskId) ?? 'A task'}” ${w.answered ? 'stopped on your answer' : w.cutOff ? 'was cut off when Beluga stopped' : 'stopped twice'}: resume it?`, 500),
       // Claude's own words: no code on the phone, as its answers (stripCode).
       detail: clip(w.said ? `It says: “${plainLine(w.said, 300)}” Do what it asks, then Resume it.` : w.reason, 64_000),
       ...at,
@@ -220,11 +225,12 @@ function stuckItems(plan: Plan, progress: PlanProgress, at: Pick<NeedsYou, 'topi
     .map(([unitId, r]): NeedsYou => ({
       id: `plan:${plan.id}:rescue:${unitId}`,
       kind: 'stuck',
-      title: clip(`Stuck${titles.has(unitId) ? ` on “${titles.get(unitId)}”` : ''}`, 500),
-      detail: clip(r.tried.length ? `Beluga tried: ${r.tried.join('; ')}` : 'Beluga couldn’t move it on by itself', 64_000),
+      title: clip(stuckLine({ body: progress.body, rescue: { [unitId]: r } })?.text ?? 'Stuck', 500),
+      detail: clip(`${r.tried.length ? `Beluga tried: ${r.tried.join('; ')}` : 'Beluga couldn’t move it on by itself'}. ${stuckLine({ body: progress.body, rescue: { [unitId]: r } })?.todo ?? ''}`.trim(), 64_000),
       ...at,
       askedAt: r.at,
-      actions: [],
+      // Nobody checks it: Check Again is the way on, from the phone too.
+      actions: r.kind === 'checking' && titles.has(unitId) ? [{ label: 'Check Again', tone: 'main', method: 'plans.recheck', args: [plan.id, unitId] }] : [],
     }));
   // A merge conflict Claude couldn't fix (a milestone into the plan's branch, or main into it for its PR): ask it again.
   const merging = Object.entries(plan.merging ?? {}).filter(([, m]) => m.conflict?.stuck);
@@ -248,6 +254,8 @@ function stuckItems(plan: Plan, progress: PlanProgress, at: Pick<NeedsYou, 'topi
 
 /** What a plan waits for from you: approving its draft, passing a milestone at its gate, or what it couldn't move on itself. */
 function planItems(plan: Plan, progress: PlanProgress): NeedsYou[] {
+  // Paused or archived (BLG-75): it asks nothing, not even its gate or proposed changes.
+  if (isQuietPlan(plan)) return [];
   const title = clip(planTitle(plan), 200);
   const topic = planTopic(plan.id);
   const at = { ...(topic ? { topic } : {}), from: 'your plan' };
@@ -287,7 +295,7 @@ function gateItems(plan: Plan, progress: PlanProgress, title: string, at: Pick<N
         id: `plan:${plan.id}:projects:${plan.draftRev}`,
         kind: 'decision',
         title: clip(`${unplaced.length === 1 ? 'A task' : `${unplaced.length} tasks`} of “${title}” ${unplaced.length === 1 ? 'has' : 'have'} no project to run in`, 500),
-        detail: clip(`${unplaced.map((t) => `- ${plainLine(t.title, 200)}`).join('\n')}\nPick a project for ${unplaced.length === 1 ? 'it' : 'each'} on your Mac, or tell the plan’s agent where ${unplaced.length === 1 ? 'it goes' : 'they go'}. Then you can approve the plan.`, 64_000),
+        detail: clip(`${unplaced.map((t) => `- ${plainLine(t.title, 200)}`).join('\n')}\nPick a project for ${unplaced.length === 1 ? 'it' : 'each'} on your computer, or tell the plan’s agent where ${unplaced.length === 1 ? 'it goes' : 'they go'}. Then you can approve the plan.`, 64_000),
         ...at,
         askedAt: plan.updatedAt,
         actions: [{ label: 'Discard', tone: 'danger', method: 'plans.discard', args: [plan.id] }],
@@ -633,6 +641,19 @@ function dialogueItems(state: DomainState): NeedsYou[] {
   });
 }
 
+/** A Plastic main folder that couldn't take a merged task's work by itself (B2-146): why, until it updates. */
+function mainStuckItems(state: DomainState): NeedsYou[] {
+  return Object.entries(state.mainStuck ?? {}).map(([projectId, s]) => ({
+    id: `main-stuck:${projectId}:${s.at}`,
+    kind: 'request' as const,
+    title: clip(`${s.project}: the main folder didn’t update after ${s.task} merged`, 500),
+    detail: clip(s.why, 64_000),
+    from: clip(s.project, 100),
+    askedAt: s.at,
+    actions: [{ label: 'Got It', tone: 'main' as const, method: 'needs.dismiss', args: [`main-stuck:${projectId}:${s.at}`] }],
+  }));
+}
+
 /** Everything waiting for you, in no order and uncut (needsYou sorts and keeps 50), minus what you dismissed. */
 export function allNeeds(state: DomainState): NeedsYou[] {
   const dismissed = state.dismissedNeeds ?? [];
@@ -642,11 +663,14 @@ export function allNeeds(state: DomainState): NeedsYou[] {
 
 /** Everything waiting for you, dismissed or not. */
 export function waitingNeeds(state: DomainState): NeedsYou[] {
+  // A paused or archived plan asks nothing (BLG-75): its conversations' asks wait there, quietly.
+  const quiet = quietPlanChannels(state);
+  const loud = (channel: string | undefined): boolean => channel === undefined || !quiet.has(channel);
   return [
-    ...state.approvals.map((a) => approvalItem(state, a)),
-    ...state.questions.map((q) => questionItem(state, q)),
+    ...state.approvals.filter((a) => loud(a.channel)).map((a) => approvalItem(state, a)),
+    ...state.questions.filter((q) => loud(q.channel)).map((q) => questionItem(state, q)),
     ...state.gateway.tasks.flatMap((t) => gatewayItems(state, t)),
-    ...state.plans.plans.filter((p) => p.status !== 'done' && !p.closedAt).flatMap((p) => planItems(p, progressOf(state, p))),
+    ...state.plans.plans.filter((p) => p.status !== 'done' && !p.closedAt && !p.movedTo).flatMap((p) => planItems(p, progressOf(state, p))),
     ...knockItems(state),
     ...joinItems(state),
     ...offerItems(state),
@@ -660,15 +684,40 @@ export function waitingNeeds(state: DomainState): NeedsYou[] {
     ...sharedPlanItems(state),
     ...sentinelItems(state),
     ...dialogueItems(state),
+    ...mainStuckItems(state),
+    ...factoryNeeds(state.factories),
   ];
+}
+
+/** What waits for you now, in no order: allNeeds less what's in Later till its time (BLG-74). The phone's Needs You and the Mac's bell. */
+export function neededNow(state: DomainState): NeedsYou[] {
+  return allNeeds(state).filter((n) => !inLater(state, n));
+}
+
+/**
+ * What a phone hears of as new: what waits for you and wasn't `seen` before (none on the first call,
+ * when nothing is news). One in Later counts as seen, so its time ending replays nothing (BLG-74).
+ */
+export function freshNeeds(state: DomainState, seen: ReadonlySet<string> | undefined): { readonly fresh: NeedsYou[]; readonly seen: Set<string> } {
+  const items = needsYou(state);
+  return { fresh: seen ? items.filter((n) => !seen.has(n.id)) : [], seen: new Set(allNeeds(state).map((n) => n.id)) };
+}
+
+/** Whether a need is about a chat or plan in Later: its topic names the conversation. */
+function inLater(state: DomainState, n: NeedsYou): boolean {
+  const place = n.topic?.startsWith('conv:') ? n.topic.slice(5) : n.topic?.startsWith('plan:') ? n.topic : undefined;
+  return place !== undefined && laterUntil(state, place) !== undefined;
 }
 
 /** A notice's `need` names this item: its id, or the start of it (`gwq:<task>` for that task's question). */
 export const needMatches = (id: string, need: string): boolean => id === need || id.startsWith(`${need}:`);
 
-/** Everything waiting for you, oldest first: approvals, Claude's questions, friends' requests, plan decisions. */
-export function needsYou(state: DomainState): NeedsYou[] {
-  const items = allNeeds(state);
+/**
+ * Everything waiting for you, oldest first: approvals, Claude's questions, friends' requests, plan
+ * decisions. What's in Later waits for its time (BLG-74), except `withLater`: inside its own chat.
+ */
+export function needsYou(state: DomainState, opts: { readonly withLater?: boolean } = {}): NeedsYou[] {
+  const items = opts.withLater ? allNeeds(state) : neededNow(state);
   // Oldest first; what has no time (Claude's questions) counts as just asked.
   const at = (n: NeedsYou): number => n.askedAt ?? Number.MAX_SAFE_INTEGER;
   return items.sort((a, b) => at(a) - at(b)).slice(0, 50);

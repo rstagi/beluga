@@ -2,14 +2,16 @@ import { type RefObject, useRef } from 'react';
 import type { PathInfo } from '@beluga/core/attachments.js';
 import { inApp } from '../lib/boot.js';
 import { useApi, useBeluga } from '../lib/beluga.js';
-import { candidatePaths, imagePathsIn, pathsInPaste, pickPaths } from './paste-paths-model.js';
+import { candidatePaths, imagePathsIn, pastedFrom, pathsInPaste, pickPaths } from './paste-paths-model.js';
 import { toBox, worktreeNamesOf } from './worktree-box.js';
 
 /**
  * A pasted file path becomes the file: "/Users/…/CleanShot … .png" (quoted, with escaped
  * spaces, ~/…, or a file:// URL; one or more, one per line) is checked with Beluga, and when
  * every one is a file here the box attaches them instead of the words. In other text, each
- * image's path (plain, quoted or “smart quoted”) becomes that image and the words stay.
+ * image's path (plain, quoted or “smart quoted”) becomes that image and the words stay. In a chat
+ * on another computer of yours, paths are checked on this Mac first: its files and folders go
+ * there as a drop does (BLG-1436).
  * A chat's link becomes a chip, where the box takes them. Anything else, and ⌘⇧V (Edit › Paste as
  * Plain Text), pastes the text as it is.
  */
@@ -69,12 +71,22 @@ export interface ImageInText {
  * paths. Text naming no file here goes into the box unchanged. Returns true when it took the
  * paste (the caller doesn't handle it then). `chipLinks`: the words with each chat link as a chip,
  * undefined when none is (or this box takes none).
+ *
+ * `here`: the chat runs on another computer of yours (BLG-1436), so the pane's API is that
+ * computer's. A paste of paths is checked on this Mac too (`stat`): files and folders here go to
+ * `take` (sent there, as a drop is); else that computer's files of those paths wait by their path.
  */
+export interface PasteHere {
+  readonly stat: (paths: readonly string[]) => Promise<readonly PathInfo[]>;
+  readonly take: (files: readonly PathInfo[]) => void;
+}
+
 export function usePastePaths(
   ref: RefObject<HTMLTextAreaElement | null>,
   onFiles: (files: readonly PathInfo[], at: number) => void,
   onText?: (text: string, images: readonly ImageInText[], at: { start: number; end: number }) => void,
   chipLinks?: (text: string) => string | undefined,
+  here?: PasteHere,
 ): (e: React.ClipboardEvent<HTMLTextAreaElement>) => boolean {
   const api = useApi();
   const { client } = useBeluga();
@@ -84,6 +96,8 @@ export function usePastePaths(
   latestText.current = onText;
   const latestLinks = useRef(chipLinks);
   latestLinks.current = chipLinks;
+  const latestHere = useRef(here);
+  latestHere.current = here;
   return (e) => {
     const plain = Date.now() - plainKeyAt < ECHO_MS;
     if (plain) {
@@ -134,20 +148,26 @@ export function usePastePaths(
       );
       return true;
     }
-    api.local.statFiles(paths).then(
-      (infos) => {
-        if (!infos.every((f) => f.kind === 'file')) return asText();
-        // The words the paths would have replaced go, as a paste would.
-        const box = ref.current;
-        if (at.end > at.start && box) {
-          box.focus();
-          box.setSelectionRange(at.start, at.end);
-          document.execCommand('delete');
-        }
-        latest.current(infos, at.start);
-      },
-      () => asText(),
-    );
+    // The words the paths would have replaced go, as a paste would.
+    const clearSelection = (): void => {
+      const box = ref.current;
+      if (at.end > at.start && box) {
+        box.focus();
+        box.setSelectionRange(at.start, at.end);
+        document.execCommand('delete');
+      }
+    };
+    const fromHere = latestHere.current;
+    const there = api.local.statFiles(paths).catch(() => undefined);
+    const mine = fromHere ? fromHere.stat(paths).catch(() => undefined) : Promise.resolve(undefined);
+    void Promise.all([mine, there]).then(([hereInfos, thereInfos]) => {
+      // On one computer `here` is not asked: only its files are taken, as before.
+      const from = fromHere ? pastedFrom(hereInfos, thereInfos) : pastedFrom(undefined, thereInfos);
+      if (from === 'text') return asText();
+      clearSelection();
+      if (from === 'here') latestHere.current?.take(hereInfos!);
+      else latest.current(thereInfos!, at.start);
+    });
     return true;
   };
 }

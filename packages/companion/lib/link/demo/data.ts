@@ -49,6 +49,9 @@ export interface DemoWorld {
   /** What a real Mac adds to Work's rows (1.47): each chat's mark, and the chat a child sits under. */
   threadRows: Readonly<Record<string, Pick<ConvSummary, 'harness'>>>;
   projects: { id: string; name: string; convs: string[] }[];
+  /** 1.76: chats that work in worktrees: the projects (their chips), and each worktree's row in its project. */
+  worksIn: Readonly<Record<string, readonly string[]>>;
+  worktreeRows: ReadonlyArray<{ readonly projectId: string; readonly title: string; readonly of: string }>;
   files: Map<string, DemoFile>;
   plans: PlanView[];
   chats: Map<string, { name: string; kind: 'dm' | 'group'; messages: ChatMessageView[]; unread: number; peer?: string }>;
@@ -327,7 +330,16 @@ export function makeWorld(now = Date.now()): DemoWorld {
         status: 'done',
         steps: 17,
         prose: { text: 'Fixed: the old zoom level now stays drawn until the new tiles have loaded, then they cross-fade. Here it is mid-pinch, and my notes.\n\n[[code:0]]', code: [{ lang: 'ts', lines: 31 }] },
-        outputs: [img('radar-zoom.png', 'radar', undefined, 2.6 * HOUR), txt('radar-notes.txt', 'text', RADAR_NOTES, undefined, 2.6 * HOUR)],
+        // A busy answer, as a real one is: the picture it talks about, and a folder of scratch it wrote on the way (shown behind one chip).
+        outputs: [
+          img('radar-zoom.png', 'radar', undefined, 2.6 * HOUR),
+          txt('radar-notes.txt', 'text', RADAR_NOTES, undefined, 2.6 * HOUR),
+          ...['zoom-01.png', 'zoom-02.png', 'zoom-03.png', 'zoom-04.png', 'tiles-before.png', 'tiles-after.png'].map((n, i) => img(n, i % 2 ? 'contrast' : 'radar', undefined, 2.7 * HOUR + i * MIN)),
+          txt('frame-times.json', 'json', TIMINGS_JSON, undefined, 2.7 * HOUR),
+          txt('pinch-trace.log', 'text', UNIT_LOG, undefined, 2.7 * HOUR),
+          txt('tile-cache.txt', 'text', RADAR_NOTES, undefined, 2.8 * HOUR),
+          txt('scratch-notes.md', 'markdown', CONTRAST_MD, undefined, 2.8 * HOUR),
+        ],
       },
     ],
   };
@@ -855,6 +867,12 @@ export function makeWorld(now = Date.now()): DemoWorld {
       { id: 'pixel-weather', name: 'pixel-weather', convs: ['conv:ws:wt-login-bug', 'conv:weather.widget', 'conv:weather.radar', 'conv:weather.ci'] },
       { id: 'shop', name: 'shop', convs: ['conv:shop.forecast', 'conv:shop.dashboard'] },
       { id: 'asked', name: 'Asked of friends', convs: [] },
+    ],
+    // The push chat works in a worktree of beluga and one of pixel-weather: one chat, two projects.
+    worksIn: { 'conv:beluga.push': ['beluga', 'pixel-weather'] },
+    worktreeRows: [
+      { projectId: 'beluga', title: 'push-badges', of: 'conv:beluga.push' },
+      { projectId: 'pixel-weather', title: 'push-alerts', of: 'conv:beluga.push' },
     ],
     files,
     plans: [plan, widgetPlan, radarPlan, docsPlan, spikePlan],

@@ -20,6 +20,8 @@ export interface Presence {
   readonly emoji?: string;
   /** When it goes back to online by itself (ms since epoch). */
   readonly until?: number;
+  /** An Away the idle rule made (idle-away.ts): using any computer of yours turns it back to Online. */
+  readonly auto?: true;
 }
 
 /** Someone you know on the network (a friend or someone in one of your groups). */
@@ -55,6 +57,8 @@ export interface ChatRequest {
   /** The task, as a request to that Claude on its owner's Mac ("Send me your desktop wallpaper"). */
   readonly ask: string;
   readonly needs?: ReadonlyArray<'project' | 'shell' | 'files' | 'screen' | 'device'>;
+  /** The answerer's repo it runs in, by name there: the one a task it names runs in (BLG-1454). Older Macs drop it. */
+  readonly project?: string;
 }
 
 /** A Claude's answer in a chat: to message `for`, and what it would take as a real request (the asker's Mac offers to send it). */
@@ -116,7 +120,20 @@ export interface MessageView extends ChatExtras {
 export interface FriendView extends PersonView {
   readonly addedAt: number;
   readonly unread: number;
+  /** This Mac keeps sealed updates for their computers while one is off (BLG-1482, opt-in). */
+  readonly holdsUpdates?: true;
   readonly last?: MessageView;
+}
+
+/** A chat kept under an id that is no longer a friend (BLG-1480): it can be merged into a friend by hand. */
+export interface OlderChatView {
+  readonly peerId: string;
+  /** The name this Mac last knew, when it knows one. */
+  readonly name?: string;
+  readonly messages: number;
+  /** The last message, to recognise the chat by. */
+  readonly last?: { readonly text: string; readonly ts: number; readonly mine: boolean };
+  readonly unread: number;
 }
 
 export interface MemberView extends PersonView {
@@ -199,7 +216,12 @@ export interface NetworkSelf {
   readonly appearOffline: boolean;
   /** Your profile picture's checksum, if you set one. */
   readonly avatar?: string;
+  /** Nobody can be reached from this Mac now (BLG-1594): it's linking up again, or it's cut off. Absent while fine. */
+  readonly reach?: NetReach;
 }
+
+/** How this Mac is doing on the network (net-watch.ts): reconnecting after a wake or a network change, or nobody reachable for a while. */
+export type NetReach = 'reconnecting' | 'unreachable';
 
 /** Everything about the network except the messages (they're kept per conversation). */
 export interface NetworkSummary {

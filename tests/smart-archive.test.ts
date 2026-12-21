@@ -152,9 +152,11 @@ describe('a smart archive', () => {
     expect(files()).toEqual(before);
     expect(sh(wt, 'status', '--porcelain')).toBe(status);
     expect(existsSync(path.join(wt, 'gone.ts'))).toBe(false);
-    expect(lstatSync(path.join(wt, 'link.ts')).isSymbolicLink()).toBe(true);
-    // Windows keeps a link's target with its own slashes.
-    expect(readlinkSync(path.join(wt, 'link.ts')).replaceAll('\\', '/')).toBe('src/app.ts');
+    // Git for Windows checks links out as plain files (core.symlinks is off there by default), as a checkout would.
+    if (process.platform !== 'win32') {
+      expect(lstatSync(path.join(wt, 'link.ts')).isSymbolicLink()).toBe(true);
+      expect(readlinkSync(path.join(wt, 'link.ts'))).toBe('src/app.ts');
+    }
     // Made again, not kept.
     expect(existsSync(path.join(wt, 'node_modules'))).toBe(false);
     // Restored: the archive is gone with its ref.
@@ -392,7 +394,8 @@ describe('a smart archive', () => {
     expect(plan.keep).toContain('out/');
   });
 
-  it('a folder it can’t remove completely keeps its archive, and restoring sets what’s left aside', async () => {
+  // Skipped on Windows: a read-only folder there still lets its files be deleted, so nothing is left to set aside.
+  it.skipIf(process.platform === 'win32')('a folder it can’t remove completely keeps its archive, and restoring sets what’s left aside', async () => {
     const locked = path.join(wt, 'node_modules/locked');
     put(path.join(locked, 'x.js'), 'x');
     execFileSync('chmod', ['a-w', locked]);
@@ -425,6 +428,18 @@ describe('a smart archive', () => {
     await archiveWorktree({ repo, dir: wt, id: 'd1', archivesDir: archives });
     mkdirSync(wt);
     await expect(archiveWorktree({ repo, dir: wt, id: 'd1', archivesDir: archives })).rejects.toThrow(/already archived/);
+  });
+
+  it('finishing an archive a quit cut short keeps what it saved and only removes the folder (B2-62)', async () => {
+    const before = files();
+    const m = await archiveWorktree({ repo, dir: wt, id: 'q1', archivesDir: archives });
+    // The quit came before the folder went: some of it is still there.
+    put(path.join(wt, 'node_modules/half/gone.js'), 'x');
+    const again = await archiveWorktree({ repo, dir: wt, id: 'q1', archivesDir: archives, resume: true });
+    expect(again.snapshot).toBe(m.snapshot);
+    expect(existsSync(wt)).toBe(false);
+    await restoreWorktree({ repo, dir: wt, id: 'q1', archivesDir: archives });
+    expect(files()).toEqual(before);
   });
 
   it('won’t archive a submodule with files of its own git ignores, a stash, or a branch only here', async () => {

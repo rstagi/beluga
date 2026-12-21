@@ -1,4 +1,5 @@
 import type { CarriedFile, Issue } from '../board/model.js';
+import type { CarriedWork } from './carry.js';
 import type { LogItem } from '../store.js';
 import { type MilestoneRun, type Plan, type PlanAlong, type PlanBody, type PlanMove, allTasks, planMainMerge, planPlaces, taskById } from './model.js';
 import type { PlanView } from './progress.js';
@@ -13,7 +14,8 @@ import type { PlanView } from './progress.js';
  */
 
 export interface PlanPackage {
-  readonly version: 1;
+  /** 2: it carries changes not committed or scratch files (an older Beluga there refuses it rather than drop them). */
+  readonly version: 1 | 2;
   readonly plan: Plan;
   /** Its conversation: what it's called and what was said there. */
   readonly home: { readonly name: string; readonly items: readonly LogItem[] };
@@ -27,6 +29,8 @@ export interface PlanPackage {
   readonly git?: PlanBranches;
   /** Each of its other projects the same way, with its id on the old computer. */
   readonly others?: ReadonlyArray<{ readonly id: string; readonly project: MoveProject; readonly git?: PlanBranches }>;
+  /** Its open milestones' worktrees: their changes not committed and scratch folders, as they are (BLG-1447). */
+  readonly carry?: readonly CarriedWork[];
 }
 
 /** A project as the other computer finds it: by origin, else by name. */
@@ -43,7 +47,7 @@ export interface MoveCheck {
   readonly blocked?: string;
   /** What's at work in it right now, in words: Pause and Move waits for these to finish their turn. */
   readonly running: readonly string[];
-  /** Worktrees of it with changes not committed (task keys, or milestone titles): asked about first. */
+  /** Worktrees of it with changes not committed (milestone titles): they go along as they are, never committed for you. */
   readonly dirty: readonly string[];
   readonly paused: boolean;
   /** The first of its projects. */

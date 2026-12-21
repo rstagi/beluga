@@ -4,6 +4,8 @@ import { DEFAULT_LABELS } from '../core/board/labels.js';
 import type { BodyInput, DecisionInput, MilestoneInput, PlanOp, TaskInput } from '../core/plans/edit.js';
 import { FINDING_KINDS, type ReviewFinding } from '../core/plans/model.js';
 import type { PlanTools } from './types.js';
+import type { AgentRef } from '../protocol.js';
+import { RUNTIME_NAMES } from '../shared/agent-label.js';
 
 /**
  * A plan as Claude's tools (server `beluga_plan`), in the plan's home conversation: write the plan
@@ -48,6 +50,22 @@ const DEPENDS_ON = z
   .array(z.string().max(40))
   .describe('Ids of earlier milestones this one really builds on: it opens once they pass. Leave out to infer it from tasks’ blocked_by; [] runs it alongside from the start');
 
+const BUILDER = z
+  .object({
+    runtime: z.string().regex(/^[a-z][\w-]{0,31}$/).describe('claude, codex, opencode, antigravity, copilot, or local'),
+    model: z.string().min(1).max(64).optional().describe('Its model ("opus", "gpt-5"); a local model: <endpoint>/<model>'),
+  })
+  .describe('Only when the user asked for it: the agent and model that builds this milestone (else the plan’s builder)');
+
+/** A tool's builder → an agent as plans keep it (its label from its runtime). */
+const builderInput = (b: z.infer<typeof BUILDER>): AgentRef => ({ runtime: b.runtime, label: RUNTIME_NAMES[b.runtime] ?? b.runtime, ...(b.model ? { model: b.model } : {}) });
+
+const RUNS_ON = z
+  .string()
+  .min(1)
+  .max(200)
+  .describe('Only when the user asked for it: where this milestone is built: here, one of the user’s computers or factories by name (plan_get lists them), or best (picked at launch). The plan itself stays here');
+
 const MILESTONE = z.object({
   id: id.optional(),
   title: z.string().min(1).max(200),
@@ -55,6 +73,8 @@ const MILESTONE = z.object({
   criteria: lines(12).describe('Pass criteria: concrete, checkable'),
   autonomy: AUTONOMY.optional(),
   depends_on: DEPENDS_ON.optional(),
+  builder: BUILDER.optional(),
+  runs_on: RUNS_ON.optional(),
   tasks: z.array(TASK),
 });
 
@@ -119,6 +139,8 @@ const GATE = {
   milestone: z.string().min(1).max(400).describe('The milestone’s id (or its title)'),
   verdict: z.preprocess(verdictOf, z.enum(['pass', 'fail'])),
   notes: z.preprocess(notesOf, z.string().trim().min(1).max(200_000)).describe('Per criterion: what you checked and what you found (one line each). Plain text'),
+  commit: z.string().trim().min(4).max(80).optional().describe('The commit (or changeset) you checked: a re-check runs only what changed since'),
+  worktree: z.string().trim().min(1).max(4096).optional().describe('The temporary worktree you checked in, kept after a fail: a re-check reuses it'),
 };
 
 /** A tool's decision → the plan's. */
@@ -129,8 +151,8 @@ type Milestone = z.infer<typeof MILESTONE>;
 
 /** A tool's milestone → the plan's (depends_on → dependsOn, tasks converted). */
 export function milestoneInput(m: Partial<Milestone>): MilestoneInput {
-  const { depends_on, tasks, ...rest } = m;
-  return { ...rest, title: m.title ?? '', ...(depends_on ? { dependsOn: depends_on } : {}), tasks: (tasks ?? []).map((t) => taskInput(t) as TaskInput) } as MilestoneInput;
+  const { depends_on, tasks, builder, runs_on, ...rest } = m;
+  return { ...rest, title: m.title ?? '', ...(depends_on ? { dependsOn: depends_on } : {}), ...(builder ? { agent: builderInput(builder) } : {}), ...(runs_on ? { runsOn: runs_on } : {}), tasks: (tasks ?? []).map((t) => taskInput(t) as TaskInput) } as MilestoneInput;
 }
 
 /** A tool's task → the plan's (blocked_by → blockedBy; the board key stays for the plan to find). */
@@ -157,7 +179,7 @@ export function taskInput(t: Partial<Task>): Partial<TaskInput> & { readonly iss
 const OP = z.discriminatedUnion('op', [
   z.object({ op: z.literal('retitle'), title: z.string().max(200).optional(), goal: z.string().max(4000).optional() }),
   z.object({ op: z.literal('add_milestone'), milestone: MILESTONE.partial({ tasks: true, criteria: true }), after: z.string().max(40).optional() }),
-  z.object({ op: z.literal('update_milestone'), id: z.string().max(40), title: z.string().max(200).optional(), goal: z.string().max(4000).optional(), criteria: lines(12).optional(), autonomy: AUTONOMY.optional(), depends_on: DEPENDS_ON.optional() }),
+  z.object({ op: z.literal('update_milestone'), id: z.string().max(40), title: z.string().max(200).optional(), goal: z.string().max(4000).optional(), criteria: lines(12).optional(), autonomy: AUTONOMY.optional(), depends_on: DEPENDS_ON.optional(), builder: BUILDER.nullable().optional(), runs_on: RUNS_ON.nullable().optional() }),
   z.object({ op: z.literal('remove_milestone'), id: z.string().max(40) }),
   z.object({ op: z.literal('add_task'), milestone: z.string().max(40), task: TASK, after: z.string().max(40).optional() }),
   z.object({ op: z.literal('update_task'), id: z.string().max(40), patch: TASK.partial() }),
@@ -176,8 +198,8 @@ export function toOps(ops: ReadonlyArray<z.infer<typeof OP>>): PlanOp[] {
       case 'add_milestone':
         return { op: 'add_milestone', milestone: { ...milestoneInput(o.milestone), criteria: o.milestone.criteria ?? [] }, ...(o.after ? { after: o.after } : {}) };
       case 'update_milestone': {
-        const { depends_on, ...rest } = o;
-        return { ...rest, ...(depends_on ? { dependsOn: depends_on } : {}) };
+        const { depends_on, builder, runs_on, ...rest } = o;
+        return { ...rest, ...(depends_on ? { dependsOn: depends_on } : {}), ...(builder === null ? { agent: null } : builder ? { agent: builderInput(builder) } : {}), ...(runs_on === null ? { runsOn: null } : runs_on ? { runsOn: runs_on } : {}) };
       }
       case 'add_task':
         return { op: 'add_task', milestone: o.milestone, task: taskInput(o.task) as TaskInput, ...(o.after ? { after: o.after } : {}) };
@@ -219,7 +241,7 @@ export function createPlanToolDefs(plan: PlanTools) {
       'plan_gate',
       'Record your check of a milestone whose tasks are finished: pass or fail, with notes saying per criterion what you checked and found.',
       GATE,
-      (a) => guarded(() => plan.gate(a.milestone, a.verdict, a.notes.length > GATE_NOTES_MAX ? `${a.notes.slice(0, GATE_NOTES_MAX - 20).trimEnd()}\n[notes cut short]` : a.notes)),
+      (a) => guarded(() => plan.gate(a.milestone, a.verdict, a.notes.length > GATE_NOTES_MAX ? `${a.notes.slice(0, GATE_NOTES_MAX - 20).trimEnd()}\n[notes cut short]` : a.notes, { ...(a.commit ? { commit: a.commit } : {}), ...(a.worktree ? { worktree: a.worktree } : {}) })),
     ),
     tool(
       'plan_review',

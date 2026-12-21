@@ -5,7 +5,7 @@ import type { Workspace } from '../src/workspaces/types.js';
 import type { CcAgent, CcSession } from '../src/core/claude-code/model.js';
 import type { SubAgent } from '../packages/mac/src/claude-code/subagents-model.js';
 import { HANDLERS } from '../src/ipc/handlers.js';
-import { type ThreadFamilyRow, type ThreadFamilySource, agentFamilyRow, threadsAwaited, harnessOf, mixedHarnesses, threadFamilyRow, threadFamilyView, orderRows, panelRows, startedBy, subAgentsView, threadSender, threadStarts, threadStateOf } from '../packages/mac/src/threads/threads-model.js';
+import { type ThreadFamilyRow, type ThreadFamilySource, agentFamilyRow, awaitedIn, awaitedWords, threadsAwaited, harnessOf, mixedHarnesses, threadFamilyRow, threadFamilyView, orderRows, panelRows, startedBy, subAgentsView, threadSender, threadStarts, threadStateOf } from '../packages/mac/src/threads/threads-model.js';
 
 const thread = (parent: string, startedAt = 1, extra: Partial<ThreadRecord> = {}): ThreadRecord => ({ parent, parentTitle: 'parent', root: parent, depth: 1, task: 't', startedAt, owed: [], ...extra });
 const ws = (id: string, extra: Partial<Workspace> = {}): Workspace => ({ id, name: id, kind: 'chat', projectId: 'p', external: false, path: `/${id}`, projectRoot: '/p', createdAt: 1, ...extra }) as Workspace;
@@ -89,6 +89,13 @@ describe('a thread’s mark and state', () => {
     const asking = { log: [{ type: 'agent', channel: 'ws:x', status: 'started', steps: [], subagents: [], text: '' }], approvals: [], questions: [{ channel: 'ws:x' }] } as never;
     expect(threadStateOf(asking, ws('x', { thread: thread('ws:top', 1) }))).toBe('needs_you');
   });
+
+  it('BLG-1619: an owed turn whose card ended is not Queued, and the parent stops waiting on it', () => {
+    const kid = ws('kid', { thread: thread('ws:top', 1, { owed: ['r'], outcome: done() }) });
+    const ended = { ...source([ws('top'), kid]), log: [{ type: 'agent', requestId: 'r', channel: 'ws:kid', status: 'done', ts: 1, endTs: 2, steps: [], subagents: [], text: 'ok' }] } as never;
+    expect(threadStateOf(ended, kid)).toBe('done');
+    expect(awaitedIn(ended, 'ws:top')).toEqual([]);
+  });
 });
 
 describe('a chat waiting on its threads', () => {
@@ -107,6 +114,35 @@ describe('a chat waiting on its threads', () => {
     expect(threadsAwaited({ ...at([top, ...kids], { log: [running('work')] }), prefs: { agentThreads: false } } as ThreadFamilySource, 'top')).toEqual([]);
     expect(threadsAwaited(at([top, kids[2]!]), 'top')).toEqual([]);
     expect(threadsAwaited(at([{ ...top, archived: true } as Workspace, ...kids], { log: [running('work')] }), 'top')).toEqual([]);
+  });
+
+  it('BLG-1415: lists the worktrees it started while they work, by task key, in any chat', () => {
+    const started = [ws('t1', { kind: 'worktree', startedInChat: 'ws:top' }), ws('t2', { kind: 'worktree', startedInChat: 'ws:top' }), ws('idle', { kind: 'worktree', startedInChat: 'ws:top' }), ws('r1', { kind: 'worktree', askedFrom: { chat: 'room' } })];
+    const st = at([top, ...started], { log: [running('t1'), running('t2'), running('r1')], questions: [{ channel: 'ws:t2' }], board: { issues: [{ key: 'BLG-9', worktrees: ['t1'] }] } });
+    const rows = awaitedIn(st, 'ws:top');
+    expect(rows.map((r) => [r.kind, r.title, r.state])).toEqual([['worktree', 't2', 'needs_you'], ['worktree', 'BLG-9', 'running']]);
+    expect(awaitedWords(rows)).toEqual({ lead: 'Waiting on 2 worktrees', needs: 1 });
+    expect(awaitedIn({ ...st, prefs: { agentThreads: false } } as ThreadFamilySource, 'ws:top')).toHaveLength(2);
+    expect(awaitedIn(at([top, ...started]), 'ws:top')).toEqual([]);
+  });
+
+  it('a worktree that only posts a note back (start_worktree, askedFrom) is not waited on: the chat did not listen', () => {
+    const started = [ws('r1', { kind: 'worktree', askedFrom: { chat: 'mac:assistant' } }), ws('t1', { kind: 'worktree', startedInChat: 'mac:assistant' })];
+    const st = at([top, ...started], { log: [running('r1'), running('t1')] });
+    expect(awaitedIn(st, 'mac:assistant').map((r) => r.id)).toEqual(['t1']);
+    expect(awaitedIn(at([top, started[0]!], { log: [running('r1')] }), 'mac:assistant')).toEqual([]);
+  });
+
+  it('a task worktree leaves the strip when its run finishes, fails or stops, or it is archived', () => {
+    const t1 = ws('t1', { kind: 'worktree', startedInChat: 'room' });
+    const ended = (status: string) => ({ ...running('t1'), status });
+    for (const status of ['done', 'error', 'interrupted']) expect(awaitedIn(at([top, t1], { log: [ended(status)] }), 'room')).toEqual([]);
+    expect(awaitedIn(at([top, { ...t1, archived: true } as Workspace], { log: [running('t1')] }), 'room')).toEqual([]);
+  });
+
+  it('says threads and worktrees together', () => {
+    const row = (kind: ThreadFamilyRow['kind']) => ({ kind, state: 'running' }) as ThreadFamilyRow;
+    expect(awaitedWords([row('thread'), row('thread'), row('worktree')]).lead).toBe('Waiting on 2 threads and a worktree');
   });
 });
 

@@ -6,25 +6,23 @@ import { Group, Row, Select, Switch } from './settings-controls.js';
 export function AgentThreadsSettings() {
   const api = useApi();
   const on = useApp((st) => st.prefs.agentThreads ?? false);
-  const offer = useApp((st) => st.prefs.threadOffer ?? 'ask');
+  const move = useApp((st) => st.prefs.moveToWorktree ?? 'auto');
   return (
     <Group title="Agent threads">
-      <Row label="Let your agents start threads" detail="An agent can start child chats, each with its own agent, and read their results. Only you change this. It applies from the next run.">
+      <Row label="When a chat needs to change files" detail="The chat gets a new worktree of the project and goes on there, with the whole conversation. Ask me first shows a card before each one.">
+        <Select
+          label="When a chat needs to change files"
+          value={move}
+          onChange={(v) => void api.session.setPrefs({ moveToWorktree: v === 'ask' ? 'ask' : 'auto' })}
+          options={[
+            { value: 'auto', label: 'Right away' },
+            { value: 'ask', label: 'Ask me first' },
+          ]}
+        />
+      </Row>
+      <Row label="Let your agents start threads" detail="An agent can start child chats, each with its own agent, for big separate jobs at the same time, and read their results. Only you change this. It applies from the next run.">
         <Switch label="Agent threads" on={on} onChange={(v) => void api.session.setPrefs({ agentThreads: v })} />
       </Row>
-      {on ? null : (
-        <Row label="When a chat in a main folder needs a change" detail="Ask me offers a thread, so the chat stays where it is. Move takes the chat to a new worktree.">
-          <Select
-            label="When a chat needs a change"
-            value={offer}
-            onChange={(v) => void api.session.setPrefs({ threadOffer: v === 'move' ? 'move' : 'ask' })}
-            options={[
-              { value: 'ask', label: 'Ask me' },
-              { value: 'move', label: 'Move the chat' },
-            ]}
-          />
-        </Row>
-      )}
     </Group>
   );
 }

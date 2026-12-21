@@ -2,7 +2,7 @@ import type { AppState } from '../core/store.js';
 import { defaultAgentOf } from '../protocol.js';
 import { familyIds, handmadeIn, projectFamily } from '../core/threads/family.js';
 import { parentIdOf } from '../core/threads/holder.js';
-import { type ThreadLive, type ThreadNode, deriveThreadState, subtree } from '../core/threads/model.js';
+import { type RequestEnd, type ThreadLive, type ThreadNode, deriveThreadState, requestEnd, settleStale, subtree } from '../core/threads/model.js';
 import { type ThreadState, isThreadWorking } from '../shared/threads.js';
 import type { Workspace } from '../workspaces/types.js';
 import { isRunning } from './format.js';
@@ -44,16 +44,19 @@ export function mixedHarnesses(state: Pick<AppState, 'prefs' | 'projects' | 'sel
 }
 
 /**
- * A thread's state on this screen. The rules are the daemon's; a turn that is owed with no run yet
- * is on its way here, because the daemon writes "interrupted" itself after a restart.
+ * A thread's state on this screen. The rules are the daemon's. A turn that is owed with no run yet
+ * and no card yet is on its way here: queued. One whose card ended already is not: the daemon
+ * settles it (settleStale), and this shows what it settles to.
  */
 export function threadStateOf(state: LiveSource, ws: Workspace): ThreadState | undefined {
-  if (!ws.thread) return undefined;
+  const thread = ws.thread;
+  if (!thread) return undefined;
   const channel = `${WS}${ws.id}`;
   const activity = activityOf(state.log, channel);
   const live: ThreadLive | undefined = activity.running ? { run: 'running', ...(activity.awaiting || state.approvals.some((a) => a.channel === channel) || state.questions.some((q) => q.channel === channel) ? { needsYou: true } : {}) } : undefined;
-  if (!live && ws.thread.owed.length) return 'queued';
-  return deriveThreadState(ws.thread, live);
+  if (live || !thread.owed.length) return deriveThreadState(thread, live);
+  const endOf = (id: string): RequestEnd | undefined => requestEnd(state.log, channel, id);
+  return thread.owed.some((id) => !endOf(id)) ? 'queued' : deriveThreadState(settleStale(thread, endOf, Date.now()));
 }
 
 /**

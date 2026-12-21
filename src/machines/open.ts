@@ -2,7 +2,7 @@
  * The buttons that open a file or folder on this Mac, for one on one of your computers (BLG-794).
  * Finder and this Mac's editor can't reach a headless computer, so a remote page does instead:
  * Open in Editor opens it in VS Code or Cursor over Remote-SSH when the computer was added over
- * SSH; Show in Finder becomes Download for a single file (it comes to this Mac) and Copy Path for a
+ * SSH; Show in Finder shows a single file's copy on this Mac (BLG-1417) and becomes Copy Path for a
  * folder. Go to Code needs nothing here: it opens the streamed file in the reader. Browser-safe.
  */
 
@@ -21,7 +21,10 @@ export function remoteEditorUrl(editor: RemoteEditor, host: string, absPath: str
   return `${editor}://vscode-remote/ssh-remote+${host}${path}${line && line > 0 ? `:${Math.floor(line)}` : ''}`;
 }
 
-/** What a remote page does for Show in Finder: a file comes down, a folder's path is copied. */
+/** A picture or file a chat on a computer posts is copied to this Mac on its own up to this size (BLG-1417). */
+export const POSTED_COPY_BYTES = 32 * 1024 * 1024;
+
+/** What a remote page does for Show in Finder: a file is copied here and shown (BLG-1417), a folder's path is copied. */
 export const revealThere = (kind: 'file' | 'folder'): 'download' | 'copy' => (kind === 'file' ? 'download' : 'copy');
 
 /** The button's words for it. */

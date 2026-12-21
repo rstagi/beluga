@@ -86,6 +86,7 @@ const SUBCOMMANDS: Readonly<Record<string, ReadonlySet<string>>> = {
   make: new Set(['-C', '-f', '-j']),
   terraform: new Set(['-chdir']),
   helm: new Set(['-n', '--namespace', '--kube-context']),
+  cm: new Set(),
 };
 /** Subcommands that are a group: the word after them is kept too ("pr create", "run build", "compose up"). */
 const GROUPS: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -152,6 +153,9 @@ const EFFECTS: readonly CommandEffect[] = ['commit', 'pr_open', 'test'];
 function effectOf(c: Named): CommandEffect | undefined {
   if (c.name === 'git' && c.subcommand === 'commit') return 'commit';
   if (c.name === 'gh' && c.subcommand === 'pr create') return 'pr_open';
+  // Plastic SCM: a check-in is its commit, a code review its pull request.
+  if (c.name === 'cm' && (c.subcommand === 'checkin' || c.subcommand === 'ci')) return 'commit';
+  if (c.name === 'cm' && c.subcommand === 'codereview') return 'pr_open';
   if (TEST_RUNNERS.has(c.name) || (TEST_TOOLS.has(c.name) && TEST_SUBCOMMAND.test(c.subcommand ?? ''))) return 'test';
   return undefined;
 }

@@ -16,8 +16,12 @@ const snooze: TriageEvent = { kind: 'snooze', at: AT, until: AT + 60_000, seen: 
 const after = (record: ChatTriage | undefined, event: TriageEvent, facts: TriageFacts = idle) => categoryOf(applyTriage(record, event), facts);
 
 describe('categoryOf', () => {
-  it('a raised hand wins over everything', () => {
-    expect(categoryOf({ ...snoozed, ...settled }, { handRaised: true, working: true })).toBe('active');
+  it('a snooze wins over a raised hand (BLG-74)', () => {
+    expect(categoryOf(snoozed, { handRaised: true, working: true })).toBe('snoozed');
+    expect(categoryOf({ ...snoozed, ...settled }, hand)).toBe('snoozed');
+  });
+  it('a raised hand wins over a settle and over work', () => {
+    expect(categoryOf(settled, { handRaised: true, working: true })).toBe('active');
   });
   it('a snooze wins over a settle and over work', () => {
     expect(categoryOf({ ...snoozed, ...settled }, busy)).toBe('snoozed');
@@ -78,11 +82,17 @@ describe('the transition table', () => {
     expect(categoryOf(next, busy)).toBe('working');
   });
 
-  it('Snoozed, hand raised: Active with backAt', () => {
+  it('Snoozed, hand raised: stays Snoozed till its time (BLG-74)', () => {
     const next = applyTriage(snoozed, { kind: 'hand_raised', at: AT });
-    expect(next.snoozed).toBeUndefined();
-    expect(next.backAt).toBe(AT);
-    expect(categoryOf(next, idle)).toBe('active');
+    expect(next.snoozed).toEqual(snoozed.snoozed);
+    expect(next.backAt).toBeUndefined();
+    expect(categoryOf(next, hand)).toBe('snoozed');
+  });
+
+  it('Snoozed with a hand up, its time ends: Active with backAt, the hand still up', () => {
+    const next = applyTriage(applyTriage(snoozed, { kind: 'hand_raised', at: AT }), { kind: 'wake', at: AT + 1 });
+    expect(next.backAt).toBe(AT + 1);
+    expect(categoryOf(next, hand)).toBe('active');
   });
 
   it('Snoozed, your message: Active or Working, no backAt', () => {
@@ -206,12 +216,13 @@ describe('handRaisedOf', () => {
     expect(handRaisedOf(undefined, open())).toBe(false);
   });
 
-  it('a question open at snooze time does not end the snooze; a new question does', () => {
+  it('a question open at snooze time raises no hand; a new one does', () => {
     const record: ChatTriage = { snoozed: { at: 500, until: 5_000, seen: ['q1'] } };
     expect(handRaisedOf(record, open('q1'))).toBe(false);
     expect(categoryOf(record, { handRaised: handRaisedOf(record, open('q1')), working: false })).toBe('snoozed');
     expect(handRaisedOf(record, open('q1', 'q2'))).toBe(true);
-    expect(categoryOf(record, { handRaised: handRaisedOf(record, open('q1', 'q2')), working: false })).toBe('active');
+    // Later wins: the new question waits for the reminder (BLG-74).
+    expect(categoryOf(record, { handRaised: handRaisedOf(record, open('q1', 'q2')), working: false })).toBe('snoozed');
   });
 
   it('a failed run older than the snooze does not end it; a newer one does', () => {
@@ -225,8 +236,9 @@ describe('handRaisedOf', () => {
     expect(handRaisedOf(settled, { ...open(), failedAt: 600 })).toBe(false);
   });
 
-  it('a stuck plan raises a hand, also through a snooze', () => {
+  it('a stuck plan raises a hand, also through a snooze, but stays in Later', () => {
     expect(handRaisedOf(snoozed, { openIds: [], planStuck: true })).toBe(true);
+    expect(categoryOf(snoozed, hand)).toBe('snoozed');
   });
 });
 

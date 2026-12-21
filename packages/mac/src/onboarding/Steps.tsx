@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Icon } from '../components/Icon.js';
 import { EASE_OUT, Rise, Words } from './fx.js';
 import { Mark } from './Mark.js';
-import { ACCOUNT_FILE, type Step, sceneFirst } from './onboarding-model.js';
+import { JOIN_DEVICES, type Step, sceneFirst } from './onboarding-model.js';
 import { Archive } from './scenes/Archive.js';
 import { Earnings } from './scenes/Earnings.js';
 import { Friends } from './scenes/Friends.js';
@@ -17,7 +17,7 @@ import { TOUR_COPY } from './tour-copy.js';
 import s from './onboarding.module.css';
 
 /** The welcome: the mark draws itself, the name and the one-line promise come into focus. */
-export function Hello({ onStart, onAccountFile }: { readonly onStart: () => void; readonly onAccountFile?: () => void }) {
+export function Hello({ onStart, onJoin }: { readonly onStart: () => void; readonly onJoin?: () => void }) {
   const still = useReducedMotion() ?? false;
   return (
     <div className={s.hello}>
@@ -40,10 +40,10 @@ export function Hello({ onStart, onAccountFile }: { readonly onStart: () => void
         <GlowButton onClick={onStart} autoFocus>
           Set Up Beluga <Icon name="arrowRight" size={13} />
         </GlowButton>
-        {onAccountFile ? (
-          <span title={ACCOUNT_FILE.detail}>
-            <GlowButton onClick={onAccountFile} quiet>
-              <Icon name="key" size={13} /> {ACCOUNT_FILE.label}
+        {onJoin ? (
+          <span title={JOIN_DEVICES.detail}>
+            <GlowButton onClick={onJoin} quiet>
+              <Icon name="link" size={13} /> {JOIN_DEVICES.label}
             </GlowButton>
           </span>
         ) : null}
@@ -147,7 +147,7 @@ export function Ready({ projects, loading, onAddProject, onOpen }: { readonly pr
         {!projects && loading
           ? 'Beluga is finding your projects. They show up in the sidebar in a moment.'
           : has
-          ? `Your ${projects === 1 ? 'project is' : `${projects} projects are`} here. Start a worktree from any of them, and your agent gets to work on its own branch.`
+          ? `Your ${projects === 1 ? 'project is' : `${projects} projects are`} here. Start a chat in any of them: your agent gets a worktree on its own branch when it changes files.`
           : 'Add a project to begin. Beluga finds its branches and worktrees, and every new task gets its own.'}
       </Rise>
       <Rise delay={1.05} className={s.readyButtons}>

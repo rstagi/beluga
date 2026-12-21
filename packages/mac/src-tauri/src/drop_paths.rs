@@ -17,6 +17,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use webview2_com::{take_pwstr, WebMessageReceivedEventHandler};
 use windows_core::{Interface, PWSTR};
 
+/// When files were last dropped on the window (ms since 1970; 0: never), for page_failed.rs.
+pub static LAST_DROP_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// What the page hears back: its own number for the drop, and the paths in the order it gave the files.
 #[derive(Clone, Serialize)]
 struct Dropped {
@@ -83,6 +86,10 @@ pub fn install(window: &WebviewWindow) {
             let Some(id) = drop_id(&take_pwstr(message)) else {
                 return Ok(());
             };
+            LAST_DROP_AT.store(
+                crate::page_failed::now_ms(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
             // SAFETY: as above.
             let paths = unsafe { paths_of(&args) }.unwrap_or_default();
             let _ = target.emit_to(target.label(), "file-drop-paths", Dropped { id, paths });

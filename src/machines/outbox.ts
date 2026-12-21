@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { readJson, writeJson } from '../net/mesh/files.js';
-import type { OutboxView } from './outbox-words.js';
+import { type OutboxView, PHONE_WAITS } from './outbox-words.js';
 
-export type { OutboxView } from './outbox-words.js';
+export { type OutboxView, PHONE_WAITS } from './outbox-words.js';
 
 /**
  * Words sent to a computer that's offline wait here and send themselves (BLG-1333). The door
@@ -15,6 +15,7 @@ export type { OutboxView } from './outbox-words.js';
 
 /** The calls that wait for a computer that's offline: a message in a conversation. */
 export const WAITS: ReadonlySet<string> = new Set(['session.submit']);
+const MAY_WAIT: ReadonlySet<string> = new Set([...WAITS, ...PHONE_WAITS]);
 
 export const OUTBOX_FILE = 'machine-outbox.json';
 /** At most this many wait per computer, and in all. */
@@ -34,12 +35,23 @@ type Item = z.infer<typeof Item>;
 
 const File = z.object({ v: z.literal(1), items: z.array(z.unknown()).max(MAX_IN_ALL * 2) });
 
-/** The conversation a session.submit goes to, as it said ('room' when it named none). */
-const channelOfCall = (args: readonly unknown[]): string => {
+/** A phone's ask: `{ target: { topic?, project? }, text }`. */
+const askOf = (args: readonly unknown[]): { target?: { topic?: unknown }; text?: unknown } => (args[0] && typeof args[0] === 'object' ? (args[0] as { target?: { topic?: unknown }; text?: unknown }) : {});
+
+/** The conversation a call goes to, as it said ('room' when a message named none, 'new' for a new one). */
+const channelOfCall = (method: string, args: readonly unknown[]): string => {
+  if (method === 'workspaces.startWorktree') return 'new';
+  if (method === 'companion.ask') {
+    const topic = askOf(args).target?.topic;
+    return typeof topic === 'string' && topic.startsWith('conv:') ? topic.slice(5) : 'new';
+  }
   const opts = args[1] as { channel?: unknown } | undefined;
   return typeof opts?.channel === 'string' ? opts.channel : 'room';
 };
-const textOfCall = (args: readonly unknown[]): string => (typeof args[0] === 'string' ? args[0] : '');
+const textOfCall = (method: string, args: readonly unknown[]): string => {
+  const text = method === 'companion.ask' ? askOf(args).text : method === 'workspaces.startWorktree' ? args[1] : args[0];
+  return typeof text === 'string' ? text : '';
+};
 
 /** How one waiting call went when sent: answered (sent), refused by the computer, or the link was gone. */
 export type Sent = 'sent' | 'refused' | 'unreachable';
@@ -63,7 +75,7 @@ export class MachineOutbox {
 
   /** Keep a call for computer `machine`; resolves its id, or throws why it can't wait. */
   add(machine: string, method: string, args: readonly unknown[]): string {
-    if (!WAITS.has(method)) throw new Error(`${method} doesn’t wait for a computer`);
+    if (!MAY_WAIT.has(method)) throw new Error(`${method} doesn’t wait for a computer`);
     if (JSON.stringify(args).length > MAX_CALL_BYTES) throw new Error('That message is too long to wait; send it when the computer is back');
     if (this.items.filter((i) => i.machine === machine).length >= MAX_PER_COMPUTER) throw new Error(`${MAX_PER_COMPUTER} messages already wait for this computer; send more when it’s back`);
     if (this.items.length >= MAX_IN_ALL) throw new Error('Too many messages wait for your computers; send more when they’re back');
@@ -75,8 +87,8 @@ export class MachineOutbox {
   /** What waits for a computer (in a conversation, when given), oldest first. */
   list(machine: string, channel?: string): OutboxView[] {
     return this.items
-      .filter((i) => i.machine === machine && (channel === undefined || channelOfCall(i.args) === channel))
-      .map((i) => ({ id: i.id, channel: channelOfCall(i.args), text: textOfCall(i.args).slice(0, 2000), at: i.at }));
+      .filter((i) => i.machine === machine && (channel === undefined || channelOfCall(i.method, i.args) === channel))
+      .map((i) => ({ id: i.id, channel: channelOfCall(i.method, i.args), text: textOfCall(i.method, i.args).slice(0, 2000), at: i.at }));
   }
 
   /** How many wait for a computer. */

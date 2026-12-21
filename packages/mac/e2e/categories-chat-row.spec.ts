@@ -87,7 +87,6 @@ test('the picked chats regenerate their titles and settle at once, and a settled
   await expect(page.getByRole('menuitem', { name: 'Remind Me Later About 3 Chats' })).toBeVisible();
   await shot(page, 'bulk-1-menu');
   await page.getByRole('menuitem', { name: 'Regenerate 3 Titles' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Regenerated titles of 3 chats.' })).toBeVisible({ timeout: 20_000 });
   for (const ask of asks) await expect(row(ask)).toBeVisible();
   await shot(page, 'bulk-2-regenerated');
 

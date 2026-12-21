@@ -2,7 +2,7 @@ import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon.js';
 import { APP_VERSION } from '../lib/boot.js';
-import { useApi, useApp, useBeluga } from '../lib/beluga.js';
+import { toast, useApi, useApp, useBeluga } from '../lib/beluga.js';
 import { useProjectsState } from '../lib/projects-state.js';
 import { stillLoading } from '../lib/projects-state-model.js';
 import { levelOnLeave } from '@beluga/core/telemetry-store.js';
@@ -17,6 +17,7 @@ import { type Prepared, prepareWormhole } from './finale-sound.js';
 import { WORMHOLE, WORMHOLE_TOTAL, Wormhole } from './Wormhole.js';
 import { EASE_OUT, SPRING } from './fx.js';
 import { useSignInWithFile } from '../dialogs/AccountSettings.js';
+import { JoinYourDevices } from '../machines/JoinYourDevices.js';
 import { SHOW_WELCOME, type Step, afterAccess, afterAccountFile, afterTour, clearPlace, groupOf, inAccess, inTour, lastSettingOf, resumeAt, saveMark, savePlace, shouldShow, stepBy, stepIndex, stepsFor, tourPlace, wasDone } from './onboarding-model.js';
 import { PhoneStep } from './PhoneStep.js';
 import { ShareStep } from './ShareStep.js';
@@ -125,7 +126,7 @@ function Progress({ step, steps, go }: { readonly step: Step; readonly steps: re
  * underneath, so finishing simply lifts this away).
  */
 export function Onboarding({ start = 'hello', fade = false, onClose, onArrive, onPick }: { readonly start?: Step; readonly fade?: boolean; readonly onClose: (how: 'finished' | 'skipped') => void; readonly onArrive?: () => void; readonly onPick?: () => void }) {
-  const { ui } = useBeluga();
+  const { ui, client } = useBeluga();
   const api = useApi();
   const prefs = usePrefs();
   const projects = useApp((st) => st.projects.filter((p) => p.root).length);
@@ -160,6 +161,8 @@ export function Onboarding({ start = 'hello', fade = false, onClose, onArrive, o
   const next = (): void => (step === 'ready' ? finish('finished') : go(stepBy(step, 1, steps)));
   // I Have an Account File (BLG-1346): signed in with it, the setup goes on from your agents.
   const accountFile = useSignInWithFile(() => go(afterAccountFile()));
+  // I Already Use Beluga (BLG-1398): joined your devices from another Mac or PC, the setup goes on the same way.
+  const [joining, setJoining] = useState(false);
   const back = (): void => go(stepBy(step, -1, steps));
   const exit = useRef<ReturnType<typeof setTimeout>>(undefined);
   const beats = useRef<Array<ReturnType<typeof setTimeout>>>([]);
@@ -279,7 +282,7 @@ export function Onboarding({ start = 'hello', fade = false, onClose, onArrive, o
               exit="exit"
               transition={{ duration: 0.45, ease: EASE_OUT }}
             >
-              {step === 'hello' ? <Hello onStart={next} onAccountFile={() => void accountFile.start()} /> : null}
+              {step === 'hello' ? <Hello onStart={next} onJoin={() => setJoining(true)} /> : null}
               {step === 'yourAgents' ? <AgentsStep /> : null}
               {inTour(step) ? <Tour step={step} /> : null}
               {step === 'look' ? <Look /> : null}
@@ -327,6 +330,20 @@ export function Onboarding({ start = 'hello', fade = false, onClose, onArrive, o
       {/* Under the welcome while it waits; over the app once the welcome is gone. */}
       {step === 'ready' && !still ? <Wormhole theme={theme} since={warpAt} out={out} /> : null}
       {accountFile.sheet}
+      {joining ? (
+        <JoinYourDevices
+          onJoined={(by) => {
+            setJoining(false);
+            toast(client, `Added to your devices from ${by}.`, 'success');
+            go(afterAccountFile());
+          }}
+          onAccountFile={() => {
+            setJoining(false);
+            void accountFile.start();
+          }}
+          onClose={() => setJoining(false)}
+        />
+      ) : null}
     </MotionConfig>
     </GlassBackdrop.Provider>
   );

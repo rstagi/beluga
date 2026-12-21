@@ -231,7 +231,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 /** A program's exit code and output; what it prints is never logged. */
 const runProgram: RunProgram = (file, args, input) =>
   new Promise((resolve) => {
-    const child = execFile(file, [...args], { timeout: TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+    const child = execFile(file, [...args], { windowsHide: true, timeout: TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
       const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? ((err as { code: number }).code) : -1) : 0;
       resolve({ code, stdout: String(stdout) });
     });

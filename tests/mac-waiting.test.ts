@@ -56,6 +56,14 @@ describe('the bell’s Waiting for you', () => {
 
 
 
+  it('an ask in a chat put off till later is not on the bell till its time, as on the phone (BLG-74)', () => {
+    const later = apply(base(), { type: 'triage_set', channel: 'ws:auth', record: { snoozed: { at: 1, until: Date.now() + 3_600_000, seen: [] } } }, question('q1', 'ws:auth'));
+    expect(waitingList(later)).toEqual([]);
+    expect(bellCount(later)).toBe(0);
+    const back = apply(later, { type: 'triage_set', channel: 'ws:auth', record: { backAt: 2 } });
+    expect(waitingList(back).map((w) => w.item.id)).toEqual(['question:q1']);
+  });
+
   it('a notice about a waiting request is left out of the history and never counted twice', () => {
     const s = { ...teamUp(base()), inbox: [notice({ id: 2, need: 'team:mia:p1' }), notice({ id: 1, kind: 'done', tag: undefined })] } as AppState;
     const waiting = waitingList(s);

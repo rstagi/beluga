@@ -4,6 +4,7 @@ import { BackHandler, Modal, Pressable, StyleSheet, useWindowDimensions, View } 
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useKeyboardProgress } from '../lib/keyboard';
 import { scheduleOnRN } from 'react-native-worklets';
 import { color, elevation, spring } from '../lib/theme';
 import { KeyboardLift } from './KeyboardLift';
@@ -22,6 +23,9 @@ export function Sheet({ visible, onDismiss, children, header, maxHeight = 0.86, 
   const [mounted, setMounted] = useState(visible);
   const y = useSharedValue(height);
   const drag = useSharedValue(0);
+  // With the keyboard up, the home indicator (and Android's bar) is under it: the sheet drops that inset, so the field sits on the keyboard.
+  const keyboard = useKeyboardProgress();
+  const foot = useAnimatedStyle(() => ({ paddingBottom: 8 + insets.bottom * (1 - keyboard.value) }));
 
   useEffect(() => {
     if (visible) {
@@ -73,7 +77,7 @@ export function Sheet({ visible, onDismiss, children, header, maxHeight = 0.86, 
       {/* The card sits at the bottom of a layer the keyboard lifts (as the code entry's screen is), so a field, its chips and Send stay above it (BLG-46). */}
       <KeyboardLift style={[StyleSheet.absoluteFill, { justifyContent: 'flex-end', paddingTop: insets.top + 8 }]} pointerEvents="box-none">
         <Animated.View style={[{ maxHeight: height * maxHeight, flexShrink: 1 }, sheet]}>
-          <View style={{ borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingBottom: insets.bottom + 8, backgroundColor: elevation.card.surface, borderWidth: 1, borderBottomWidth: 0, borderColor: elevation.card.border, maxHeight: height * maxHeight, flexShrink: 1, overflow: 'hidden' }}>
+          <Animated.View style={[{ borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: elevation.card.surface, borderWidth: 1, borderBottomWidth: 0, borderColor: elevation.card.border, maxHeight: height * maxHeight, flexShrink: 1, overflow: 'hidden' }, foot]}>
             <GestureDetector gesture={pan}>
               <View>
                 <View style={{ alignItems: 'center', paddingTop: 10, paddingBottom: 6 }}>
@@ -83,7 +87,7 @@ export function Sheet({ visible, onDismiss, children, header, maxHeight = 0.86, 
               </View>
             </GestureDetector>
             {children}
-          </View>
+          </Animated.View>
         </Animated.View>
       </KeyboardLift>
     </View>

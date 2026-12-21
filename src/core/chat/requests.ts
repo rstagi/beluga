@@ -59,7 +59,7 @@ export class AnswerRequests {
     if (this.opts.handledFile) writeJson(this.opts.handledFile, this.handled);
     const request = m.claude!.request!;
     try {
-      this.opts.ask({ person: m.from, ask: request.ask, by: 'person', conversation: m.conversation, answer: m.id, ...(request.needs?.length ? { needs: [...request.needs] } : {}) });
+      this.opts.ask({ person: m.from, ask: request.ask, by: 'person', conversation: m.conversation, answer: m.id, ...(request.needs?.length ? { needs: [...request.needs] } : {}), ...(request.project ? { project: request.project } : {}) });
     } catch (err) {
       this.opts.onProblem?.(m.conversation, m.name, err instanceof Error ? err.message : String(err));
     }

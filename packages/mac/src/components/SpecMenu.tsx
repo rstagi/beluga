@@ -341,10 +341,15 @@ function LazyRows({ items }: { items: readonly ActionItem[] | (() => readonly Ac
   return <ActionRows items={list} Item={Context.Item as unknown as AnyItem} Separator={Context.Separator as unknown as AnySeparator} kit={CONTEXT_SUB} />;
 }
 
-export function ActionsDropdown({ items, children, align = 'end' }: { items: readonly ActionItem[]; children: ReactNode; align?: 'start' | 'end' }) {
+/**
+ * `open` and `onOpenChange`: the caller decides when it opens (the Windows menu button opens it only
+ * when the app's own menu didn't). Then it is always this menu, never the app's native one.
+ */
+export function ActionsDropdown({ items, children, align = 'end', open, onOpenChange }: { items: readonly ActionItem[]; children: ReactNode; align?: 'start' | 'end'; open?: boolean; onOpenChange?: (open: boolean) => void }) {
+  const controlled = open !== undefined;
   return (
-    <Dropdown.Root modal={false}>
-      <Dropdown.Trigger asChild {...nativeDropdown(() => items)}>{children}</Dropdown.Trigger>
+    <Dropdown.Root modal={false} {...(controlled ? { open } : {})} {...(onOpenChange ? { onOpenChange } : {})}>
+      <Dropdown.Trigger asChild {...(controlled ? {} : nativeDropdown(() => items))}>{children}</Dropdown.Trigger>
       <Dropdown.Portal>
         <FitContent className={s.menu} onClick={stayInMenu} onCloseAutoFocus={keepFocus} align={align}>
           <ActionRows items={items} Item={Dropdown.Item} Separator={Dropdown.Separator} />

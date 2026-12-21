@@ -74,3 +74,16 @@
 .focus:focus {
   outline: none;
 }
+/* Search and the app filter, on one line above the list. */
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.search {
+  flex: 1;
+  min-width: 0;
+}
+.none {
+  color: var(--text-3);
+}

@@ -17,7 +17,10 @@ type SyncMethod =
   | 'sync.link'
   | 'sync.unlink'
   | 'sync.pause'
-  | 'sync.now';
+  | 'sync.now'
+  | 'sync.shares'
+  | 'sync.keepHere'
+  | 'sync.leaveHere';
 type SyncHandlers = { readonly [M in SyncMethod]: (s: Session, ...args: Args<M>) => unknown };
 
 export const SYNC_HANDLERS = {
@@ -35,4 +38,7 @@ export const SYNC_HANDLERS = {
   'sync.unlink': (s, owner, share) => s.sync.unlink(owner, share),
   'sync.pause': (s, owner, share, paused) => s.sync.pause(owner, share, paused),
   'sync.now': (s, owner, share) => s.sync.syncNow(owner, share),
+  'sync.shares': (s) => s.sync.accountShares(),
+  'sync.keepHere': (s, share, dir) => s.sync.keepHere(share, dir),
+  'sync.leaveHere': (s, share) => s.sync.leaveHere(share),
 } satisfies SyncHandlers;

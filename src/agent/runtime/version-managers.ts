@@ -84,7 +84,7 @@ const runs = (file: string): boolean => {
  */
 export function miseWhich(mise: string, tool: string, opts: { readonly cwd: string; readonly env: Readonly<Record<string, string | undefined>> }): Promise<string | undefined> {
   return new Promise((resolve) => {
-    execFile(mise, ['which', tool], { cwd: opts.cwd, env: { ...opts.env }, timeout: WHICH_TIMEOUT_MS, encoding: 'utf8' }, (err, stdout) => {
+    execFile(mise, ['which', tool], { windowsHide: true, cwd: opts.cwd, env: { ...opts.env }, timeout: WHICH_TIMEOUT_MS, encoding: 'utf8' }, (err, stdout) => {
       const found = err ? undefined : stdout.split('\n')[0]?.trim();
       resolve(found && path.isAbsolute(found) && runs(found) ? found : undefined);
     });

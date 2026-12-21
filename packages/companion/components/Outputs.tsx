@@ -1,12 +1,14 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { FileJson, FileText, FileType, Film, ImageIcon, Play, ScrollText } from 'lucide-react-native';
+import { FileJson, Files, FileText, FileType, Film, ImageIcon, Play, ScrollText } from 'lucide-react-native';
 import { createContext, useContext, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 import { useFile } from '../lib/hooks';
 import type { OutputView } from '../lib/link/protocol';
 import { store } from '../lib/store';
 import { color, elevation, radius } from '../lib/theme';
+import { turnFiles } from '../lib/turn-files';
+import { Sheet } from './Sheet';
 import { IconBadge, Press, T } from './ui';
 
 /**
@@ -127,35 +129,99 @@ export function OutputGrid({ items, cols = 3, gap = 8 }: { readonly items: reado
   );
 }
 
-/** A turn's outputs, compact (BLG-71): images and files are a row of small cards. */
+/** A turn's outputs, compact (BLG-71): a few pictures, and the rest behind one chip (BLG-1446). */
 const TURN_H = 84;
 
 /**
- * What one answer made, as one strip you swipe sideways: pictures as ~110 px thumbnails, text and
- * logs as small cards (an icon, the name, the size). A tap opens the viewer, which swipes through
- * this answer's outputs.
+ * What one answer made: only the pictures it talks about (else its newest), at most three, and one
+ * "N files" chip for everything else, which opens them in a sheet. A busy answer that wrote a whole
+ * folder of screenshots and notes stays one short row (lib/turn-files.ts picks).
  */
-export function TurnOutputs({ items }: { readonly items: readonly OutputView[] }) {
+export function TurnOutputs({ items, words = '' }: { readonly items: readonly OutputView[]; readonly words?: string }) {
+  const [open, setOpen] = useState(false);
+  const { pics, named, hidden } = turnFiles(items, words);
+  const one = pics.length === 1;
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -16 }} contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}>
-      {items.map((o) => (o.kind === 'image' || o.kind === 'video' ? <Thumb key={o.ref} o={o} group={items} w={110} h={TURN_H} /> : <FileCard key={o.ref} o={o} group={items} />))}
-    </ScrollView>
+    <View style={{ gap: 8 }}>
+      {pics.length ? (
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {pics.map((o) => (
+            <Thumb key={o.ref} o={o} group={pics} w={one ? 150 : 96} h={one ? 110 : TURN_H} />
+          ))}
+        </View>
+      ) : null}
+      {named.length || hidden ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          {named.map((o) => (
+            <FileChip key={o.ref} o={o} group={named} />
+          ))}
+          {hidden ? (
+            <Press onPress={() => setOpen(true)} accessibilityLabel={`All ${items.length} files from this answer`} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 32, paddingHorizontal: 12, borderRadius: 16, backgroundColor: color.sunken }}>
+              <Files color={color.text2} size={14} />
+              <T v="caption" c={color.text} style={{ fontWeight: '600' }}>
+                {pics.length || named.length ? `+${hidden} more` : `${hidden} ${hidden === 1 ? 'file' : 'files'}`}
+              </T>
+            </Press>
+          ) : null}
+        </View>
+      ) : null}
+      <FilesSheet items={items} visible={open} onClose={() => setOpen(false)} title="Files from this answer" />
+    </View>
   );
 }
 
-/** A text output in a turn's strip: its icon, name and size on one small card. */
-function FileCard({ o, group }: { readonly o: OutputView; readonly group: readonly OutputView[] }) {
+/** A text output: its icon and name on one small chip; a tap opens it. */
+function FileChip({ o, group }: { readonly o: OutputView; readonly group: readonly OutputView[] }) {
   const Icon = iconOf(o);
   const topic = useContext(OutputsTopic);
   return (
-    <Press onPress={() => openOutput(o, group, undefined, topic)} accessibilityLabel={o.name} style={{ width: 156, height: TURN_H, borderRadius: radius.m, padding: 10, justifyContent: 'space-between', backgroundColor: elevation.raised.surface, borderWidth: 1, borderColor: elevation.raised.border }}>
-      <IconBadge Icon={Icon} tone={o.kind === 'json' ? 'butter' : o.kind === 'markdown' ? 'lavender' : 'sky'} size={28} square />
-      <View>
-        <T v="caption" c={color.text} numberOfLines={1} ellipsizeMode="middle" style={{ fontWeight: '600' }}>
-          {o.name}
-        </T>
-        <T v="caption" style={{ fontSize: 11.5 }}>{sizeOf(o.size)}</T>
-      </View>
+    <Press onPress={() => openOutput(o, group, undefined, topic)} accessibilityLabel={`${o.name}${o.size !== undefined ? `, ${sizeOf(o.size)}` : ''}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 32, maxWidth: 230, paddingHorizontal: 10, borderRadius: 16, backgroundColor: elevation.raised.surface, borderWidth: 1, borderColor: elevation.raised.border }}>
+      <Icon color={color.text2} size={14} />
+      <T v="caption" c={color.text} numberOfLines={1} ellipsizeMode="middle" style={{ fontWeight: '600', flexShrink: 1 }}>
+        {o.name}
+      </T>
     </Press>
+  );
+}
+
+/** Files in a sheet: pictures as a grid on top, every other file as a row (icon, name, size) under them. */
+export function FilesSheet({ items, visible, onClose, title, sub }: { readonly items: readonly OutputView[]; readonly visible: boolean; readonly onClose: () => void; readonly title: string; readonly sub?: string }) {
+  const topic = useContext(OutputsTopic);
+  const pictures = items.filter((o) => o.kind === 'image' || o.kind === 'video');
+  const files = items.filter((o) => o.kind !== 'image' && o.kind !== 'video');
+  return (
+    <Sheet
+      window
+      visible={visible}
+      onDismiss={onClose}
+      header={
+        <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
+          <T v="title" style={{ fontSize: 20 }}>
+            {title}
+          </T>
+          <T v="caption">{sub ?? [pictures.length ? `${pictures.length} ${pictures.length === 1 ? 'picture' : 'pictures'}` : '', files.length ? `${files.length} ${files.length === 1 ? 'file' : 'files'}` : ''].filter(Boolean).join(' · ')}</T>
+        </View>
+      }
+    >
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 20, gap: 16 }}>
+        {pictures.length ? <OutputGrid items={pictures} cols={3} /> : null}
+        {files.length ? (
+          <View style={{ borderRadius: radius.l, backgroundColor: elevation.raised.surface, borderWidth: 1, borderColor: elevation.raised.border }}>
+            {files.map((o, i) => {
+              const Icon = iconOf(o);
+              return (
+                <Press key={o.ref} onPress={() => openOutput(o, files, undefined, topic)} accessibilityLabel={o.name} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14, borderTopWidth: i ? StyleSheet.hairlineWidth : 0, borderTopColor: color.hairline }}>
+                  <Icon color={color.text2} size={18} />
+                  <T v="callout" c={color.text} numberOfLines={1} ellipsizeMode="middle" style={{ flex: 1 }}>
+                    {o.name}
+                  </T>
+                  <T v="caption">{sizeOf(o.size)}</T>
+                </Press>
+              );
+            })}
+          </View>
+        ) : null}
+      </ScrollView>
+    </Sheet>
   );
 }

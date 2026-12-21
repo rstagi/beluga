@@ -176,9 +176,10 @@ test('in the chat, background work sits where it started: a live dot while it ru
   // The demo's Claude runs the tests, leaves them watching in the background, and reads on.
   const steps = page.getByRole('list', { name: "The agent's steps" }).last();
   const live = steps.locator('[data-subagent][data-running="true"]');
-  await expect(live).toContainText('Background · npm test --watch', { timeout: 20_000 });
-  // Running: its live dot, never folded away.
-  await expect(live.locator('[class*="live_claude"]')).toBeVisible();
+  await expect(live).toContainText('npm test --watch', { timeout: 20_000 });
+  // Running: work on the side, in its own quiet look (only the turn's now row wears Claude's dot), never folded away.
+  await expect(live.locator('[data-side]').or(live.and(page.locator('[data-side]')))).toHaveCount(1);
+  await expect(live.locator('[class*="live_muted"]')).toBeVisible();
   await shot(page, 'subagent-in-chat-running');
 
   // Answered: shown again, it's a finished row among the steps, folded with the older ones.

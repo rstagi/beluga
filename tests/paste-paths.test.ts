@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { candidatePaths, imagePathsIn, pathsInPaste, pickPaths } from '../packages/mac/src/chat/paste-paths-model.js';
+import { candidatePaths, imagePathsIn, pastedFrom, pathsInPaste, pickPaths } from '../packages/mac/src/chat/paste-paths-model.js';
 import { pathInfo } from '../src/core/attachments.js';
 
 describe('a pasted file path', () => {
@@ -92,5 +92,32 @@ describe('what a pasted path is here', () => {
     expect(pathInfo(path.join(dir, 'gone.png')).kind).toBe('missing');
     expect(pathInfo('relative.png').kind).toBe('missing');
     expect(pathInfo('~/x').path).toBe(path.join(os.homedir(), 'x'));
+  });
+});
+
+describe('a pasted path in a chat on another computer (BLG-1436)', () => {
+  const file = { kind: 'file' };
+  const folder = { kind: 'folder' };
+  const missing = { kind: 'missing' };
+
+  it('goes from this Mac when every path is a file or folder here', () => {
+    expect(pastedFrom([file], [missing])).toBe('here');
+    expect(pastedFrom([file, folder], undefined)).toBe('here');
+    // Here wins when both have it: it was copied on this Mac.
+    expect(pastedFrom([file], [file])).toBe('here');
+  });
+
+  it("is that computer's file when it isn't all here", () => {
+    expect(pastedFrom([missing], [file])).toBe('there');
+    expect(pastedFrom(undefined, [file, file])).toBe('there');
+    expect(pastedFrom([file, missing], [file, file])).toBe('there');
+  });
+
+  it('is words when neither has them all, or there it is a folder', () => {
+    expect(pastedFrom([missing], [missing])).toBe('text');
+    expect(pastedFrom([file, missing], [missing, file])).toBe('text');
+    expect(pastedFrom(undefined, [folder])).toBe('text');
+    expect(pastedFrom([], [])).toBe('text');
+    expect(pastedFrom(undefined, undefined)).toBe('text');
   });
 });

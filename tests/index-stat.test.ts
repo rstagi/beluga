@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,6 +12,14 @@ import { adoptIndex, indexTotals, statUnder } from '../src/workspaces/index-stat
  */
 
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, stdio: 'pipe', encoding: 'utf8' });
+/**
+ * cp -R -P -p. Windows has no cp, and there a plain copy (CopyFileW) keeps a file's time to the 100 ns
+ * already; preserveTimestamps would set it again through utimes, rounded.
+ */
+const copy = (from: string, to: string): void => {
+  if (process.platform === 'win32') cpSync(from, to, { recursive: true, verbatimSymlinks: true });
+  else execFileSync('cp', ['-R', '-P', '-p', from, to]);
+};
 const dirs: string[] = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -47,7 +55,7 @@ async function copyOf(root: string, hashLen: 20 | 32 = 20) {
   const indexFile = path.join(root, git(root, 'rev-parse', '--git-path', 'index').trim());
   const index = readFileSync(indexFile);
   const writtenNs = statSync(indexFile, { bigint: true }).mtimeNs;
-  for (const e of readdirSync(root).filter((n) => n !== '.git')) execFileSync('cp', ['-R', '-P', '-p', path.join(root, e), path.join(dir, e)]);
+  for (const e of readdirSync(root).filter((n) => n !== '.git')) copy(path.join(root, e), path.join(dir, e));
   const result = await adoptIndex(index, { hashLen, writtenNs, stat: statUnder(dir) });
   return { dir, result };
 }
@@ -162,7 +170,7 @@ describe('adoptIndex', () => {
     expect(git(kept.dir, 'ls-files', '-v', 'README.md').trim()).toBe('h README.md');
     const dir = path.join(path.dirname(root), 'cleared');
     git(root, 'worktree', 'add', '-q', '--no-checkout', '-b', 'cleared', dir, 'HEAD');
-    for (const e of readdirSync(root).filter((n) => n !== '.git')) execFileSync('cp', ['-R', '-P', '-p', path.join(root, e), path.join(dir, e)]);
+    for (const e of readdirSync(root).filter((n) => n !== '.git')) copy(path.join(root, e), path.join(dir, e));
     const cleared = await adoptIndex(readFileSync(indexFile), { hashLen: 20, writtenNs: statSync(indexFile, { bigint: true }).mtimeNs, stat: statUnder(dir), clearAssumed: true });
     if ('cant' in cleared) throw new Error(cleared.cant);
     install(dir, cleared.index);

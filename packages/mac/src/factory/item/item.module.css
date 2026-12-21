@@ -1,0 +1,34 @@
+/* Above a chat on a factory (BLG-1529): whose it is, its access, and knocks. One quiet line. */
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 14px;
+  border-bottom: 0.5px solid var(--hairline);
+  background: var(--bg-raised);
+  font-size: 12.5px;
+}
+.words {
+  color: var(--text-2);
+}
+.grow {
+  flex: 1;
+}
+.badge {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-sunken);
+  color: var(--text-2);
+}
+.knock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+/* A pick waiting on the factory's answer (BLG-1630): shown already, a little quieter. */
+.strip button[data-pending] {
+  opacity: 0.65;
+}

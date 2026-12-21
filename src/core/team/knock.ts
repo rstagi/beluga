@@ -8,7 +8,7 @@ import type { Intent } from '../intents.js';
 import type { Action, Store } from '../store.js';
 import { type MyKnock, type TeamKnock, type TeamState, workingOn } from './model.js';
 import type { TeamMsg } from './protocol.js';
-import type { TeamBoards, TeamLink, TeamPart } from './service.js';
+import type { TeamBoards, TeamLink, TeamPart, TeamRoute } from './service.js';
 
 /**
  * Knocking on a teammate's worktree (BLG-416). The board says Ata is working on a task; you
@@ -21,6 +21,9 @@ import type { TeamBoards, TeamLink, TeamPart } from './service.js';
  * - A knock waits for the host's Mac (the courier mails it); a task no worktree does any more is
  *   answered `gone` by itself, and someone already in gets their way back in at once.
  * - Take it back (Cancel) and it's gone from their Mac too.
+ *
+ * - Your computers (BLG-1484): a knock goes to the computer of yours whose worktree does the task;
+ *   an answer or a take-back goes to the one that has the knock.
  *
  * File: `team-knocks.json` (knocks at your door, and yours, until answered or a day old).
  */
@@ -81,7 +84,7 @@ export class TeamKnocks implements TeamPart {
     // You knock on friends only (BLG-510): friends on one team link up by themselves, someone else is a friend request away.
     if (!link) {
       const name = this.team.nameOf(to);
-      if (!this.team.rosters.members(issue.projectId, this.team.self).some((m) => m.peerId === to)) throw new Error(`${name} isn’t on this project’s team`);
+      if (!this.team.membersOf(issue.projectId).some((m) => m.peerId === to)) throw new Error(`${name} isn’t on this project’s team`);
       throw new Error(this.team.deps.mesh.isFriend(to) ? `Connecting you and ${name} on this team. Knock again in a moment` : `You can knock on friends only. Add ${name} as a friend from their profile first`);
     }
     const why = this.team.cannot(to, 'team.knock');
@@ -211,6 +214,19 @@ export class TeamKnocks implements TeamPart {
   }
 
   // ---------------------------------------------------------------- the part
+
+  route(_from: string, m: TeamMsg): TeamRoute | undefined {
+    if (m.k === 'knock') {
+      const issue = this.deps.board.get(m.task);
+      if (issue && worktreeDoing(issue, this.deps.live)) return 'here';
+      // Another computer of yours works on it: the knock is its to answer.
+      const there = this.team.workingOn(m.task).find((address) => this.team.linkedSibling(address));
+      return there ? { to: there } : 'here';
+    }
+    if (m.k === 'knock_answer') return this.mine.some((k) => k.id === m.id) ? 'here' : 'siblings';
+    if (m.k === 'knock_cancel') return this.knocks.some((k) => k.id === m.id) ? 'here' : 'siblings';
+    return undefined;
+  }
 
   receive(from: string, m: TeamMsg): boolean {
     if (m.k === 'knock') this.onKnock(from, m);

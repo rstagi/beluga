@@ -1,3 +1,4 @@
+import { shortBranch } from '@beluga/shared/branch-label.js';
 import { NewLabelSheet } from '../../tasks/NewLabelSheet.js';
 import { ProjectContextSheet } from '../../tasks/ProjectContextSheet.js';
 import { PipelineSheet } from '../../tasks/PipelineSheet.js';
@@ -23,8 +24,8 @@ import { Field, FormSheet, Popup, TextInput } from '../../components/FormSheet.j
 import { useActions } from '../../lib/actions.js';
 import { useApi, useApp, useBeluga, useMachine } from '../../lib/beluga.js';
 import { type NativeSheet, closeSheet, openSheet, useSheet } from '../../lib/sheets.js';
+import { attemptStep } from '../../lib/step-attempt.js';
 import { RemoteWorktreeForm } from './RemoteWorktreeSheet.js';
-import { TemplateEditorSheet } from './TemplatesSheet.js';
 import { ContinueSheet } from './ContinueSheet.js';
 import { ForkToMacSheet } from './ForkToMacSheet.js';
 import { ForkCarrySheet } from './ForkCarrySheet.js';
@@ -34,6 +35,8 @@ import { DeleteProjectAlert } from './DeleteProjectAlert.js';
 import { WorkConfirm } from './WorkConfirm.js';
 import { useFamilyNotice } from './FamilyNotice.js';
 import { GitTroubleSheet } from './GitTroubleSheet.js';
+import { SurfaceCheckAlert } from './SurfaceCheckAlert.js';
+import { StepFailedAlert } from './StepFailedAlert.js';
 import { DevDriveSheet } from './DevDriveSheet.js';
 import { TeamEnvPickSheet } from './TeamEnvPickSheet.js';
 
@@ -57,7 +60,7 @@ function ForkSheet({ wsId, close }: { wsId: string; close: () => void }) {
     <FormSheet
       title={`Fork “${ws.name}”`}
       icon="branch"
-      intro="A new worktree that starts exactly where this one is: its commits, uncommitted changes, Scratch and conversation, so you can try another direction. This one stays as it is."
+      intro={`A new worktree that starts exactly where this one is: its ${ws.plasticTask ? 'changesets, pending changes' : 'commits, uncommitted changes'}, Scratch and conversation, so you can try another direction. This one stays as it is.`}
       submitLabel="Fork"
       canSubmit={Boolean(slug(name)) && !taken}
       onSubmit={() => {
@@ -67,7 +70,7 @@ function ForkSheet({ wsId, close }: { wsId: string; close: () => void }) {
       onCancel={close}
       width={500}
     >
-      <Field label="Name" htmlFor="fork-name" error={taken ? 'A workspace in this project has this name.' : undefined} hint={slug(name) ? <>Branch <code>beluga/{slug(name)}</code></> : undefined}>
+      <Field label="Name" htmlFor="fork-name" error={taken ? 'A workspace in this project has this name.' : undefined} hint={slug(name) && !ws.plasticTask ? <>Branch <code>beluga/{slug(name)}</code></> : undefined}>
         <TextInput id="fork-name" value={name} onChange={setName} maxLength={120} invalid={taken} />
       </Field>
     </FormSheet>
@@ -186,8 +189,6 @@ export function NativeSheets() {
       return <ForkCarrySheet key={sheet.wsId} wsId={sheet.wsId} close={close} />;
     case 'peer_run':
       return <PeerRunSheet key={sheet.peerId ?? ''} {...(sheet.peerId ? { peerId: sheet.peerId } : {})} close={close} />;
-    case 'template':
-      return <TemplateEditorSheet close={close} />;
     case 'remote':
       return <RemoteWorktreeForm key={sheet.peerId} peerId={sheet.peerId} {...(sheet.project ? { project: sheet.project } : {})} close={close} />;
     case 'confirm_option':
@@ -201,7 +202,7 @@ export function NativeSheets() {
     case 'delete_project':
       return <DeleteProjectAlert key={sheet.projectId} projectId={sheet.projectId} close={close} />;
     case 'import_conversation':
-      return <ImportConversationSheet key={sheet.projectId} projectId={sheet.projectId} close={close} />;
+      return <ImportConversationSheet key={sheet.projectId ?? 'any'} {...(sheet.projectId ? { projectId: sheet.projectId } : {})} close={close} />;
     case 'share_project':
       return <ShareProjectSheet key={sheet.projectId} projectId={sheet.projectId} close={close} />;
     case 'new_task':
@@ -236,6 +237,8 @@ export function NativeSheets() {
       return <DocumentSheet key={`${sheet.source}:${sheet.name}`} source={sheet.source} sentinelId={sheet.sentinelId} metric={sheet.metric} column={sheet.column} name={sheet.name} close={close} />;
     case 'plan_style':
       return <PlanStyleSheet close={close} />;
+    case 'checkin_pending':
+      return <CheckInPendingSheet key={sheet.wsId} wsId={sheet.wsId} into={sheet.into} close={close} />;
     case 'plan_send_back':
       return <SendBackSheet planId={sheet.planId} milestone={sheet.milestone} close={close} />;
     case 'plan_mode':
@@ -244,6 +247,10 @@ export function NativeSheets() {
       return <PlanSettingsSheet key={sheet.planId} planId={sheet.planId} close={close} />;
     case 'git_trouble':
       return <GitTroubleSheet key={`${sheet.wsId}:${sheet.trouble.kind}`} wsId={sheet.wsId} trouble={sheet.trouble} retry={sheet.retry} close={close} />;
+    case 'surface_check':
+      return <SurfaceCheckAlert key={sheet.path} path={sheet.path} close={close} />;
+    case 'step_failed':
+      return <StepFailedAlert key={`${sheet.wsId}:${sheet.step}`} sheet={sheet} close={close} />;
     case 'share_copy':
       return <ShareCopyAlert sheet={sheet} close={close} />;
     case 'confirm':
@@ -281,6 +288,33 @@ function ConfirmSheet({ sheet, close }: { sheet: Extract<NativeSheet, { kind: 'c
  * Their agent can't read your chat: a copy of its messages can go with yours, only if you say so.
  * Cancel keeps the words in the box; Send Without It sends them alone.
  */
+/** Check in, from the main folder, the files a pending-changes task put there: only the comment is asked. */
+function CheckInPendingSheet({ wsId, into, close }: { wsId: string; into: string; close: () => void }) {
+  const api = useApi();
+  const { client } = useBeluga();
+  const name = useApp((st) => findWorkspace(st.projects, wsId)?.name ?? '');
+  const [comment, setComment] = useState(name);
+  return (
+    <FormSheet
+      title={`Check In to ${shortBranch(into)}`}
+      icon="commit"
+      intro="Checks in the files this task put in your main folder. Your other pending changes stay pending."
+      submitLabel="Check In"
+      canSubmit={Boolean(comment.trim())}
+      onCancel={close}
+      onSubmit={() => {
+        close();
+        // The check-in takes cm a while: the branch control says Working… until it shows Checked in. One that didn't go opens the alert (the Mac shows no toasts).
+        void attemptStep(client, wsId, { id: 'checkin_pending', label: 'Check In…' }, () => api.workspaces.checkInPending(wsId, comment.trim()));
+      }}
+    >
+      <Field label="Comment" htmlFor="checkin-comment">
+        <TextInput id="checkin-comment" value={comment} onChange={setComment} maxLength={2000} data-autofocus />
+      </Field>
+    </FormSheet>
+  );
+}
+
 function ShareCopyAlert({ sheet, close }: { sheet: Extract<NativeSheet, { kind: 'share_copy' }>; close: () => void }) {
   const named = sheet.titles.map((t) => `“${t}”`).join(', ');
   const one = sheet.titles.length === 1;

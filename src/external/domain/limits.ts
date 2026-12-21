@@ -132,5 +132,9 @@ export function visitorOf(headers: Readonly<Record<string, string | string[] | u
 /** A tool result's text, whole or cut with a note. */
 export function boundedText(text: string, max: number): string {
   if (text.length <= max) return text;
-  return JSON.stringify({ truncated: true, note: 'This result was too long and is cut. Ask a narrower question, or read in smaller parts.', partial: text.slice(0, max) });
+  const cut = (partial: string): string => JSON.stringify({ truncated: true, note: 'This result was too long and is cut. Ask a narrower question, or read in smaller parts.', partial });
+  // The part is quoted again, and each " or \ in it doubles: cut until the whole answer fits (B2-131).
+  let partial = text.slice(0, max);
+  for (let out = cut(partial); out.length > max; out = cut(partial)) partial = partial.slice(0, partial.length - Math.max(1, out.length - max));
+  return cut(partial);
 }

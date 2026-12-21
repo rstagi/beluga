@@ -21,6 +21,8 @@ export interface Pairing {
   readonly me?: string;
   /** The Mac's relay when it paired (kept in LinkHints from then on). */
   readonly relay?: string;
+  /** A factory locked to its company's Tailscale (BLG-1586): its tailnet door (`name:port`), the only way it is dialed. */
+  readonly tailnet?: string;
 }
 
 /** The way that worked: hyperdht (LAN, then hole-punching) or the relay. */

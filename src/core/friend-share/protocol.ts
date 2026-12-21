@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AgentRef } from '../../protocol.js';
+import { shareableBranch } from '../../workspaces/plastic-tasks.js';
 
 /**
  * What two friends' Macs say about the things they share, inside the mesh's `share` frame (a
@@ -32,7 +33,8 @@ const id = z.string().regex(/^[\w:.-]{1,80}$/);
 const peerId = z.string().regex(/^[\w-]{32}$/);
 const role = z.enum(['contribute', 'view']);
 const text = (max: number) => z.string().max(max);
-const repoUrl = z.string().regex(/^https:\/\/[\w.~/-]{4,500}$/);
+/** A repository's https address, or a Plastic project's identity ("plastic:<repository spec>": cm only, never a shell). */
+const repoUrl = z.string().regex(/^(?:https:\/\/[\w.~/-]{4,500}|plastic:[\p{L}\p{N}_ .@/:+-]{1,300})$/u);
 
 export const HISTORY_ITEMS = 60;
 /** How long each message of a history page may be, for a Mac from before `share.history.long`. */
@@ -72,6 +74,8 @@ export const ShareMsg = z.discriminatedUnion('k', [
     chats: z.literal(true).optional(),
     /** Whether they may fork its worktrees, and with secrets (BLG-1019). An older Mac sends none: working there could fork. */
     forks: z.enum(['none', 'code', 'secrets']).optional(),
+    /** A Plastic project (its `repo` is "plastic:<rep>"): the branch its main folder is on, and whether its copies leave the art out. */
+    plastic: z.object({ base: z.string().max(250).refine(shareableBranch), codeOnly: z.literal(true).optional() }).optional(),
   }),
   z.object({ k: z.literal('copy_request'), id }),
   z.object({ k: z.literal('copy_ready'), id, share: id, size: z.number().int().min(0) }),
@@ -90,7 +94,10 @@ export const ShareMsg = z.discriminatedUnion('k', [
   }),
   z.object({ k: z.literal('history_request'), ws: id, before: z.number().int().min(0) }),
   z.object({ k: z.literal('body'), b: z.unknown(), as: peerId.optional() }),
-  /** `at`: when the owner's Mac said it (BLG-1367), so one that arrives late can't undo a newer one. */
+  /**
+   * `at`: when the owner said it (BLG-1367), so one that arrives late can't undo a newer one. Since
+   * BLG-1485 it's the owner's ledger's time for the share, the same from each of their computers.
+   */
   z.object({ k: z.literal('folder'), name: z.string().regex(/^[\w.-]{1,64}$/), label: text(200), writable: z.boolean(), active: z.boolean(), sync: z.boolean().optional(), at: z.number().int().min(0).optional() }),
 ]);
 export type ShareMsg = z.infer<typeof ShareMsg>;

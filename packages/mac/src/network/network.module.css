@@ -1817,6 +1817,34 @@
 .tailTheirs {
   border-bottom-left-radius: 5px;
 }
+/* Words sent with files: one bubble, the files at its top and the words under them, so they read as one.
+   The bubble is as wide as its files; the words wrap inside that width (width 0, min-width 100%). */
+.bubbleFiles {
+  width: fit-content;
+  min-width: min(220px, 100%);
+  padding: 4px;
+}
+/* One under another: in a wrapping row the bubble took the row's full width, wider than its picture. */
+.bubbleFiles .files {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  margin-top: 0;
+  gap: 4px;
+}
+.bubbleFiles .file {
+  width: auto;
+}
+.bubbleFiles .picture,
+.bubbleFiles .file {
+  border-radius: 14px;
+}
+.bubbleCaption {
+  width: 0;
+  min-width: 100%;
+  box-sizing: border-box;
+  padding: 5px 9px 4px;
+  overflow-wrap: anywhere;
+}
 .bubble :global(p:first-child) {
   margin-top: 0;
 }

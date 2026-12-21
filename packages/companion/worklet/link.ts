@@ -134,7 +134,9 @@ function open(msg: Extract<UiToWorklet, { op: 'open' }>): void {
   const hello = JSON.parse(msg.hello) as Extract<PhoneFrame, { t: 'hello' }>;
   const keys = deviceKeys(fromHex(msg.secret.seed));
   const n = dht();
-  const { net, hints } = dialHints(n, msg.hints, msg.pairing.relay);
+  const { net, hints: plain } = dialHints(n, msg.hints, msg.pairing.relay);
+  // A factory locked to its company's Tailscale (BLG-1586): only its tailnet door, over Bare's TCP.
+  const hints = msg.pairing.tailnet ? { ...plain, tailnet: { address: msg.pairing.tailnet, name: msg.pairing.macName } } : plain;
   const c = new CompanionClient({ node: n, address: msg.pairing.address, link: keys.link, app: APP, platform: hello.platform, topics: hello.topics, keepAliveMs: KEEPALIVE_MS, hints, ...(msg.computer ? { computer: msg.computer } : {}) });
   client = c;
   // The screens' number for this open (rpc.ts `gen`), echoed in its phases.

@@ -28,6 +28,30 @@ export interface MessageSocket extends EventEmitter<SocketEvents> {
   ping(): void;
   /** What waits to go out on it now (BLG-1207): a link that's backed up still answers pings, late frames and all. */
   backlog?(): SocketBacklog;
+  /** Which way the bytes go, for the log (BLG-1604): undefined when the transport can't tell. */
+  route?(): RouteKind | undefined;
+  /** The transport's last error code (ETIMEDOUT…), for the log (BLG-1604). */
+  failure?(): string | undefined;
+}
+
+/** The kind of address a direct link reached: never the address itself (the log can go in a support report). */
+export type RouteKind = 'this computer' | 'Tailscale' | 'LAN' | 'internet';
+
+/** What kind of address a link's other end is at (BLG-1604: was it over Tailscale?). */
+export function routeKind(host: string): RouteKind {
+  const h = host.toLowerCase().replace(/^::ffff:/, '');
+  if (h === '::1' || h.startsWith('127.')) return 'this computer';
+  if (h.startsWith('fd7a:115c:a1e0:')) return 'Tailscale';
+  const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h);
+  if (v4) {
+    const a = Number(v4[1]);
+    const b = Number(v4[2]);
+    // 100.64.0.0/10: Tailscale's addresses (also carrier NAT, never a peer's public address).
+    if (a === 100 && b >= 64 && b <= 127) return 'Tailscale';
+    if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)) return 'LAN';
+    return 'internet';
+  }
+  return /^(fc|fd|fe8|fe9|fea|feb)/.test(h) ? 'LAN' : 'internet';
 }
 
 /** Bytes written but not yet taken by the other side, and the route's round trip when the transport knows it. */
@@ -41,9 +65,10 @@ interface BufferedStream {
   readonly _writableState?: { readonly buffered?: number } | null;
 }
 
-/** The UDX stream under a Noise stream, with its smoothed round trip (ms). */
+/** The UDX stream under a Noise stream, with its smoothed round trip (ms) and where it goes. */
 interface RawStream extends BufferedStream {
   readonly rtt?: number;
+  readonly remoteHost?: string | null;
 }
 
 const bufferedOf = (s: BufferedStream | null | undefined): number => {
@@ -132,6 +157,9 @@ class StreamSocket extends EventEmitter<SocketEvents> implements MessageSocket {
   private grace?: NodeJS.Timeout;
   /** The other side said it inflates: big text goes compressed. */
   private peerInflates = false;
+  /** The way it went, kept once known: the raw stream is gone after it closes. */
+  private routeSeen: RouteKind | undefined;
+  private lastError: string | undefined;
 
   constructor(
     private readonly stream: Duplex,
@@ -149,8 +177,21 @@ class StreamSocket extends EventEmitter<SocketEvents> implements MessageSocket {
     stream.on('end', () => stream.end());
     stream.on('close', () => this.finish());
     stream.on('error', (err: Error) => {
+      this.route();
+      this.lastError = (err as NodeJS.ErrnoException).code ?? err.message.slice(0, 60);
       if (!this.closing) this.emit('error', err);
     });
+  }
+
+  route(): RouteKind | undefined {
+    if (this.routeSeen) return this.routeSeen;
+    const host = (this.stream as { rawStream?: RawStream | null }).rawStream?.remoteHost;
+    if (typeof host === 'string' && host) this.routeSeen = routeKind(host);
+    return this.routeSeen;
+  }
+
+  failure(): string | undefined {
+    return this.lastError;
   }
 
   get isOpen(): boolean {
@@ -199,12 +240,14 @@ class StreamSocket extends EventEmitter<SocketEvents> implements MessageSocket {
   private onOpen(): void {
     if (this.open || this.closing || this.closed) return;
     this.open = true;
+    this.route();
     if (this.compress) this.write(KIND.inflates);
     this.emit('open');
   }
 
   private finish(): void {
     if (this.closed) return;
+    this.route();
     this.closed = true;
     this.open = false;
     clearTimeout(this.grace);

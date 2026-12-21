@@ -55,11 +55,11 @@ export function HistoryView({ projectId }: { projectId: string }) {
           {log.error && !log.commits.length ? (
             <Empty icon="alert" title="Couldn’t read the history" detail={log.error} />
           ) : !log.commits.length && !log.loading ? (
-            <Empty icon="search" title="No commits match" detail={query.path || query.author ? 'Try another path or author, or all branches.' : 'This repository has no commits yet.'} />
+            <Empty icon="search" title={project.plastic?.native ? 'No changesets match' : 'No commits match'} detail={query.path || query.author ? 'Try another path or author, or all branches.' : project.plastic?.native ? 'This repository has no changesets yet.' : 'This repository has no commits yet.'} />
           ) : !log.commits.length ? (
             <div className={s.dimPad}>Reading the history…</div>
           ) : (
-            <HistoryList commits={log.commits} variant="full" selected={selected} onSelect={setSelected} refs={refs} {...(log.more ? { onEnd: log.loadMore } : {})} loading={log.loading} />
+            <HistoryList commits={log.commits} variant="full" selected={selected} onSelect={setSelected} refs={refs} {...(log.more ? { onEnd: log.loadMore } : {})} loading={log.loading} {...(log.upstream ? { upstream: log.upstream } : {})} />
           )}
         </section>
         {selected ? (

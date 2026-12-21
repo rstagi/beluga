@@ -1,10 +1,9 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { PrCheck, PrFork, PullRequest } from '../core/work-store.js';
-import { GIT_IN_ENGLISH, pullHeadRef } from './git.js';
-import { belugaHome } from './store.js';
-import { belugaEnv } from '../core/beluga-env.js';
+import { GIT_IN_ENGLISH, gitEnv, pullHeadRef } from './git.js';
+import { belugaEnv, runnable } from '../core/beluga-env.js';
 import { type GitSetup, type GitTroubleKind, classifyGitError, httpsRemoteOf } from '../shared/git-trouble.js';
 import { rememberSshRoute, sshArgsFor, withSshRoutes } from './ssh-routes.js';
 import { type GitHubRepo, PR_TARGET_KEY, ghRepoEnv, gitCommonDir, originRepo, originRepoEnv, prTargetOf, pullOfBranch, repoSlug } from './github.js';
@@ -13,60 +12,25 @@ import { azureRepoOf } from './azure.js';
 import { azureCreatePr, azureDisableAutoComplete, azureFindPr, azureListPrs, azureMarkReady, azureMergePr, azurePrBranches } from './azure-api.js';
 export { describePr } from '../shared/format.js';
 import { prTitleRuleText } from '../shared/naming.js';
+import { DEFAULT_PR_PROMPT, fillPrompt } from '../shared/editable-prompts.js';
+import { customPrompt, ensurePromptFile, promptFile, promptText, resetPrompt } from './prompts.js';
 
 /**
- * What Claude does when you click PR. Edit it in Settings → Claude → Pull request
- * instructions (saved to ~/.beluga/prompts/pull-request.md). {{branch}}, {{base}},
+ * What Claude does when you click PR. Edit it in Settings › Agent › Prompts (saved to
+ * ~/.beluga/prompts/pull-request.md, workspaces/prompts.ts). {{branch}}, {{base}},
  * {{baseBranch}} and {{project}} are filled in.
  */
-export const DEFAULT_PR_PROMPT = `Open a pull request for the work in this workspace.
+export { DEFAULT_PR_PROMPT };
 
-1. Look at everything that changed compared to {{base}} (git log {{base}}..HEAD and git diff {{base}}).
-2. If there are uncommitted changes that belong to this work, commit them with a clear conventional-commit
-   message. Never commit secrets, .env files or unrelated changes.
-3. Push {{branch}} to origin (set the upstream). If git rejects it as non-fast-forward because the
-   branch's last pull request was already merged and GitHub's copy is exactly that pull request's head
-   (gh pr view {{branch}} --json state,headRefOid), push with --force-with-lease={{branch}}:<that sha>.
-   Never force-push otherwise: say what's on GitHub that isn't here instead.
-4. Write the pull request so a reviewer understands it in 30 seconds:
-   - Title: short and imperative, under 70 characters (for example "Add session auth to the payments API").
-   - Description, short and easy to read:
-     ## What
-     2 to 4 bullets on what changed.
-     ## Why
-     One or two sentences on the problem it solves.
-     ## How to test
-     The commands or steps to check it.
-     Mention anything risky, unfinished or worth a closer look.
-5. Create it with: gh pr create --base {{baseBranch}} --head {{branch}} --title "<title>" --body-file <file>
-   (write the body to a temporary file first). If an open pull request for {{branch}} already exists,
-   push the new commits and update its title and description with gh pr edit instead.
-6. Reply with the pull request URL and a one-paragraph explanation of the change.`;
-
-export const prPromptFile = (): string => path.join(belugaHome(), 'prompts', 'pull-request.md');
+export const prPromptFile = (): string => promptFile('pull-request');
 
 /** Your customized instructions, if you saved any. */
-export function customPrPrompt(file = prPromptFile()): string | undefined {
-  try {
-    const text = readFileSync(file, 'utf8').trim();
-    return text && text !== DEFAULT_PR_PROMPT.trim() ? text : undefined;
-  } catch {
-    return undefined;
-  }
-}
+export const customPrPrompt = (file = prPromptFile()): string | undefined => customPrompt('pull-request', file);
 
 /** Make sure the file exists (with the built-in text) so it can be opened in an editor. */
-export function ensurePrPromptFile(file = prPromptFile()): string {
-  if (!existsSync(file)) {
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, `${DEFAULT_PR_PROMPT}\n`);
-  }
-  return file;
-}
+export const ensurePrPromptFile = (file = prPromptFile()): string => ensurePromptFile('pull-request', file);
 
-export function resetPrPrompt(file = prPromptFile()): void {
-  rmSync(file, { force: true });
-}
+export const resetPrPrompt = (): void => resetPrompt('pull-request');
 
 export interface PrContext {
   readonly branch: string;
@@ -83,39 +47,30 @@ export interface PrContext {
 /** The full prompt Claude gets for one PR. */
 export function buildPrPrompt(ctx: PrContext, template = customPrPrompt() ?? DEFAULT_PR_PROMPT): string {
   const baseBranch = ctx.base.replace(/^origin\//, '');
-  const filled = template.replaceAll('{{branch}}', ctx.branch).replaceAll('{{baseBranch}}', baseBranch).replaceAll('{{base}}', ctx.base).replaceAll('{{project}}', ctx.project);
+  const filled = fillPrompt(template, { branch: ctx.branch, baseBranch, base: ctx.base, project: ctx.project });
   const project = ctx.projectPrompt?.trim() ? `\n\nProject guidelines for pull requests (from the project's beluga.json):\n${ctx.projectPrompt.trim()}` : '';
   const title = ctx.titleRule?.trim() ? `\n\n${prTitleRuleText(ctx.titleRule)}` : '';
   const extra = ctx.extra?.trim() ? `\n\nFor this pull request, also: ${ctx.extra.trim()}` : '';
   return `${filled}${project}${title}${extra}`;
 }
 
-/** Ask Claude to fix the failing checks on a PR. */
 /**
  * GitHub says the PR conflicts with its base: Claude brings the base in, resolves, and pushes. A PR
  * on a fork's original (`original`) conflicts with the original's branch, fetched from there.
  */
 export const resolvePrConflictsPrompt = (pr: PullRequest, base: string, original?: { readonly url: string; readonly branch: string }): string =>
-  [
-    `Pull request #${pr.number} (${pr.url}) has merge conflicts with ${original ? `${original.url.replace(/^https:\/\/[^/]+\//, '')}'s ${original.branch}` : base}, so GitHub can't merge it. Resolve them on this branch:`,
-    original
-      ? `1. Commit anything uncommitted first. Then \`git fetch ${original.url}.git ${original.branch}\` (no new remote) and \`git merge FETCH_HEAD\` (a merge, not a rebase: never rewrite what's pushed).`
-      : `1. Commit anything uncommitted first. Then \`git fetch origin\` and \`git merge origin/${base}\` (a merge, not a rebase: never rewrite what's pushed).`,
-    "2. For each conflicted file, read both sides and the commits behind them, and keep both intents; don't just pick one side. Remove every conflict marker.",
-    '3. Run the typecheck and the tests that cover what changed, and fix what the merge broke.',
-    `4. Commit the merge and \`git push\` (never force-push). Then say in a few lines which files conflicted and how you resolved each.`,
-  ].join('\n');
+  promptText('resolve-conflicts', {
+    number: String(pr.number),
+    url: pr.url,
+    against: original ? `${original.url.replace(/^https:\/\/[^/]+\//, '')}'s ${original.branch}` : base,
+    bringIn: original ? `\`git fetch ${original.url}.git ${original.branch}\` (no new remote) and \`git merge FETCH_HEAD\`` : `\`git fetch origin\` and \`git merge origin/${base}\``,
+  });
 
 /** After its PR merged, you carry on here but the branch has newer commits: Claude catches it up with the base. */
-export const catchUpPrompt = (pr: PullRequest, base: string): string =>
-  [
-    `Pull request #${pr.number} was merged into ${base}, and this branch has carried on since. Bring it up to date so the next pull request only has the new work:`,
-    `\`git fetch origin\`, then \`git merge origin/${base}\`. Resolve any conflicts keeping both intents, run the tests that cover what changed, and commit the merge. Don't push or open a pull request.`,
-    'Then say in one or two lines what is on this branch now that is not in the base yet.',
-  ].join('\n');
+export const catchUpPrompt = (pr: PullRequest, base: string): string => promptText('catch-up', { number: String(pr.number), base });
 
-export const fixChecksPrompt = (pr: PullRequest): string =>
-  `The checks on pull request #${pr.number} (${pr.url}) are failing. Use gh pr checks ${pr.number} and gh run view --log-failed to find out why, fix it, run the tests, commit and push. Then say what was wrong.`;
+/** Ask Claude to fix the failing checks on a PR. */
+export const fixChecksPrompt = (pr: PullRequest): string => promptText('fix-checks', { number: String(pr.number), url: pr.url });
 
 // Never wait on a username prompt nobody can answer (the daemon has no terminal): fail and say so.
 const QUIET_ENV = { ...GIT_IN_ENGLISH, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' };
@@ -123,7 +78,7 @@ const QUIET_ENV = { ...GIT_IN_ENGLISH, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISAB
 const run = (cmd: string, args: readonly string[], cwd: string, timeoutMs = 20_000, extraEnv: Readonly<Record<string, string>> = {}): Promise<string> =>
   new Promise((resolve, reject) => {
     // git that reaches a remote goes over SSH where https was found not to work (ssh-routes.ts).
-    execFile(cmd, cmd === 'git' ? [...withSshRoutes(args)] : [...args], { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...extraEnv, ...QUIET_ENV } }, (err, stdout, stderr) => (err ? reject(new Error((stderr || err.message).trim())) : resolve(stdout)));
+    execFile(...runnable(cmd, cmd === 'git' ? withSshRoutes(args) : args), { windowsHide: true, cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...extraEnv, ...QUIET_ENV } }, (err, stdout, stderr) => (err ? reject(new Error((stderr || err.message).trim())) : resolve(stdout)));
   });
 
 /** Where Homebrew puts programs: a Mac app started from the Dock gets a PATH without them. */
@@ -160,7 +115,7 @@ export function findTool(name: string, pathEnv = process.env.PATH ?? '', exists:
   const win = platform === 'win32';
   const join = win ? path.win32.join : path.posix.join;
   const dirs = [...pathDirs(pathEnv, platform), ...(win ? windowsBins(env) : HOMEBREW_BINS)];
-  const endings = win && !/\.\w+$/.test(name) ? (pathExt || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((e) => e.toLowerCase()) : [''];
+  const endings = win && !/\.\w+$/.test(name) ? (pathExt || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((e: string) => e.toLowerCase()) : [''];
   for (const dir of [...new Set(dirs)]) {
     for (const ending of endings) {
       const file = join(dir, `${name}${ending}`);
@@ -549,7 +504,7 @@ async function mergeToBaseOnce(dir: string, head: string, base: string, opts: { 
 /** Run git and keep its exit code and both outputs (merge-tree says "conflicts" with exit 1 on stdout). */
 const gitOut = (args: readonly string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> =>
   new Promise((resolve) => {
-    execFile('git', [...args], { cwd, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...QUIET_ENV } }, (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, stdout, stderr }));
+    execFile('git', [...args], { windowsHide: true, cwd, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...QUIET_ENV, ...gitEnv(cwd) } }, (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, stdout, stderr }));
   });
 
 /** A failed push: git's reason in a line, and all it said (to tell SSH or login trouble from the rest). */
@@ -664,7 +619,7 @@ export interface MergeOptions {
 }
 
 /** Why GitHub said no to a merge. */
-export type MergeProblem = 'conflicts' | 'reviews' | 'checks' | 'blocked' | 'auto_off' | 'method' | 'draft' | 'closed' | 'permission' | 'other';
+export type MergeProblem = 'conflicts' | 'rebase' | 'reviews' | 'checks' | 'blocked' | 'auto_off' | 'method' | 'draft' | 'closed' | 'permission' | 'other';
 
 const METHOD_NAME: Record<MergeMethod, string> = { squash: 'Squash merging', merge: 'Merge commits', rebase: 'Rebase merging' };
 
@@ -677,6 +632,9 @@ export function explainMergeError(error: string, method: MergeMethod = 'squash')
   // --match-head-commit (BLG-840): the PR's head moved since Beluga looked, so GitHub merged nothing.
   if (/head branch was modified|head (commit|sha|ref).*(match|changed|modified)/i.test(text)) return say('other', 'The pull request changed on GitHub since Beluga looked (a new push), so nothing merged. Look at it again, then merge.');
   if (/conflict|cannot be cleanly created|mergeable state is dirty/i.test(text)) return say('conflicts', 'This branch conflicts with the base branch. Solve the conflict (or ask Claude to), push, then merge.');
+  // Rebase merging replays each commit on the base: a branch with merge commits in it (main merged in), or one whose
+  // commits clash one by one, can't be. Squash merging takes it as one commit, so it goes through.
+  if (/can(?:not|.?t) be rebased|not rebaseable|rebase (is )?not possible/i.test(text)) return say('rebase', 'GitHub can’t rebase this branch onto its base: it has merge commits in it, or a commit clashes along the way. Squash and merge takes it as one commit instead.');
   if (/auto.?merge.*(not allowed|disabled|not enabled|isn.t enabled)|enablePullRequestAutoMerge|auto merge is not allowed/i.test(text)) return say('auto_off', "Auto-merge is off for this repository. Turn on “Allow auto-merge” in its GitHub settings, or merge once the checks pass.");
   if (/draft/i.test(text)) return say('draft', 'This pull request is still a draft. Mark it ready for review on GitHub first.');
   if (/approv|review(s)? (is |are )?required|changes requested|review_required/i.test(text)) return say('reviews', 'GitHub needs an approving review before this can merge. Ask for one, or use “Merge When Checks Pass” to merge once it’s approved.');
@@ -838,6 +796,46 @@ export async function mergedPrAtHead(dir: string, sha: string, timeoutMs = 6_000
   return out !== undefined && mergedPrHeadIs(out, sha);
 }
 
+/** How a merged pull request reached its base (BLG-1451): the method, and how many of its commits went. */
+export interface MergeHow {
+  readonly method: MergeMethod;
+  readonly commits: number;
+}
+
+/**
+ * How pull request `number` merged, from its commits' subjects (oldest first, as GitHub lists them:
+ * cut at 72 characters with "…") and its merge commit on the base. Two parents is a merge commit; a
+ * subject ending in GitHub's " (#number)" is a squash; the last commit's own subject is a rebase (GitHub
+ * writes each commit again, so the hashes change); anything else is a squash with its title edited.
+ */
+export function mergeHowOf(number: number, subjects: readonly string[], merge: { readonly parents: number; readonly subject: string }): MergeHow | undefined {
+  if (!subjects.length) return undefined;
+  const commits = subjects.length;
+  if (merge.parents > 1) return { method: 'merge', commits };
+  const subject = merge.subject.trim();
+  if (subject.endsWith(`(#${number})`)) return { method: 'squash', commits };
+  const last = subjects[commits - 1]!.trim();
+  const same = last.endsWith('…') ? subject.startsWith(last.slice(0, -1)) : subject === last;
+  return { method: same ? 'rebase' : 'squash', commits };
+}
+
+/** Ask GitHub how pull request `number` merged (BLG-1451): undefined when gh can't tell (no gh, not GitHub, an error). */
+export async function mergeHow(dir: string, number: number, timeoutMs = 15_000): Promise<MergeHow | undefined> {
+  if (cnbRepoOf(dir) || azureRepoOf(dir) || !originRepo(dir) || !(await hasGh())) return undefined;
+  try {
+    const pr = JSON.parse(await runGh(['pr', 'view', String(number), '--json', 'commits,mergeCommit'], dir, timeoutMs)) as { commits?: Array<{ messageHeadline?: unknown }>; mergeCommit?: { oid?: unknown } | null };
+    const oid = pr.mergeCommit?.oid;
+    if (typeof oid !== 'string' || !/^[0-9a-f]{7,64}$/i.test(oid)) return undefined;
+    const subjects = (pr.commits ?? []).map((c) => (typeof c.messageHeadline === 'string' ? c.messageHeadline : ''));
+    const out = await runGh(['api', `repos/{owner}/{repo}/commits/${oid}`, '--jq', '{parents: (.parents | length), subject: (.commit.message | split("\\n")[0])}'], dir, timeoutMs);
+    const merge = JSON.parse(out) as { parents?: unknown; subject?: unknown };
+    if (typeof merge.parents !== 'number' || typeof merge.subject !== 'string') return undefined;
+    return mergeHowOf(number, subjects, { parents: merge.parents, subject: merge.subject });
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * How many commits on HEAD the branch on origin doesn't have (what a merge on GitHub would leave
  * behind). 0 when git can't tell, so a hiccup never stands in the way of a merge.
@@ -845,6 +843,21 @@ export async function mergedPrAtHead(dir: string, sha: string, timeoutMs = 6_000
 export async function unpushedCommits(dir: string, branch: string, remote = 'origin'): Promise<number> {
   try {
     return Number((await run('git', ['rev-list', '--count', `refs/remotes/${remote}/${branch}..HEAD`], dir)).trim()) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * How many commits HEAD merged in from somewhere else that `base` on origin doesn't have (a fork's
+ * sync with its original). Squashed, their changes land but the commits don't, so GitHub keeps
+ * counting the fork as behind and the next sync conflicts with itself. 0 when git can't tell.
+ */
+export async function mergedInCommits(dir: string, base: string, remote = 'origin'): Promise<number> {
+  const count = async (...flags: string[]): Promise<number> => Number((await run('git', ['rev-list', '--count', ...flags, `refs/remotes/${remote}/${base}..HEAD`], dir, 15_000)).trim()) || 0;
+  try {
+    // The branch's own commits are its first-parent line; the rest came in through a merge.
+    return (await count()) - (await count('--first-parent'));
   } catch {
     return 0;
   }

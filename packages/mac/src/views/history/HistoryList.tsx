@@ -1,10 +1,10 @@
-import { type KeyboardEvent, memo, useEffect, useMemo, useRef } from 'react';
+import { Fragment, type KeyboardEvent, memo, useEffect, useMemo, useRef } from 'react';
 import type { CommitInfo } from '@beluga/workspaces/history.js';
 import { Icon } from '../../components/Icon.js';
 import { cx } from '../../components/ui.js';
 import { useActions } from '../../lib/actions.js';
 import { type GraphRow, laneColor, layoutGraph, segmentPath } from './graph.js';
-import { type Pill, authorColor, fullDate, initials, pillsOf, timeAgo } from './history-model.js';
+import { type Pill, authorColor, fullDate, initials, pillsOf, timeAgo, unpushedLine } from './history-model.js';
 import s from './history.module.css';
 
 /** How the list looks: `full` one line per commit (a page, the project home); `compact` two (the panel). */
@@ -115,7 +115,7 @@ const CommitRow = memo(function CommitRow({ commit: c, row, lanes, variant, sele
     <div
       role="option"
       aria-selected={selected}
-      aria-label={`${c.subject}, ${c.author.name}, ${when}${c.incoming ? ', not in your checkout yet' : ''}`}
+      aria-label={`${c.subject}, ${c.author.name}, ${when}${c.incoming ? ', not in your checkout yet' : c.outgoing ? ', not pushed yet' : ''}`}
       data-hash={c.hash}
       className={cx(s.row, s[`row_${variant}`], selected && s.rowOn, c.incoming && s.rowIncoming)}
       style={{ height: ROW[variant] }}
@@ -181,11 +181,39 @@ export interface HistoryListProps {
   readonly onEnd?: () => void;
   readonly loading?: boolean;
   readonly label?: string;
+  /** The upstream the outgoing commits aren't on yet: draws the "Not pushed to …" line below them. */
+  readonly upstream?: string;
+}
+
+const LINE_HEIGHT = 22;
+
+/**
+ * The line between commits only here and commits already on the upstream; its label says what
+ * is above it. The graph's lanes run on through it (the lanes entering the row below).
+ */
+function UnpushedLine({ upstream, below, lanes, variant }: { upstream: string; below: GraphRow; lanes: number; variant: ListVariant }) {
+  const width = PAD * 2 + (Math.max(1, Math.min(lanes, below.width)) - 1) * LANE;
+  const through = below.segments.filter((seg) => seg.fromY === 'top' && seg.from < lanes);
+  return (
+    <div className={cx(s.unpushed, s[`unpushed_${variant}`])} role="separator" aria-label={`Above: not pushed to ${upstream}`} style={{ height: LINE_HEIGHT }}>
+      <svg className={s.graph} width={width} height={LINE_HEIGHT} viewBox={`0 0 ${width} ${LINE_HEIGHT}`} aria-hidden="true">
+        {through.map((seg, i) => (
+          <path key={i} d={`M${PAD + seg.from * LANE} 0V${LINE_HEIGHT}`} stroke={laneColor(seg.color)} strokeWidth={1.75} fill="none" />
+        ))}
+      </svg>
+      <span className={s.unpushedLabel}>
+        <Icon name="up" size={11} />
+        Not pushed to {upstream}
+      </span>
+      <span className={s.unpushedRule} />
+    </div>
+  );
 }
 
 /** Commits with their graph: lanes in color, merges reaching over, your worktrees' branches highlighted. */
-export function HistoryList({ commits, variant, selected, onSelect, refs, onEnd, loading, label = 'Commits' }: HistoryListProps) {
+export function HistoryList({ commits, variant, selected, onSelect, refs, onEnd, loading, label = 'Commits', upstream }: HistoryListProps) {
   const graph = useMemo(() => layoutGraph(commits), [commits]);
+  const line = useMemo(() => (upstream ? unpushedLine(commits) : undefined), [commits, upstream]);
   const lanes = Math.max(1, Math.min(MAX_LANES, graph.width));
   const end = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -212,7 +240,10 @@ export function HistoryList({ commits, variant, selected, onSelect, refs, onEnd,
   return (
     <div ref={list} className={cx(s.list, s[`list_${variant}`])} role="listbox" aria-label={label} tabIndex={0} onKeyDown={onKey}>
       {commits.map((c, i) => (
-        <CommitRow key={c.hash} commit={c} row={graph.rows[i]!} lanes={lanes} variant={variant} selected={c.hash === selected} refs={refs} now={now} onSelect={onSelect} />
+        <Fragment key={c.hash}>
+          {i === line && upstream ? <UnpushedLine upstream={upstream} below={graph.rows[i]!} lanes={lanes} variant={variant} /> : null}
+          <CommitRow commit={c} row={graph.rows[i]!} lanes={lanes} variant={variant} selected={c.hash === selected} refs={refs} now={now} onSelect={onSelect} />
+        </Fragment>
       ))}
       {onEnd ? <div ref={end} className={s.end} /> : null}
       {loading && commits.length ? <div className={s.loadingMore}>Loading more…</div> : null}

@@ -10,6 +10,7 @@ import type { ViewData } from './use-view-data.js';
 import { alignOf, formatCell, formatNumber, headingOf, isNumeric, parseColor, toneOf } from './format.js';
 import { CellText } from './CellRefs.js';
 import v from './views.module.css';
+import { selectWholeOnDoubleClick } from '../../lib/select-whole.js';
 
 /**
  * A view's rows as a table: headings sort (again: the other way; a third time: as they came),
@@ -198,7 +199,7 @@ export function CellView({ cell, col, local, full = false }: { cell: Cell; col: 
     case 'image':
       return <Thumb src={String(cell)} local={local} />;
     case 'code':
-      return <code className={v.inlineCode}>{text}</code>;
+      return <code className={v.inlineCode} onDoubleClick={selectWholeOnDoubleClick}>{text}</code>;
     default: {
       const plain = full || text.length <= 120 ? <span className={cx(full && v.wrapText)}>{text}</span> : <span title={text}>{text.slice(0, 119)}…</span>;
       // A task, worktree, plan or chat named in it: its chip (CellRefs.tsx).

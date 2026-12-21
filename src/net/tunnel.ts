@@ -77,7 +77,7 @@ function waitForUrl(child: ChildProcess, pattern: RegExp, name: string, onDied?:
 }
 
 function launch(cmd: string, args: readonly string[]): ChildProcess {
-  const child = spawn(cmd, [...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(cmd, [...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   children.add(child);
   return child;
 }

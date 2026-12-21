@@ -7,9 +7,6 @@ import {
   continues,
   conversationOf,
   findInvitation,
-  idleStep,
-  rememberIdleAway,
-  wasIdleAway,
   mergeMessages,
   openFriendInvitation,
   hostToBefriend,
@@ -25,6 +22,7 @@ import {
   totalUnread,
   unreadSince,
   keepsFollowing,
+  selfShown,
 } from '../packages/mac/src/network/net-model.js';
 
 /** The Mac app's friends, groups and status screens: what they say and decide (packages/mac/src/network/net-model.ts). */
@@ -96,36 +94,6 @@ describe('presence', () => {
     expect(presenceFor('online', { emoji: '', note: 'Beluga' }, now)).toEqual({ state: 'online', note: 'Beluga' });
     expect(presenceFor('away', {}, now)).toEqual({ state: 'away' });
     expect(presenceFor('away', { note: 'x'.repeat(200) }, now).note).toHaveLength(140);
-  });
-
-  it('goes Away when idle (only from Online) and back when you return (only if it did that)', () => {
-    const online = { state: 'online' as const };
-    const away = { state: 'away' as const };
-    expect(idleStep({ presence: online, idleMs: 11 * 60_000, autoAway: false })).toBe('away');
-    expect(idleStep({ presence: online, idleMs: 60_000, autoAway: false })).toBeUndefined();
-    expect(idleStep({ presence: { state: 'dnd' }, idleMs: 60 * 60_000, autoAway: false })).toBeUndefined();
-    expect(idleStep({ presence: away, idleMs: 1_000, autoAway: true })).toBe('online');
-    expect(idleStep({ presence: away, idleMs: 1_000, autoAway: false })).toBeUndefined();
-    expect(idleStep({ presence: away, idleMs: 20 * 60_000, autoAway: true })).toBeUndefined();
-    // A mark left from before (or the core not caught up yet) never keeps an idle Online from going Away.
-    expect(idleStep({ presence: online, idleMs: 11 * 60_000, autoAway: true })).toBe('away');
-    expect(idleStep({ presence: online, idleMs: 1_000, autoAway: true })).toBeUndefined();
-  });
-
-  it('remembers an idle Away across reloads, and forgets it when you pick a status', () => {
-    const data = new Map<string, string>();
-    const store = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v), removeItem: (k: string) => void data.delete(k) };
-    expect(wasIdleAway(store)).toBe(false);
-    rememberIdleAway(true, store);
-    expect(wasIdleAway(store)).toBe(true);
-    expect(idleStep({ presence: { state: 'away' }, idleMs: 1_000, autoAway: wasIdleAway(store) })).toBe('online');
-    rememberIdleAway(false, store);
-    expect(wasIdleAway(store)).toBe(false);
-    // No storage, or storage that throws: no mark, never a crash.
-    expect(wasIdleAway(undefined)).toBe(false);
-    const broken = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('full'); }, removeItem: () => undefined };
-    expect(() => rememberIdleAway(true, broken)).not.toThrow();
-    expect(wasIdleAway(broken)).toBe(false);
   });
 });
 
@@ -316,5 +284,13 @@ describe('chat tabs', () => {
     expect(closeTab(['group:launch', 'dm:bob', 'group:design'], 'dm:bob')).toEqual({ open: ['group:launch', 'group:design'], next: 'group:design' });
     expect(closeTab(['group:launch', 'dm:bob'], 'dm:bob')).toEqual({ open: ['group:launch'], next: 'group:launch' });
     expect(closeTab(['dm:bob'], 'dm:bob')).toEqual({ open: [], next: undefined });
+  });
+});
+
+describe('selfShown', () => {
+  it('never reads Online while this Mac reaches nobody (BLG-1594)', () => {
+    expect(selfShown({ presence: { state: 'online' } })).toEqual({ state: 'online', line: 'Online' });
+    expect(selfShown({ presence: { state: 'online' }, reach: 'reconnecting' })).toEqual({ state: 'away', line: 'Reconnecting…' });
+    expect(selfShown({ presence: { state: 'dnd' }, reach: 'unreachable' })).toEqual({ state: 'offline', line: 'Not connected · retrying' });
   });
 });

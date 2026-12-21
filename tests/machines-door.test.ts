@@ -153,6 +153,53 @@ describe('driving a computer from the app', () => {
     await waitFor(() => out.includes('over-the-link\r\n') || /over-the-link\s*\n/.test(out.split('echo over-the-link').slice(1).join('')), 15_000);
   }, 120_000);
 
+  it('a worktree’s shell there: typed into, read and resized from here, and the same shell after the link drops (BLG-1443)', async () => {
+    const app = await install('MacBook', { backoffMs: [300, 200] });
+    const mini = await install('mini');
+    const id = await join(app, mini);
+    const screen = await screenOn(app, id);
+    // The worktree's folder on the computer: the shell starts there, not on this Mac.
+    const worktree = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'beluga-wt-')));
+    // The shell lives in the folder: end it first (Windows won't remove a folder in use).
+    cleanup.push(() => {
+      mini.terminals.closeAll();
+      rmSync(worktree, { recursive: true, force: true });
+    });
+    mini.terminals.open('shell:ws1', { cwd: worktree, cols: 80, rows: 24, shell: posixSh() ?? '/bin/sh', args: ['-i'], env: { PS1: '$ ', ENV: '' } });
+    const term = screen.attachTerminal('shell:ws1');
+    let out = '';
+    term.onData((d) => (out += d));
+    const said = (pattern: RegExp, from: number) => waitFor(() => pattern.test(out.slice(from)), 15_000);
+
+    // Input and output: the shell runs in the worktree there.
+    let from = out.length;
+    term.write('echo "at:$(pwd)"\n');
+    // Git Bash on Windows says /c/Users/…, so match the folder's own name at the end.
+    await said(new RegExp(`at:\\S*[\\\\/]${path.basename(worktree).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\r?\\n`), from);
+
+    // Resize from here reaches the computer's pty.
+    term.resize(101, 33);
+    await waitFor(() => mini.terminals.get('shell:ws1')?.size.cols === 101, 10_000);
+    from = out.length;
+    term.write('stty size\n');
+    await said(/33 101\r?\n/, from);
+
+    // The link drops (the computer goes offline a moment): the door dials again and attaches the
+    // terminal again by itself, so the same shell carries on, typed into and read as before.
+    mini.machines.closeLinks(app.machines.set.self()!.device);
+    await waitFor(() => mini.server.clients.size === 0, 10_000);
+    await waitFor(() => mini.server.clients.size === 1, 20_000);
+    from = out.length;
+    // Typed until the re-attach has landed (what's typed before it may be lost with the old link).
+    const until = Date.now() + 20_000;
+    while (!/back-42\r?\n/.test(out.slice(from))) {
+      if (Date.now() > until) throw new Error(`No answer after the link came back: ${JSON.stringify(out.slice(from))}`);
+      term.write('echo back-$((40+2))\n');
+      await new Promise((r) => setTimeout(r, 700));
+    }
+    expect(mini.terminals.get('shell:ws1')?.running).toBe(true);
+  }, 120_000);
+
   it('the app’s token never crosses the link, and nothing but frames does (no files served)', async () => {
     const app = await install('MacBook');
     const mini = await install('mini');
@@ -236,6 +283,28 @@ describe('driving a computer from the app', () => {
     expect(mini.server.clients.size).toBe(1);
     const devices = (await screen.call('machines.devices')) as unknown[];
     expect(devices.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('a ping lost to a dropped link never takes the pong of a later one (BLG-1467)', async () => {
+    const app = await install('MacBook', { backoffMs: [1_500, 200] });
+    const mini = await install('mini');
+    const id = await join(app, mini);
+    const screen = await screenOn(app, id);
+    expect(await screen.ping()).toBeGreaterThanOrEqual(0);
+    mini.machines.closeLinks(app.machines.set.self()!.device);
+    await waitFor(() => mini.server.clients.size === 0, 10_000);
+    // Sent while the link is down: it gets no pong, ever.
+    let lostAnswered = false;
+    void screen.ping().then(() => (lostAnswered = true));
+    await waitFor(() => mini.server.clients.size === 1, 20_000);
+    for (let i = 0; i < 100; i++) {
+      if (await screen.call('machines.devices').then(() => true, () => false)) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    // Back: the next ping is answered by its own pong, not taken by the lost one.
+    const next = await Promise.race([screen.ping(), new Promise<'none'>((r) => setTimeout(() => r('none'), 5_000))]);
+    expect(next).not.toBe('none');
+    expect(lostAnswered).toBe(false);
   }, 120_000);
 
   it('forgetting cuts the link at once, either way', async () => {

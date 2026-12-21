@@ -307,6 +307,30 @@ describe('what needs the owner’s computer', () => {
     expect(parseExtras({ claude: { for: 'm1', request: { ask: 'Send me the wallpaper', needs: ['files', 'files'] } } })).toEqual({ claude: { for: 'm1', request: { ask: 'Send me the wallpaper', needs: ['files'] } } });
     expect(parseExtras({ claude: { for: 'm1', request: { ask: 'x', needs: ['root'] } } })).toBeUndefined();
     expect(parseExtras({ claude: { for: 'm1' } })).toEqual({ claude: { for: 'm1' } });
+    // The repo it runs in (BLG-1454); a malformed one is dropped alone.
+    expect(parseExtras({ claude: { for: 'm1', request: { ask: 'x', project: 'flyer' } } })).toEqual({ claude: { for: 'm1', request: { ask: 'x', project: 'flyer' } } });
+    expect(parseExtras({ claude: { for: 'm1', request: { ask: 'x', project: 7 } } })).toEqual({ claude: { for: 'm1', request: { ask: 'x' } } });
+  });
+
+  it('a friend naming a task: the answer reads it, and its request runs in the task’s repo (BLG-1454)', async () => {
+    const [ann, bob] = await Promise.all([net.add('ann12'), net.add('bob12')]);
+    await befriend(ann, bob);
+    const conv = `dm:${id(ann)}`;
+    const asked: ChatAnswerRequest[] = [];
+    const seen: Array<readonly string[]> = [];
+    const claude = new ChatClaude({
+      mesh: bob.mesh,
+      answer: async (req) => (asked.push(req), 'On its way.\n[[request: Read FLY-42 and explain it]]'),
+      policy: () => 'everyone',
+      trustOf: () => 'trusted',
+      namedTasks: (text, peers) => (seen.push(peers), text.includes('@FLY-42') ? { note: '<task key="FLY-42">Title: Proxy 401s</task>', project: 'flyer' } : undefined),
+    });
+    const ask = ann.mesh.post(`dm:${id(bob)}`, '@FLY-42 why does it matter?', { ask: { to: [id(bob)] } });
+    await settle(() => answers(bob, conv, ask.id).length === 1);
+    expect(asked[0]!.prompt).toContain('Title: Proxy 401s');
+    expect(seen[0]).toEqual([id(ann)]);
+    expect(answers(bob, conv, ask.id)[0]!.claude?.request).toEqual({ ask: 'Read FLY-42 and explain it', project: 'flyer' });
+    claude.stop();
   });
 });
 

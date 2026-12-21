@@ -14,20 +14,24 @@ import { EFFORT_INFO, agentEntries, modelInfo, myModel, myRuntime, setMyAgent } 
 import { HIDEABLE_BUTTONS, TUNNEL_LABELS, TUNNEL_ORDER } from '@beluga/ui/settings-menus.js';
 import { Icon } from '../components/Icon.js';
 import { Avatar, Button, Dot, cx } from '../components/ui.js';
+import { openSheet } from '../lib/sheets.js';
 import { runtimeMark } from '@beluga/shared/agent-marks.js';
 import type { RuntimeState } from '@beluga/shared/agent-runtimes.js';
 import { CopyCommand, LOCAL_MODELS_ID, useAgents } from '../onboarding/AgentsStep.js';
 import { fixLabel } from '../onboarding/agent-setup.js';
-import { APP_VERSION, webServed } from '../lib/boot.js';
+import { APP_VERSION, inApp, webServed } from '../lib/boot.js';
 import { revealInFinder } from '../lib/files.js';
 import { type SettingsPane, useApi, useApp, useBeluga, useUi } from '../lib/beluga.js';
 import { ACCENTS, type Accent, setPrefs, useChosenPrefs, usePrefs } from '../lib/prefs.js';
 import { themeFor } from '../lib/themes.js';
+import { useOwnNameField } from '../lib/use-own-name.js';
 import { useDocTheme } from '../components/markdown/use-doc-theme.js';
 import { ThemeGroups } from './ThemePicker.js';
+import { PromptsGroup } from './PromptsSettings.js';
 import { foldsForCategories } from '../layout/attention-model.js';
 import { ChromeAccessSettings } from '../gateway/ChromeAccessSettings.js';
 import { EnvironmentSettings } from './EnvironmentSettings.js';
+import { StartersSettings } from './StartersSettings.js';
 import { ReportProblemRow } from './ReportProblemRow.js';
 import { ContextSettings } from './ContextSettings.js';
 import { UsageLimitSettings } from './UsageLimitSettings.js';
@@ -49,10 +53,12 @@ import { NotificationSettings } from './NotificationSettings.js';
 import { VoiceSettings } from './VoiceSettings.js';
 import { KeyboardSettings } from './KeyboardSettings.js';
 import { ExperimentalSettings } from './ExperimentalSettings.js';
+import { ClaudeCodePathSettings } from './ClaudeCodePathSettings.js';
 import { WebAccessSettings } from './WebAccessSettings.js';
 import { Group, Row, Select, Switch } from './settings-controls.js';
 import { LOCALES, type LanguagePref, languagePref, setLanguage } from '../i18n/index.js';
 import { PANES } from './settings-index.js';
+import { DeviceLockSettings, useDeviceLockOffered } from '../factory/device/DeviceLock.js';
 import { SettingsSearchField, SettingsSearchResults, useSettingsSearch } from './SettingsSearch.js';
 import { MaintainerChip } from './SupportSheets.js';
 import s from './settings.module.css';
@@ -68,6 +74,7 @@ import { AccessSettings } from '../gateway/AccessSettings.js';
 import { UpdateAboutRow, UpdateSettingsGroup } from './UpdateSettings.js';
 import { TelemetrySettingsGroup } from './TelemetrySettings.js';
 import { TracesSettings } from './TracesSettings.js';
+import { SlackSettings } from './SlackSettings.js';
 import { GITHUB_URL } from '../lib/support.js';
 import { openExternal } from '../lib/system.js';
 import { shortcutKeys } from '../lib/shortcuts.js';
@@ -148,13 +155,36 @@ async function squarePicture(file: File): Promise<string> {
   throw new Error('That picture is too big to send, even shrunk');
 }
 
+/** Start Beluga when you sign in: the app's own switch (packages/mac/src-tauri/src/sign_in.rs), shown only in the app. */
+function SignInRow() {
+  const [on, setOn] = useState<boolean>();
+  useEffect(() => {
+    if (!inApp()) return;
+    void import('@tauri-apps/api/core').then(({ invoke }) => invoke<boolean>('start_at_sign_in').then(setOn)).catch(() => undefined);
+  }, []);
+  if (on === undefined) return null;
+  const change = (v: boolean): void => {
+    setOn(v);
+    void import('@tauri-apps/api/core').then(({ invoke }) => invoke('set_start_at_sign_in', { on: v })).catch(() => setOn(!v));
+  };
+  return (
+    <Row label="Start Beluga when I sign in" detail="Beluga starts without its window, so plans go on after a restart.">
+      <Switch label="Start Beluga when I sign in" on={on} onChange={change} />
+    </Row>
+  );
+}
+
 function General() {
   const api = useApi();
   const state = useApp((st) => st);
   const prefs = usePrefs();
-  // Your name as you typed it (friends see it so); the room uses its handle (BLG-1229).
-  const shown = state.network.self?.name ?? state.self?.name ?? '';
-  const [name, setName] = useState(shown);
+  // Your name as you typed it (friends see it so); the room uses its handle (BLG-1229). The field
+  // follows it until you type, and saves only what you typed (BLG-1469).
+  const nameField = useOwnNameField();
+  const saveName = (): void => {
+    const next = nameField.commit();
+    if (next) void api.session.rename(next);
+  };
   return (
     <>
       <Group>
@@ -162,16 +192,17 @@ function General() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void api.session.rename(name);
+              saveName();
             }}
           >
-            <input id="settings-name" aria-label="Your name" className={s.text} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() !== shown && void api.session.rename(name)} />
+            <input id="settings-name" aria-label="Your name" className={s.text} value={nameField.value} onChange={(e) => nameField.edit(e.target.value)} onBlur={saveName} />
           </form>
         </Row>
         <PictureRow />
         <Row label="Language" detail="The language of Beluga’s windows and menus. Beluga reloads to switch.">
           <Select<LanguagePref> label="Language" value={languagePref()} options={LOCALES} onChange={setLanguage} />
         </Row>
+        <SignInRow />
         <Row label="Friends' requests for your agent" detail="For people you haven't picked a trust level for.">
           <Select
             label="Default policy"
@@ -183,6 +214,13 @@ function General() {
               { value: 'deny', label: 'Keep it private' },
             ]}
           />
+        </Row>
+      </Group>
+      <Group title="Other AI apps">
+        <Row label="Import conversations" detail="Bring in chats from Claude Code, Codex, Gemini CLI, claude.ai, ChatGPT and Gemini. Each one becomes a chat here.">
+          <Button size="small" icon="download" onClick={() => openSheet({ kind: 'import_conversation' })}>
+            Import…
+          </Button>
         </Row>
       </Group>
       {/* A browser runs the build its server serves: the server's Beluga updates, not the page. */}
@@ -208,6 +246,17 @@ function General() {
             options={[
               { value: 'queue', label: 'Queue' },
               { value: 'steer', label: 'Steer' },
+            ]}
+          />
+        </Row>
+        <Row label="Open files from the chat in">
+          <Select
+            label="Open files from the chat in"
+            value={prefs.chatFiles}
+            onChange={(v) => setPrefs({ chatFiles: v })}
+            options={[
+              { value: 'viewer', label: 'Beluga' },
+              { value: 'app', label: 'Their own app' },
             ]}
           />
         </Row>
@@ -297,6 +346,9 @@ function Appearance() {
         >
           <Select label="Low Power mode" value={lowPower} onChange={(v) => void api.session.setPrefs({ lowPower: v })} options={LOW_POWER_OPTIONS.map((o) => ({ ...o }))} />
         </Row>
+        <Row label="Stay awake while agents work" detail="The display still turns off.">
+          <Switch label="Stay awake while agents work" on={daemonPrefs.awakeWhileWorking ?? true} onChange={(v) => void api.session.setPrefs({ awakeWhileWorking: v })} />
+        </Row>
       </Group>
       <Group title="Layout">
         <Row label="Text size" detail={`${prefs.textSize} pt · ${[shortcutKeys('zoom-in'), shortcutKeys('zoom-out')].filter(Boolean).join(' and ') || 'Bigger and Smaller Text in the View menu'} work anywhere`}>
@@ -379,6 +431,34 @@ function Appearance() {
             <Switch label="Reduce transparency" on={prefs.reduceTransparency} onChange={(v) => setPrefs({ reduceTransparency: v })} />
           </Row>
         )}
+      </Group>
+      <Group title="Chats side by side">
+        <Row label="Project colour on headers" detail="Each chat's header takes a faint tint of its project's colour, so chats from different projects tell apart at a glance.">
+          <Switch label="Project colour on headers" on={prefs.splitTint} onChange={(on) => setPrefs({ splitTint: on })} />
+        </Row>
+        <Row label="Chats without the focus">
+          <Select
+            label="Chats without the focus"
+            value={prefs.splitDim}
+            onChange={(v) => setPrefs({ splitDim: v })}
+            options={[
+              { value: 'off', label: 'As they are' },
+              { value: 'subtle', label: 'A little greyed' },
+              { value: 'more', label: 'Greyed' },
+            ]}
+          />
+        </Row>
+        <Row label="Headers">
+          <Select
+            label="Headers"
+            value={prefs.splitHeader}
+            onChange={(v) => setPrefs({ splitHeader: v })}
+            options={[
+              { value: 'compact', label: 'Compact' },
+              { value: 'roomy', label: 'Roomy' },
+            ]}
+          />
+        </Row>
       </Group>
     </>
   );
@@ -536,19 +616,7 @@ function AgentPane() {
           <Switch label="Chat plans" on={p.chatPlans} onChange={(v) => void api.session.setPrefs({ chatPlans: v })} />
         </Row>
       </Group>
-      <Group title="Pull requests and templates">
-        <Row label="Pull request instructions" detail={state.prCustom ? 'Customized' : 'Built-in'}>
-          <Button onClick={() => void api.workbench.editPrPrompt()}>Edit…</Button>
-          {state.prCustom ? (
-            <Button variant="quiet" onClick={() => void api.workbench.resetPrPrompt()}>
-              Reset
-            </Button>
-          ) : null}
-        </Row>
-        <Row label="Templates" detail={`${state.templates.length} ways to start a task`}>
-          <Button onClick={() => ui.patch({ settings: undefined, menu: { menu: { kind: 'templates', manage: true }, selected: 0 } })}>Manage…</Button>
-        </Row>
-      </Group>
+      <PromptsGroup />
     </>
   );
 }
@@ -877,6 +945,7 @@ const BODY: Record<SettingsPane, () => ReactNode> = {
   account: AccountSettings,
   appearance: Appearance,
   claude: AgentPane,
+  starters: StartersSettings,
   traces: TracesSettings,
   notifications: NotificationSettings,
   workspaces: Workspaces,
@@ -887,7 +956,9 @@ const BODY: Record<SettingsPane, () => ReactNode> = {
   people: People,
   phone: PhoneSettings,
   external: ExternalAgentsSettings,
+  slack: SlackSettings,
   computers: MachinesSettings,
+  factory: DeviceLockSettings,
   voice: VoiceSettings,
   keyboard: KeyboardSettings,
   advanced: Advanced,
@@ -898,6 +969,7 @@ const BODY: Record<SettingsPane, () => ReactNode> = {
 function Advanced() {
   return (
     <>
+      <ClaudeCodePathSettings />
       <WebAccessSettings />
     </>
   );
@@ -918,7 +990,9 @@ export function Settings() {
  */
 function SettingsWindow({ pane }: { pane: SettingsPane }) {
   const { ui } = useBeluga();
-  const panes = useMemo(() => (webServed() ? PANES.filter((p) => !APP_ONLY.has(p.id)) : PANES), []);
+  // Factory › Device Lock (BLG-1585): only in the app on a factory's own computer.
+  const deviceLock = useDeviceLockOffered();
+  const panes = useMemo(() => PANES.filter((p) => !(webServed() && APP_ONLY.has(p.id)) && (p.id !== 'factory' || deviceLock)), [deviceLock]);
   const scroll = useRef<HTMLDivElement>(null);
   const search = useSettingsSearch(panes, pane, (id) => ui.patch({ settings: id }), scroll);
   const Body = BODY[pane];

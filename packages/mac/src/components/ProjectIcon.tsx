@@ -3,7 +3,7 @@ import { type RowColor, tileHue } from '../lib/row-colors.js';
 import s from './ProjectIcon.module.css';
 
 /** A calm colour for a project without an icon, the same every time for the same name. */
-function hue(name: string): number {
+export function hue(name: string): number {
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
   return h;

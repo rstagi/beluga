@@ -1,11 +1,13 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
+import { type AddressInfo, createServer } from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   type E2eRun,
   alive,
+  commandOf,
   groupsUnder,
   homesFor,
   listeners,
@@ -234,6 +236,20 @@ describe.skipIf(process.platform === 'win32')('a stale lock’s cleanup only sto
     expect(alive(server.pid!)).toBe(true);
     expect(listeners(port)).toContain(server.pid);
     if (process.platform === 'darwin') expect(alive(left.pid!)).toBe(false);
+  });
+});
+
+describe('who a process is, on every platform', () => {
+  it('reads a command line and who listens on a port (Windows has no ps or lsof)', async () => {
+    const server = createServer();
+    // localhost, as vite listens: on Windows that is ::1, an IPv6 row.
+    await new Promise<void>((r) => server.listen(0, 'localhost', r));
+    try {
+      expect(commandOf(process.pid)).toMatch(/node/i);
+      expect(listeners((server.address() as AddressInfo).port)).toContain(process.pid);
+    } finally {
+      server.close();
+    }
   });
 });
 

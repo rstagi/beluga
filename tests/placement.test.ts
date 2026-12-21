@@ -37,6 +37,7 @@ describe('the pick and its reason', () => {
     ['least busy decides', [c({ loadPerCore: 0.9 }), c({ id: 'b', name: 'beta', loadPerCore: 0.1 })], 'b', 'beta has the least busy CPU (10%).'],
     ['fewest tasks decides', [c({ agentsRunning: 3 }), c({ id: 'b', name: 'beta', agentsRunning: 0 })], 'b', 'beta has no tasks running.'],
     ['the quickest link decides', [c({ rttMs: 280 }), c({ id: 'b', name: 'beta', rttMs: 15 })], 'b', 'beta has the quickest link (15 ms).'],
+    ['a factory with a long queue loses to an idle computer of yours (BLG-1530)', [c({ id: 'f', name: 'build-box', freeMemGB: 60, loadPerCore: 0.2, agentsRunning: 4, queued: 6, full: true }), c({ id: 'b', name: 'beta', freeMemGB: 8 })], 'b', 'beta is the only one that can take it.'],
     ['a tie goes to the one with the project', [c({ hasProject: false }), c({ id: 'b', name: 'beta' })], 'b', 'beta and alpha have as much room; beta has the project already.'],
     ['a tie otherwise by name, the same each time', [c({ id: 'z', name: 'zeta' }), c({})], 'a', 'alpha and zeta have as much room; alpha it is.'],
     ['never the offline one, however much room', [c({ freeMemGB: 4 }), c({ id: 'b', name: 'beta', online: false, freeMemGB: 64, loadPerCore: 0 })], 'a', 'alpha is the only one that can take it.'],

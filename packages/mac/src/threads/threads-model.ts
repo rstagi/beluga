@@ -8,6 +8,7 @@ import { agentName } from '../../../../src/shared/agent-label.js';
 import { THREAD_WORDS, type ThreadState, isThreadWorking } from '../../../../src/shared/threads.js';
 import { type ThreadFamilyParent, mixedHarnesses, threadParent, threadRank, threadStateOf, threadStateWithin } from '../../../../src/ui/thread-tree.js';
 import { activityOf } from '../../../../src/ui/workspace-models.js';
+import { issueForWorkspace } from '../../../../src/core/board/model.js';
 import type { Workspace } from '../../../../src/workspaces/types.js';
 import { type SubAgent, agentTitle } from '../claude-code/subagents-model.js';
 
@@ -23,9 +24,12 @@ const WS = 'ws:';
 
 export type ThreadFamilySource = Pick<AppState, 'prefs' | 'self' | 'projects' | 'log' | 'approvals' | 'questions' | 'plans' | 'board' | 'assistant'>;
 
-/** One line of the Threads panel: a child thread, or a native sub-agent (it has no Stop). */
+/**
+ * One line of the Threads panel: a child thread, or a native sub-agent (it has no Stop). A worktree
+ * the chat started (task_start) is only in the strip at the chat's bottom, never in the panel.
+ */
 export interface ThreadFamilyRow {
-  readonly kind: 'thread' | 'agent';
+  readonly kind: 'thread' | 'agent' | 'worktree';
   readonly id: string;
   readonly title: string;
   readonly state: ThreadState;
@@ -125,19 +129,58 @@ export function threadStarts(state: Pick<ThreadFamilySource, 'prefs' | 'self' | 
  * enough), when threads are off, or when the chat is archived.
  */
 export function threadsAwaited(state: ThreadFamilySource, wsId: string): ThreadFamilyRow[] {
-  if (!state.prefs.agentThreads) return [];
-  const channel = `${WS}${wsId}`;
-  if (activityOf(state.log, channel).running) return [];
-  const live = state.projects.flatMap((p) => p.workspaces).filter((w) => !w.archived);
-  if (!live.some((w) => w.id === wsId)) return [];
-  const rows = live.filter((w) => w.thread?.parent === channel).map((w) => threadFamilyRow(state, w));
-  return orderRows(rows.filter((r) => isThreadWorking(r.state)));
+  return awaitedIn(state, `${WS}${wsId}`);
 }
 
-/** The strip's words: "Waiting on 2 threads", and "1 needs you" when one asks. */
+/**
+ * What a chat (any channel: a worktree, a chat in Chats, the room, a Your Mac chat) still waits on
+ * while its own agent is idle: its child threads that are not settled, and the worktrees it started
+ * with task_start whose run works or waits for you (their end wakes its agent). A worktree that only
+ * posts a note back here (askedFrom: start_worktree, work asked in a chat) is not waited on: the
+ * agent ended its turn without listening, so it never shows. Needs you first, then by start.
+ */
+export function awaitedIn(state: ThreadFamilySource, channel: string): ThreadFamilyRow[] {
+  if (activityOf(state.log, channel).running) return [];
+  const live = state.projects.flatMap((p) => p.workspaces).filter((w) => !w.archived);
+  if (channel.startsWith(WS) && !live.some((w) => `${WS}${w.id}` === channel)) return [];
+  const threads = state.prefs.agentThreads ? live.filter((w) => w.thread?.parent === channel).map((w) => threadFamilyRow(state, w)) : [];
+  const started = live.filter((w) => !w.thread && `${WS}${w.id}` !== channel && w.startedInChat === channel);
+  const worktrees = started.flatMap((w) => {
+    const row = startedWorktreeRow(state, w);
+    return row ? [row] : [];
+  });
+  return orderRows([...threads.filter((r) => isThreadWorking(r.state)), ...worktrees]);
+}
+
+/** A worktree a chat started, while its run works or waits for you. Undefined: it is idle. */
+export function startedWorktreeRow(state: ThreadFamilySource, w: Workspace): ThreadFamilyRow | undefined {
+  const channel = `${WS}${w.id}`;
+  const activity = activityOf(state.log, channel);
+  const asks = activity.awaiting || state.approvals.some((a) => a.channel === channel) || state.questions.some((q) => q.channel === channel);
+  if (!activity.running && !asks) return undefined;
+  const harness = w.agent ?? defaultAgentOf(state.self);
+  const model = w.model ?? harness.model;
+  const key = issueForWorkspace(state.board, w.id)?.key;
+  return {
+    kind: 'worktree',
+    id: w.id,
+    title: key ?? w.name,
+    state: asks ? 'needs_you' : 'running',
+    mark: agentMark(harness),
+    runtime: harness.runtime,
+    agent: agentName(harness),
+    ...(model ? { model } : {}),
+    since: activity.startedAt ?? 0,
+  };
+}
+
+/** The strip's words: "Waiting on 2 threads", "Waiting on 3 worktrees", and "1 needs you" when one asks. */
 export function awaitedWords(rows: readonly ThreadFamilyRow[]): { lead: string; needs: number } {
-  const n = rows.length;
-  return { lead: `Waiting on ${n === 1 ? 'a thread' : `${n} threads`}`, needs: rows.filter((r) => r.state === 'needs_you').length };
+  const threads = rows.filter((r) => r.kind !== 'worktree').length;
+  const worktrees = rows.length - threads;
+  const count = (n: number, one: string): string => (n === 1 ? `a ${one}` : `${n} ${one}s`);
+  const parts = [threads ? count(threads, 'thread') : '', worktrees ? count(worktrees, 'worktree') : ''].filter(Boolean);
+  return { lead: `Waiting on ${parts.join(' and ')}`, needs: rows.filter((r) => r.state === 'needs_you').length };
 }
 
 /** Needs you, then working, then finished: each in creation order, so a settled row stays where it is among its batch. */

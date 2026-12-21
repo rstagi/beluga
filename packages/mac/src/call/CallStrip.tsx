@@ -166,7 +166,7 @@ function NotesButton({ call }: { call: CallView }) {
   const on = live.notes === 'on';
   const label =
     live.notes === 'none'
-      ? 'Notes need a voice model on one of your Macs in the call (Settings › Voice)'
+      ? 'Notes need a voice model on one of your computers in the call (Settings › Voice)'
       : on
         ? `Your words go in the call’s notes, written down by the best voice model in the call: ${scribingWords(call, live.scribing)}. Click to pause`
         : 'Notes paused: what you say now stays out';

@@ -1,11 +1,17 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useMotionValue } from 'motion/react';
+import { animate, useMotionValue } from 'motion/react';
 import { resolveChat } from '@beluga/core/chat-links/resolve.js';
 import { type ChatRef, chatChipOf, chatMention } from '@beluga/shared/chat-ref.js';
 import { Icon } from '../components/Icon.js';
 import { Lifted, useLean } from '../components/Lifted.js';
 import { useBeluga } from '../lib/beluga.js';
+import { useActions } from '../lib/actions.js';
+import { reducedMotion } from '../lib/reduced-motion.js';
+import { cx } from '../components/ui.js';
+import type { View } from '@beluga/core/store.js';
+import { openChatBeside, viewOfRow } from './split/split-actions.js';
+import { besideOffered, paneKey } from './split/split-model.js';
 import { putChips } from '../chat/draft-chips.js';
 import c from '../chat/composer.module.css';
 import { SLOP, edgeSpeed, scrollerOf } from './arrange-drag.js';
@@ -35,6 +41,8 @@ interface DropTarget {
   readonly el: HTMLElement;
   /** A row: going there is a click on it. */
   readonly row: boolean;
+  /** The center's edge: the chat opens beside the one on screen there, not as words (BLG-1498). */
+  readonly beside?: { readonly view: View; readonly side: 'left' | 'right'; readonly zone: Box };
 }
 
 interface Box {
@@ -59,11 +67,15 @@ interface Lit {
 /** Sidebar rows can be picked up. Mounted once, with the sidebar; draws what's carried. */
 export function useChatDrag(): ReactNode {
   const { client } = useBeluga();
+  const actions = useActions();
   const x = useMotionValue(0);
   const y = useMotionValue(0);
   const lean = useLean(x);
   const [carried, setCarried] = useState<Carried>();
   const [lit, setLit] = useState<Lit>();
+  const [beside, setBeside] = useState<{ readonly zone: Box; readonly side: 'left' | 'right' }>();
+  /** Dropped to open beside: the row flies to the new pane's head and fades as the pane grows in. */
+  const [flying, setFlying] = useState(false);
   useEffect(() => {
     let stop: (() => void) | undefined;
     const press = (e: PointerEvent): void => {
@@ -84,12 +96,13 @@ export function useChatDrag(): ReactNode {
       const scroller = scrollerOf(row);
 
       const update = (): void => {
-        const next = targetAt(point.x, point.y, from);
-        if (next?.el === target?.el) return;
+        const next = besideAt(client.store.getState().view, point.x, point.y, from) ?? targetAt(point.x, point.y, from);
+        if (next?.el === target?.el && next?.beside?.side === target?.beside?.side) return;
         target?.el.classList.remove(s.over!);
         if (next?.row) next.el.classList.add(s.over!);
         target = next;
-        setLit(next && !next.row ? litOf(next.el) : undefined);
+        setLit(next && !next.row && !next.beside ? litOf(next.el) : undefined);
+        setBeside(next?.beside ? { zone: next.beside.zone, side: next.beside.side } : undefined);
       };
       /** Only over the list: a drop near the window's bottom edge doesn't scroll the sidebar. */
       const speed = (): number => {
@@ -135,13 +148,29 @@ export function useChatDrag(): ReactNode {
       };
       const end = (drop: boolean): void => {
         const dropped = drop ? target : undefined;
-        cleanup();
+        const fly = Boolean(dropped?.beside && started && !reducedMotion());
+        cleanup(fly);
         if (!started) return;
         // The click that ends a drag isn't a click on the row.
         const swallow = (ev: MouseEvent): void => (ev.stopPropagation(), ev.preventDefault());
         window.addEventListener('click', swallow, { capture: true, once: true });
         setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
         if (!dropped) return;
+        if (dropped.beside) {
+          if (fly) {
+            // To where the new pane's name will be, settling as it lands; gone once the pane has grown in.
+            const { zone } = dropped.beside;
+            setFlying(true);
+            void animate(x, zone.left + 10, FLY_SPRING);
+            void animate(y, zone.top + 2, FLY_SPRING);
+            setTimeout(() => {
+              setCarried(undefined);
+              setBeside(undefined);
+              setFlying(false);
+            }, FLY_MS);
+          }
+          return openChatBeside(client, actions, dropped.beside.view, dropped.beside.side);
+        }
         putChips(dropped.key, words);
         // After the timer above: this click is the row's own, and opens its chat as any click does.
         if (dropped.row) setTimeout(() => dropped.el.click(), 0);
@@ -164,7 +193,8 @@ export function useChatDrag(): ReactNode {
         ev.preventDefault();
         row.focus({ preventScroll: true });
       };
-      const cleanup = (): void => {
+      /** `keep`: the carried row and the zone stay a moment longer (they fly into the new pane). */
+      const cleanup = (keep = false): void => {
         document.removeEventListener('selectstart', noSelect, { capture: true });
         window.removeEventListener('mousedown', noAutoscroll, { capture: true });
         window.removeEventListener('pointermove', move);
@@ -173,7 +203,10 @@ export function useChatDrag(): ReactNode {
         window.removeEventListener('blur', cancel);
         window.removeEventListener('keydown', key, { capture: true });
         if (frame) cancelAnimationFrame(frame);
-        setCarried(undefined);
+        if (!keep) {
+          setCarried(undefined);
+          setBeside(undefined);
+        }
         setLit(undefined);
         target?.el.classList.remove(s.over!);
         delete document.documentElement.dataset.arranging;
@@ -193,17 +226,48 @@ export function useChatDrag(): ReactNode {
       window.removeEventListener('pointerdown', press);
       stop?.();
     };
-  }, [client, x, y, lean]);
+  }, [client, x, y, lean, actions]);
   return (
     <>
       {lit ? <DropGlow lit={lit} /> : null}
+      {beside ? <BesideZone zone={beside.zone} side={beside.side} leaving={flying} /> : null}
       {carried ? (
-        <Lifted className={s.ghost} x={x} y={y} lean={lean} width={carried.width} data-chat-ghost="">
+        <Lifted className={cx(s.ghost, flying && s.flying)} x={x} y={y} lean={lean} width={carried.width} down={flying} data-chat-ghost="">
           <Face face={carried.face} />
         </Lifted>
       ) : null}
     </>
   );
+}
+
+/** A row dropped to open beside flies into the new pane's head this way, and is gone after this long. */
+const FLY_SPRING = { type: 'spring', stiffness: 420, damping: 36, mass: 0.8 } as const;
+const FLY_MS = 460;
+
+/** The share of the center's width, at each edge, where a row dropped opens its chat beside (within these bounds). */
+const EDGE_SHARE = 0.2;
+const EDGE_MIN = 64;
+const EDGE_MAX = 160;
+
+/**
+ * A drop at (x, y) near the center's left or right edge, with a chat on screen: the carried chat
+ * opens beside it, on that side (BLG-1498). Elsewhere over a chat, it's words in its box, as ever.
+ */
+function besideAt(windowView: View, x: number, y: number, from: string): DropTarget | undefined {
+  // Over a message box, a chat is words in it (a mention), wherever the box is.
+  if (document.elementFromPoint(x, y)?.closest('[data-chat-box]')) return undefined;
+  const view = viewOfRow(from);
+  const center = document.querySelector<HTMLElement>('[data-region="center"]');
+  if (!view || !center || !besideOffered(windowView, view.kind === 'workspace' ? view.id : '') || paneKey(windowView) === paneKey(view)) return undefined;
+  const r = center.getBoundingClientRect();
+  if (y < r.top || y > r.bottom || x < r.left || x > r.right) return undefined;
+  const edge = Math.min(EDGE_MAX, Math.max(EDGE_MIN, r.width * EDGE_SHARE));
+  const side = x > r.right - edge ? 'right' : x < r.left + edge ? 'left' : undefined;
+  if (!side) return undefined;
+  // What lights up: the half the new pane will take (under the toolbar).
+  const top = center.querySelector('main > header')?.getBoundingClientRect().bottom ?? r.top;
+  const zone = { left: side === 'right' ? r.left + r.width / 2 : r.left, top, width: r.width / 2, height: r.bottom - top };
+  return { key: `beside:${side}`, el: center, row: false, beside: { view, side, zone } };
 }
 
 /** Where a drop at (x, y) goes: another chat's row (or a friend's, a channel's), or the message box of the chat under the pointer. */
@@ -212,7 +276,8 @@ function targetAt(x: number, y: number, from: string): DropTarget | undefined {
   const row = under?.closest<HTMLElement>('[data-chat-row], [data-drop-row]');
   const key = row?.dataset.chatRow ?? row?.dataset.dropRow;
   if (row && key) return key === from ? undefined : { key, el: row, row: true };
-  const box = under?.closest('main, [role="complementary"]')?.querySelector<HTMLElement>('[data-chat-box]');
+  // With chats side by side, the one under the pointer (not the first in the center).
+  const box = under?.closest('[data-chat-pane], main, [role="complementary"]')?.querySelector<HTMLElement>('[data-chat-box]');
   return box && box.dataset.chatBox !== from ? { key: box.dataset.chatBox!, el: box, row: false } : undefined;
 }
 
@@ -224,7 +289,7 @@ const boxOf = (el: Element): Box => {
 };
 
 /** The conversation a message box is in, and the box. */
-const litOf = (box: HTMLElement): Lit => ({ pane: boxOf(box.closest('main, [role="complementary"]') ?? box), box: boxOf(box) });
+const litOf = (box: HTMLElement): Lit => ({ pane: boxOf(box.closest('[data-chat-pane], main, [role="complementary"]') ?? box), box: boxOf(box) });
 
 /** The carried copy's own left padding (a top-level row's, Row in sidebar-parts.tsx), whatever the row's nesting. */
 const FACE_PADDING = 8;
@@ -261,6 +326,19 @@ function DropGlow({ lit }: { lit: Lit }) {
       </div>
       <div className={s.boxGlow} style={lit.box} data-chat-drop="box" aria-hidden />
     </>,
+    document.body,
+  );
+}
+
+/** Where the carried chat would open beside the one on screen: that half veiled, as a drop on a chat is. */
+function BesideZone({ zone, side, leaving }: { zone: Box; side: 'left' | 'right'; leaving: boolean }) {
+  return createPortal(
+    <div className={cx(c.dropTarget, s.besideZone, leaving && s.besideGone)} style={zone} data-chat-drop="beside" data-side={side} aria-hidden>
+      <div className={c.dropTargetLabel}>
+        <Icon name="splitView" size={16} />
+        Drop to open it beside
+      </div>
+    </div>,
     document.body,
   );
 }

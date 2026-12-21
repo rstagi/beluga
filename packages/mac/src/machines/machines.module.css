@@ -198,6 +198,48 @@
   background: var(--bg-raised, var(--bg-sunken));
   color: var(--text-2);
 }
+/* A terminal on one of your computers (BLG-1443): its computer in the terminal's bar. */
+.termComputer {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 140px;
+  margin: 0 4px;
+  padding: 1px 7px 1px 4px;
+  border-radius: 999px;
+  background: var(--bg-sunken);
+  color: var(--text-2);
+  font-size: 0.74rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.termComputer .mark {
+  margin-top: 0;
+}
+.termComputerName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Its computer is offline: a solid note over the top of the terminal, which stays as it was. */
+.termOffline {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--bg-raised, var(--bg-sunken));
+  color: var(--text-2);
+  font-size: 0.78rem;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+}
 .work {
   display: flex;
   flex-wrap: wrap;
@@ -359,27 +401,142 @@
   color: var(--text-3);
 }
 
-/* New work on its way to a computer (StartingThere.tsx). */
+/* New work on its way to a computer (StartingThere.tsx): your messages at once, how it's going, a box to add more. */
 .starting {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  padding: 24px;
 }
 .startingHead {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
+  padding: 14px 24px 6px;
   font-weight: 600;
+}
+.startingBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 18px 24px;
+}
+.startingBody > * {
+  width: 100%;
+  max-width: 640px;
 }
 .startingLine {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   color: var(--text-2);
+}
+.startMine {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.startMsg {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 85%;
+  animation: startRise var(--dur) var(--ease-out);
+}
+@keyframes startRise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.startBubble {
+  min-width: 0;
+  padding: 8px 13px;
+  border-radius: 16px 16px 5px 16px;
+  background: color-mix(in srgb, var(--accent) 13%, var(--bg-raised));
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.startDrop {
+  flex-shrink: 0;
+  margin-top: 4px;
+  opacity: 0;
+  transition: opacity var(--dur-fast);
+}
+.startMsg:hover .startDrop,
+.startMsg:focus-within .startDrop {
+  opacity: 1;
+}
+.startNote {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: 11px;
+}
+.startFailed {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-l);
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 0.5px var(--hairline-strong), 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+.startFailedTitle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+}
+.startFailedWhy {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.startFailedActions {
+  display: flex;
+  gap: 8px;
+}
+.startBox {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  width: calc(100% - 48px);
+  max-width: 640px;
+  margin: 0 auto 16px;
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--radius-l);
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 0.5px var(--hairline-strong), 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+.startInput {
+  flex: 1;
+  min-height: 22px;
+  max-height: 160px;
+  resize: none;
+  field-sizing: content;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  line-height: 22px;
+}
+.startInput::placeholder {
+  color: var(--text-3);
 }
 
 /* Work another device asked for (BLG-1342): the message box's place, watch-only, one action. */
@@ -411,8 +568,173 @@
   color: var(--text-3);
   font-size: 0.85rem;
 }
-.askedMark {
+
+/* A worktree that runs on another computer of yours (BLG-1466): one quiet line above the box. */
+.runsThere {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 7px 8px 7px 12px;
+  border-radius: var(--radius-m, 8px);
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 0.5px var(--hairline);
+  color: var(--text-2);
+  font-size: 0.85rem;
+}
+.runsThereWords {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.runsThereTitle {
+  color: var(--text);
+  font-weight: 600;
+}
+.runsThereSub {
+  color: var(--text-3);
+}
+
+/* Adding a new device of yours (BLG-1398): the code it shows, and the pictures to pick from. */
+.joinCode {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 1.6rem;
+  letter-spacing: 0.12em;
+  text-align: center;
+  padding: 14px 0;
+  border-radius: 10px;
+  background: var(--bg-hover, rgba(127, 127, 127, 0.08));
+  user-select: all;
+}
+.joinHint {
+  font-size: 0.85rem;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+.choices {
+  display: grid;
+  gap: 8px;
+}
+.choice {
+  font-size: 1.4rem;
+  letter-spacing: 0.25em;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 0.5px solid var(--hairline);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: center;
+}
+.choice:hover,
+.choice:focus-visible {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.08));
+}
+
+/* Add a Computer (BLG-1404): plain numbered steps, the devices found nearby, and the code boxes. */
+.addHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.addTitle {
+  flex: 1;
+  font-weight: 600;
+}
+.howTo {
+  margin: 0;
+  padding-left: 1.3em;
+  display: grid;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.howTo b {
+  color: var(--text);
+  font-weight: 600;
+}
+.textLink {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.textLink:hover {
+  text-decoration: underline;
+}
+.textLink:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.nearby {
+  display: grid;
+  border-radius: 10px;
+  background: var(--bg-hover, rgba(127, 127, 127, 0.08));
+}
+.nearbyRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+}
+.nearbyRow + .nearbyRow {
+  border-top: 0.5px solid var(--hairline);
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.codeInput {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  letter-spacing: 0.06em;
+}
+/* Set Up from another device (SetUp.tsx, BLG-1408): its steps under the computer's row, and a sign-in that waits on you. */
+.setup {
+  grid-column: 2 / 4;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+  font-size: 0.88rem;
+}
+.signIn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 4px;
+}
+.signInCode {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 1.05rem;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+}
+.signInCode svg {
   color: var(--text-3);
+}
+.signInPaste {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }

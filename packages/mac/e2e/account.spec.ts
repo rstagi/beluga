@@ -21,7 +21,6 @@ async function both(page: Page, name: string): Promise<void> {
 
 /** The Save and Open panels: the demo stands in with a path (development builds only). */
 const pickFile = (page: Page, file: string) => page.evaluate((f) => ((window as unknown as { __belugaAccountFile?: string }).__belugaAccountFile = f), file);
-const toast = (page: Page, text: string | RegExp) => expect(page.getByText(text).last()).toBeVisible();
 
 test('Save, Sign Out, Sign In, Switch and Forget each work from the window and say what they did', async ({ page }) => {
   test.setTimeout(90_000);
@@ -48,12 +47,10 @@ test('Save, Sign Out, Sign In, Switch and Forget each work from the window and s
   await both(page, 'save-sheet');
   await pickFile(page, '/tmp/Kayra.beluga-account');
   await save.getByRole('button', { name: 'Save…' }).click();
-  await toast(page, 'Saved your account to /tmp/Kayra.beluga-account.');
   await expect(settings.getByText(/Account file saved today/)).toBeVisible();
 
   // Switch to the other account kept here.
   await settings.getByRole('button', { name: 'Switch' }).click();
-  await toast(page, 'Switched to Kayra at Ratel.');
   await expect(settings.getByText(/Never saved to an account file/)).toBeVisible();
 
   // Sign Out: what leaves, what stays, and Save My Account First… (this one was never saved).
@@ -66,7 +63,6 @@ test('Save, Sign Out, Sign In, Switch and Forget each work from the window and s
   await expect(out.getByRole('button', { name: 'Save My Account First…' })).toBeVisible();
   await both(page, 'sign-out-sheet');
   await out.getByRole('button', { name: 'Sign Out', exact: true }).click();
-  await toast(page, /Signed out\. Your account is kept on/);
   await expect(settings).toHaveCount(0);
 
   // Signed out: the accounts to pick, Sign In with a File…, Start a New Account.
@@ -85,7 +81,6 @@ test('Save, Sign Out, Sign In, Switch and Forget each work from the window and s
   await expect(pass.getByText('That passphrase doesn’t open this account file.'.replace('’', "'"))).toBeVisible();
   await pass.getByLabel('Passphrase').fill('whale');
   await pass.getByRole('button', { name: 'Sign In' }).click();
-  await toast(page, 'Signed in as Kayra.');
   await expect(screen).toHaveCount(0);
 
   // Forget the other account, from its •••.
@@ -95,7 +90,6 @@ test('Save, Sign Out, Sign In, Switch and Forget each work from the window and s
   await page.getByRole('menuitem', { name: 'Forget This Account…' }).click();
   const forget = page.getByRole('dialog', { name: 'Forget Kayra at Ratel?' });
   await forget.getByRole('button', { name: 'Forget', exact: true }).click();
-  await toast(page, /Forgot Kayra at Ratel on/);
   await expect(settings.getByText('No other accounts')).toBeVisible();
 });
 
@@ -111,9 +105,7 @@ test('a changed account file is refused with its own words, and you stay signed 
   const screen = page.getByRole('dialog', { name: 'Signed out' });
   await pickFile(page, '/tmp/changed.beluga-account');
   await screen.getByRole('button', { name: 'Sign In with a File…' }).click();
-  await toast(page, /was changed or damaged after it was saved/);
   await expect(screen).toBeVisible();
   await screen.getByRole('button', { name: 'Start a New Account' }).click();
-  await toast(page, 'Started a new account. Add friends to begin.');
   await expect(screen).toHaveCount(0);
 });

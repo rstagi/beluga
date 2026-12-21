@@ -68,6 +68,9 @@ export function briefPrompt(board: BoardState, issue: Issue): string {
     parent ? `It's a sub-task of the epic ${line(parent)}.` : '',
     issue.github ? gitHubLine(issue.github) : '',
     blockers.length ? `It waits on: ${blockers.map(line).join('; ')}.` : '',
+    blockers.length
+      ? 'Don’t wait for them and don’t do their work: do every part of this task that doesn’t need them now, and leave open the acceptance criteria for a part that must wait. Beluga sends you back here when they are done or no longer blocking.'
+      : '',
     waiting.length ? `Waiting on it: ${waiting.map(line).join('; ')}.` : '',
     `Labels on this board (task labels come only from these; people add new ones): ${labelsFor(board, boardOf(issue)).map((l) => (l.hint ? `${l.name} (${l.hint.toLowerCase()})` : l.name)).join(', ')}.`,
     kids.length ? `It's an epic (a task with sub-tasks): it moves as they do. Its sub-tasks: ${kids.map(line).join('; ')}.` : '',
@@ -111,7 +114,7 @@ const HOW_TASKS_WORK = [
   'How tasks work: Backlog → Ready → In Progress → In Review → Done (or Canceled). A task moved along from a worktree',
   'ships with it: that worktree\'s pull request merging (or the worktree merging into main) makes the task Done, so',
   'never leave one behind. A task with sub-tasks is an epic: group related work under one (task_create with parent).',
-  'An epic follows its sub-tasks (all Done: Done) and, reaching Done, takes its open ones with it: never move an epic by hand. The user archives Done tasks.',
+  'An epic follows its sub-tasks (all Done: Done) and, reaching Done, takes its open ones with it: never move an epic by hand. task_archive puts a Done or Canceled task in the Archive and task_delete deletes one for good, where you have them: only when the user asks.',
   'Work across a few repos goes on one board for them all: when there is none, board_create makes one (a name and',
   'the repos; the user doesn\'t need to open it first), then task_create with board puts tasks on it, each running in one of its repos.',
   'Starting one: task_start makes a task\'s worktree (in whichever repo it runs in, this project or another) with',
@@ -255,6 +258,9 @@ export function describeIssue(board: BoardState, issue: Issue, selfId: string, r
     issue.private ? 'Private: only the user sees it (never their teammates, Linear or Jira). Don’t bring it up in chats with friends or teammates.' : '',
     repoName ? `Board: ${boardName(board, boardOf(issue), repoName)} · Runs in the repo: ${repoName(issue.projectId) ?? issue.projectId}` : '',
     `Status: ${STATUS_INFO[issue.status].label} · Priority: ${PRIORITY_INFO[issue.priority].label} · Assigned to: ${assigneeName(issue.assignee, selfId)}`,
+    issue.starting?.state === 'preparing' ? 'Start: preparing (Beluga is making its worktree, then its agent starts)' : '',
+    issue.starting?.state === 'failed' ? `Start: failed (${issue.starting.why ?? 'no reason given'})` : '',
+    issue.worktrees.length && !issue.worktreeGone ? `Worktree: ${issue.worktrees.at(-1)} (its chat id)` : '',
     issue.labels.length ? `Labels: ${issue.labels.join(', ')}` : '',
     issue.estimate ? `Estimate: ${issue.estimate}` : '',
     issue.due ? `Due: ${issue.due}` : '',

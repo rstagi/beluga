@@ -65,7 +65,7 @@ export function readable(root: string): string[] {
 
 function start(root: string): Child {
   const flags = ['--permission', ...readable(root).map((p) => `--allow-fs-read=${p}`), '--allow-addons', '--input-type=module', '-e', COMPILE_CHILD];
-  const proc = spawn(process.execPath, flags, { cwd: root, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], env: { NODE_ENV: 'production' } });
+  const proc = spawn(process.execPath, flags, { windowsHide: true, cwd: root, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], env: { NODE_ENV: 'production' } });
   const child: Child = { proc, pending: new Map() };
   proc.on('message', (raw) => {
     const msg = raw as CompileAnswer & { id: number };

@@ -1,8 +1,12 @@
 # Beluga
 
-The engine (`src/`, the daemon) and its two screens: the Mac app (`packages/mac`) and the phone
+The engine (`src/`, the daemon) and its two screens: the desktop app (`packages/mac`) and the phone
 companion (`packages/companion`). Both screens drive the same core through `src/ipc/api.ts`.
 How it fits together: `docs/how-it-works.md`.
+
+**Beluga is cross-platform.** The daemon and the desktop app run on macOS, Windows and Linux. The
+folder is called `packages/mac` and older notes say "the Mac app" for history only: never assume
+the user has a Mac. See "Name the computer it runs on" below.
 
 ## Keep the phone in step with the Mac
 
@@ -45,6 +49,25 @@ daemon or the Mac app, check the phone too, in the same change:
   (`tests/parity.test.ts`).
 - The core stays free of UI code (`tests/boundaries.test.ts`); what the screens import stays
   browser-safe (`tests/browser-safe.test.ts`), and `src/companion/protocol.ts` too: zod only.
+
+## Name the computer it runs on
+
+Any text a person reads (a screen, a toast, an error, a notification, an Allow card, a Slack reply,
+the phone) names their computer with the platform words, never "this Mac", "your Mac", "both Macs"
+or "Finder":
+
+- In the desktop app: `thisComputer()`, `yourComputer()`, `computerTitle()`, `fileManager()`,
+  `revealLabel()`, `systemSettingsName()` and the rest of `packages/mac/src/lib/os-words.ts`.
+- In the daemon: `THIS_COMPUTER`, `YOUR_COMPUTER`, `THE_COMPUTER`, `FILE_MANAGER` from
+  `src/shared/assistant.ts`.
+- On the phone, and for a friend's or another computer whose kind you don't know: "your computer",
+  "their computer", "while you're both online". "Your Mac or PC" is fine too.
+- Text truly about a Mac only (its permissions, AppleScript, launchd, the desktop widgets): put
+  `// computer-wording: mac` on the line or the line above. A whole Mac-only file goes in
+  `EXEMPT_FILES` in `scripts/check-computer-wording.mjs`.
+
+`npm run check:wording` checks the lines your branch adds (CI runs it on every PR);
+`node scripts/check-computer-wording.mjs --all` lists the older lines that still say Mac.
 
 ## Releasing the phone app
 
@@ -120,7 +143,8 @@ longer timeout alone only makes it fail less often.
 
 ## Checks
 
-`npm run typecheck`, `npx vitest run`, and in `packages/companion`: `npm run typecheck`.
+`npm run typecheck`, `npm run check:wording`, `npx vitest run`, and in `packages/companion`:
+`npm run typecheck`.
 
 The e2e is the Mac app's: `npm run e2e` in `packages/mac` (Playwright against the demo). One e2e runs
 at a time on this Mac (it waits, saying whose run it waits for), with its own port and demo home, and

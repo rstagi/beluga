@@ -49,6 +49,13 @@ describe('the command a shell line is about', () => {
     expect(primary('sudo -n systemctl restart x')).toBe('systemctl');
   });
 
+  it('a Plastic check-in counts as a commit and a code review as a pull request opened; a status counts nothing', () => {
+    expect(commandFacts('cm checkin -c=x')?.effects).toEqual(['commit']);
+    expect(commandFacts('cm ci')?.effects).toEqual(['commit']);
+    expect(commandFacts('cm codereview br:/main/x t')?.effects).toEqual(['pr_open']);
+    expect(commandFacts('cm status')?.effects).toBeUndefined();
+  });
+
   it('a compound command is named by its last meaningful segment, with every command and the segment count kept', () => {
     const f = commandFacts('cd /repo && git add -A && git commit -m "a; b && c" || echo failed');
     expect(f).toEqual({ command: 'git', subcommand: 'commit', commands: ['cd', 'git', 'git', 'echo'], segments: 4, effects: ['commit'] });

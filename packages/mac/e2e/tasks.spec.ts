@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './fixtures.js';
+import { showChats } from './helpers.js';
 
 /** Tasks (docs/tasks-and-plans.md): the demo's board, a new task, a task's page, the board and the graph, a worktree's task, and the Archive. */
 
@@ -325,6 +326,7 @@ test('out of a task: Back stays at the top while scrolling; Esc, ⌘[ and a two-
 
 test('a file proof opens over the task page within 300 ms; ⌘-click and Show in Files go to the file', async ({ page }) => {
   const openTask = async (): Promise<void> => {
+    await showChats(page);
     const row = sidebar(page).getByRole('button', { name: 'new-hero', exact: true });
     if (!(await row.isVisible())) await sidebar(page).getByRole('button', { name: 'landing' }).first().click({ position: { x: 60, y: 10 } });
     await sidebar(page).getByRole('button', { name: 'new-hero', exact: true }).click();

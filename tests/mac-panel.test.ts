@@ -9,15 +9,15 @@ const room: View = { kind: 'room' };
 describe('the right panel’s dock', () => {
   it('starts with what Claude made on top and what runs below; History is Changes’ second view', () => {
     const all = panelTabsFor(ws, 'worktree');
-    expect(slotsFor(all)).toEqual(['changes', 'files', 'scratch', 'info', 'terminal', 'background']);
-    expect(startGroups(slotsFor(all))).toEqual({ top: ['changes', 'files', 'scratch', 'info'], bottom: ['terminal', 'background'] });
+    expect(slotsFor(all)).toEqual(['scratch', 'changes', 'files', 'info', 'terminal', 'background']);
+    expect(startGroups(slotsFor(all))).toEqual({ top: ['scratch', 'changes', 'files', 'info'], bottom: ['terminal', 'background'] });
     expect(viewsOf('changes', all)).toEqual(['changes', 'history']);
     expect(viewsOf('history', all)).toEqual(['changes', 'history']);
     // A project's home has History in Changes' place (and its main folder's Files); a chat has no Changes at all.
     const project = panelTabsFor({ kind: 'project', id: 'p' });
     expect(startGroups(slotsFor(project))).toEqual({ top: ['changes', 'files', 'info'], bottom: ['terminal'] });
     expect(viewsOf('changes', project)).toEqual(['history']);
-    expect(startGroups(slotsFor(panelTabsFor(ws, 'chat'))).top).toEqual(['files', 'scratch', 'info']);
+    expect(startGroups(slotsFor(panelTabsFor(ws, 'chat'))).top).toEqual(['scratch', 'files', 'info']);
     // Nothing for the top: what runs is the only group.
     expect(startGroups(['terminal'])).toEqual({ top: ['terminal'], bottom: [] });
   });
@@ -29,11 +29,11 @@ describe('the right panel’s dock', () => {
 
   it('a saved start layout is made whole: every tab once, nothing unknown', () => {
     expect(normalizeLayout(undefined)).toEqual(DEFAULT_LAYOUT);
-    expect(normalizeLayout({ top: ['terminal', 'nope', 'terminal'], bottom: ['terminal', 'files'] })).toEqual({ top: ['plan', 'terminal', 'sources', 'changes', 'scratch', 'info', 'phone'], bottom: ['files', 'background'] });
+    expect(normalizeLayout({ top: ['terminal', 'nope', 'terminal'], bottom: ['terminal', 'files'] })).toEqual({ top: ['plan', 'terminal', 'sources', 'scratch', 'changes', 'info', 'phone'], bottom: ['files', 'desktop', 'background'] });
   });
 
   it('views with the same tabs share one arrangement', () => {
-    expect(layoutKey(panelTabsFor(ws, 'worktree'))).toBe('changes+files+scratch+info+terminal+background');
+    expect(layoutKey(panelTabsFor(ws, 'worktree'))).toBe('scratch+changes+files+info+terminal+background');
     expect(layoutKey(panelTabsFor(ws, 'main'))).toBe(layoutKey(panelTabsFor(ws, 'worktree')));
     expect(layoutKey(panelTabsFor(room))).toBe(layoutKey(panelTabsFor({ kind: 'overview' })));
     expect(layoutKey(panelTabsFor(ws, 'chat'))).not.toBe(layoutKey(panelTabsFor(ws, 'worktree')));
@@ -49,26 +49,28 @@ describe('the right panel’s dock', () => {
     expect(homeGroup('terminal', [['changes', 'files']])).toBe(-1);
   });
 
-  it('each group shows the tab you showed last there, else Changes when there are changes, else Info', () => {
+  it('each group shows the tab you showed last there, else Scratch, Changes, Files, Info, in that order', () => {
     const all = panelTabsFor(ws, 'worktree');
-    const top = ['changes', 'files', 'scratch', 'info'] as const;
+    const top = ['scratch', 'changes', 'files', 'info'] as const;
     const bottom = ['terminal', 'background'] as const;
-    expect(shownIn(top, [], all, true)).toBe('changes');
-    expect(shownIn(top, [], all, false)).toBe('info');
-    expect(shownIn(bottom, [], all, true)).toBe('terminal');
+    expect(shownIn(top, [], all)).toBe('scratch');
+    // Scratch turned off (or moved away): the next one in the order.
+    expect(shownIn(['changes', 'files', 'info'], [], all)).toBe('changes');
+    expect(shownIn(['info', 'files'], [], all)).toBe('files');
+    expect(shownIn(bottom, [], all)).toBe('terminal');
     // What you showed last, group by group: the latest of each group's own tabs.
     const recent = ['files', 'background', 'scratch'] as const;
-    expect(shownIn(top, recent, all, true)).toBe('scratch');
-    expect(shownIn(bottom, recent, all, true)).toBe('background');
+    expect(shownIn(top, recent, all)).toBe('scratch');
+    expect(shownIn(bottom, recent, all)).toBe('background');
     // Moved together, the latest of them all shows.
-    expect(shownIn([...top, ...bottom], recent, all, true)).toBe('scratch');
+    expect(shownIn([...top, ...bottom], recent, all)).toBe('scratch');
     // History is Changes' second view: remembered as itself, shown in Changes' place.
-    expect(shownIn(top, ['files', 'history'], all, false)).toBe('history');
-    expect(shownIn(['changes'], ['history'], all, false)).toBe('history');
-    expect(shownIn(['changes'], [], all, false)).toBe('changes');
+    expect(shownIn(top, ['files', 'history'], all)).toBe('history');
+    expect(shownIn(['changes'], ['history'], all)).toBe('history');
+    expect(shownIn(['changes'], [], all)).toBe('changes');
     // A remembered tab the view doesn't have is passed over (a chat has no Changes; a project's page only History).
-    expect(shownIn(['changes', 'files', 'info'], ['changes'], panelTabsFor({ kind: 'project', id: 'p' }), true)).toBe('info');
-    expect(shownIn(['changes'], ['changes'], panelTabsFor({ kind: 'project', id: 'p' }), true)).toBe('history');
+    expect(shownIn(['changes', 'files', 'info'], ['changes'], panelTabsFor({ kind: 'project', id: 'p' }))).toBe('history');
+    expect(shownIn(['changes'], ['changes'], panelTabsFor({ kind: 'project', id: 'p' }))).toBe('history');
   });
 
   it('remembers the tabs you showed per workspace, one list for the rest, and forgets the oldest', () => {
@@ -125,11 +127,11 @@ describe('the center’s dock: the chat, and the tabs you put beside it', () => 
   });
 
   it('beside the chat, the chat shows until you pick a tab, and again when you pick it back', () => {
-    expect(shownIn(['main', 'files'], [], all, true)).toBe('main');
-    expect(shownIn(['main', 'files'], ['files'], all, true)).toBe('files');
-    expect(shownIn(['main', 'files'], ['files', 'main'], all, true)).toBe('main');
+    expect(shownIn(['main', 'files'], [], all)).toBe('main');
+    expect(shownIn(['main', 'files'], ['files'], all)).toBe('files');
+    expect(shownIn(['main', 'files'], ['files', 'main'], all)).toBe('main');
     // A group of its own beside the chat shows its own tabs as ever.
-    expect(shownIn(['files', 'terminal'], ['main'], all, false)).toBe('files');
+    expect(shownIn(['files', 'terminal'], ['main'], all)).toBe('files');
     expect(rememberShown({ 'ws:a': ['files', 'main'] }, 'ws:a', 'files')['ws:a']).toEqual(['main', 'files']);
   });
 });
@@ -144,15 +146,15 @@ describe('the right panel’s tabs', () => {
     expect(panelTabsFor(ws, 'worktree', true)).not.toContain('phone');
     expect(panelTabsFor(ws, 'chat', true)).not.toContain('phone');
     expect(panelTabsFor(room, undefined, true)).not.toContain('phone');
-    expect(panelTabsFor({ kind: 'assistant' }, undefined, true)).toEqual(['terminal', 'info', 'scratch', 'phone']);
-    expect(panelTabsFor({ kind: 'assistant' })).toEqual(['terminal', 'info', 'scratch']);
+    expect(panelTabsFor({ kind: 'assistant' }, undefined, true)).toEqual(['scratch', 'info', 'terminal', 'phone']);
+    expect(panelTabsFor({ kind: 'assistant' })).toEqual(['scratch', 'info', 'terminal']);
     expect(panelTabsFor({ kind: 'phone' }, undefined, true)).toEqual(['terminal', 'info']);
     expect(panelTabsFor({ kind: 'plan', id: 'p1' }, undefined, true)).toEqual([]);
     expect(startGroups(slotsFor(panelTabsFor({ kind: 'assistant' }, undefined, true))).top).toEqual(['scratch', 'info', 'phone']);
   });
 
   it('an Ask chat of Your Mac has its Sources first, and nothing else does (BLG-64)', () => {
-    expect(panelTabsFor({ kind: 'assistant' }, undefined, false, false, true)).toEqual(['sources', 'terminal', 'info', 'scratch']);
+    expect(panelTabsFor({ kind: 'assistant' }, undefined, false, false, true)).toEqual(['sources', 'scratch', 'info', 'terminal']);
     expect(startGroups(slotsFor(panelTabsFor({ kind: 'assistant' }, undefined, false, false, true))).top[0]).toBe('sources');
     expect(panelTabsFor(ws, 'worktree', false, false, true)).not.toContain('sources');
     expect(panelTabsFor(room, undefined, false, false, true)).not.toContain('sources');

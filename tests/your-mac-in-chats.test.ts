@@ -94,7 +94,7 @@ describe('the tools in a plain chat', () => {
     a.stop();
   });
 
-  it('with threads, project work goes to a thread of the chat; without, to a worktree', async () => {
+  it('project work moves the chat into a worktree; threads are only for parallel work', async () => {
     const { a, store } = make();
     const ws = chat('chat-a1');
     store.dispatch({ type: 'projects', projects: [chatsProject([ws])] });
@@ -126,13 +126,13 @@ describe('the tools in a plain chat', () => {
     await h.onAgentRequest(ME, { kind: 'agent_request', requestId: 'r1', prompt: 'hi', viaAgent: false, channel: 'ws:chat-a1', urgent: false, plan: false });
     await waitFor(() => runs.length === 1);
     expect(runs[0]!.threadTools).toBeUndefined();
-    expect(runs[0]!.macBrief).toMatch(/Do not do project work yourself here: start a worktree for it\./);
+    expect(runs[0]!.macBrief).toMatch(/get a worktree of it for this chat: call mcp__beluga__work_in_project/);
     store.dispatch({ type: 'prefs', prefs: { agentThreads: true } });
     await h.onAgentRequest(ME, { kind: 'agent_request', requestId: 'r2', prompt: 'hi', viaAgent: false, channel: 'ws:chat-a1', urgent: false, plan: false });
     await waitFor(() => runs.length === 2);
     expect(runs[1]!.threadTools).toBeDefined();
-    expect(runs[1]!.macBrief).toMatch(/thread_start/);
-    expect(runs[1]!.macBrief).not.toMatch(/start a worktree for it/);
+    expect(runs[1]!.macBrief).toMatch(/work_in_project/);
+    expect(runs[1]!.macBrief).toMatch(/at the same time: start a thread/);
     a.stop();
   });
 

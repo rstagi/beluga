@@ -33,6 +33,8 @@ const SourcesTab = lazyView('layout/panel/SourcesTab', () => import('./panel/Sou
 // The Plan tab (chatPlans, off by default): not fetched early, so nothing loads while the setting is off.
 const ChatPlanPanel = lazyView('plans/ChatPlanPanel', () => import('../plans/ChatPlanPanel.js').then((m) => m.ChatPlanPanel), false);
 const PhonePanel = lazyView('phone/PhonePanel', () => import('../phone/PhoneView.js').then((m) => m.PhonePanel), false);
+// A Linux computer's desktop (BLG-1535): noVNC loads only when the tab opens.
+const DesktopPanel = lazyView('machines/desktop/DesktopPanel', () => import('../machines/desktop/DesktopView.js').then((m) => m.DesktopPanel), false);
 
 const ICONS: Record<PanelTab, IconName> = {
   changes: 'diff',
@@ -43,6 +45,7 @@ const ICONS: Record<PanelTab, IconName> = {
   scratch: 'pulse',
   background: 'play',
   phone: 'phone',
+  desktop: 'screenShare',
   sources: 'link',
   plan: 'flag',
 };
@@ -337,7 +340,10 @@ function TabBody({ api }: IDockviewPanelProps) {
   const projects = useApp((st) => st.projects);
   const tab = useTabOf(slot);
   const visible = useTabVisible(api);
-  const wsId = view.kind === 'workspace' ? view.id : undefined;
+  const onScreen = view.kind === 'workspace' ? view.id : undefined;
+  // A chat with worktrees: its tabs show its working folder (primary worktree); its Plan tab stays the chat's.
+  const folder = useApp((st) => (view.kind === 'workspace' ? filesWsOf(st) : undefined));
+  const wsId = slot === 'plan' ? onScreen : (folder ?? onScreen);
   // On a project's page, Files is its main folder.
   const mainId = useApp((st) => (view.kind === 'project' ? filesWsOf(st) : undefined));
   const making = useMaking();
@@ -404,6 +410,8 @@ const Body = memo(function Body({ tab, wsId, projectId, mainId, sharedWs, mac, u
     }
     case 'phone':
       return <PhonePanel />;
+    case 'desktop':
+      return <DesktopPanel />;
     case 'sources':
       return <SourcesTab />;
     case 'plan':

@@ -10,6 +10,8 @@ import { ProjectCenter, SharedCenter, WorkspaceCenter } from './panel/FocusView.
 import { CenterDock, usePanelBridges } from './RightPanel.js';
 import { FrameContext } from './frame.js';
 import { WorkFrame } from '../work/WorkNav.js';
+import { SplitView } from './split/SplitView.js';
+import { useFullNow, useSplitShowing } from './split/split-sync.js';
 import s from './Shell.module.css';
 import { SharedPlanPage } from '../team/SharedPlans.js';
 import { CallRoom } from '../call/CallRoom.js';
@@ -19,6 +21,7 @@ import { useStarting } from '../machines/start-there.js';
 const OverviewView = lazyView('views/OverviewView', () => import('../views/OverviewView.js').then((m) => m.OverviewView));
 const SearchView = lazyView('views/SearchView', () => import('../views/SearchView.js').then((m) => m.SearchView));
 const UsageView = lazyView('views/UsageView', () => import('../views/UsageView.js').then((m) => m.UsageView));
+const QueueView = lazyView('work/QueueView', () => import('../work/QueueView.js').then((m) => m.QueueView));
 const FilesView = lazyView('views/FilesView', () => import('../views/FilesView.js').then((m) => m.FilesView));
 const FilesPage = lazyView('views/files-page/FilesPage', () => import('../views/files-page/FilesPage.js').then((m) => m.FilesPage));
 const DiffView = lazyView('views/DiffView', () => import('../views/DiffView.js').then((m) => m.DiffView));
@@ -135,6 +138,8 @@ function Route() {
       return <SentinelRunPage key={view.runId} runId={view.runId} />;
     case 'worktrees':
       return <WorktreesView projectId={view.projectId} />;
+    case 'queue':
+      return <QueueView factory={view.factory} />;
     case 'project':
       return view.page === 'history' ? <HistoryView projectId={view.id} /> : (
         <ProjectCenter>
@@ -144,16 +149,28 @@ function Route() {
   }
 }
 
-/** The center's own content: the conversation, or the page that's open (the center dock's one tab: RightPanel's CenterDock). */
-function MainBody() {
+/** The page that's open, with its own boundary (a chat side by side has one each). */
+function Page() {
   const at = useApp((st) => JSON.stringify(st.view));
   return (
+    <ViewBoundary at={at}>
+      <Suspense fallback={<div className={s.loading} />}>
+        <Route />
+      </Suspense>
+    </ViewBoundary>
+  );
+}
+
+/**
+ * The center's own content: the conversation, or the page that's open (the center dock's one tab:
+ * RightPanel's CenterDock); or chats side by side (BLG-1498), each drawn as its page.
+ */
+function MainBody() {
+  const split = useSplitShowing();
+  // One tree either way: the chat on screen stays drawn as a chat opens beside it, or closes.
+  return (
     <div className={s.mainBody}>
-      <ViewBoundary at={at}>
-        <Suspense fallback={<div className={s.loading} />}>
-          <Route />
-        </Suspense>
-      </ViewBoundary>
+      <SplitView body={Page} solo={!split} />
     </div>
   );
 }
@@ -167,9 +184,11 @@ export function Main() {
   // The panel follows this page's own state (on a computer's page, that computer's): run here, inside its client.
   usePanelBridges();
   const { onCenterMin } = useContext(FrameContext);
+  // Full Screen: the chats side by side fill the window, each with its own header.
+  const full = useFullNow();
   return (
     <main className={s.main}>
-      <Toolbar />
+      {full ? null : <Toolbar />}
       <CenterDock main={MainBody} onMinWidth={onCenterMin} />
     </main>
   );

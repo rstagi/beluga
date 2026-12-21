@@ -35,7 +35,7 @@ export interface RequestContext {
 /** Why a request is turned away before it runs. */
 export interface Turned {
   readonly status: 403 | 429;
-  readonly error: 'rate_limited' | 'grant_suspended';
+  readonly error: 'rate_limited' | 'grant_suspended' | 'paused';
   readonly message: string;
 }
 

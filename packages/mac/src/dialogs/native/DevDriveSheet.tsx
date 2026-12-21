@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { duration } from '@beluga/shared/copy-choice.js';
-import type { DevDrivePlan } from '@beluga/shared/dev-drive.js';
+import { type DevDrivePlan, type DevDriveUser, usersLine } from '@beluga/shared/dev-drive.js';
 import { formatBytes } from '@beluga/shared/format.js';
 import { useCopyChoice } from '../../chat/CopyField.js';
 import { FormSheet } from '../../components/FormSheet.js';
@@ -39,12 +39,17 @@ export function DevDriveSheet({ projectId, close, back }: { projectId: string; c
       alive = false;
     };
   }, [projectId]);
+  // What holds the project's folder, once a move found it held: the next press stops them and moves.
+  const [inUse, setInUse] = useState<readonly DevDriveUser[]>();
   if (!project) return null;
   const drive = plan?.kind === 'use' ? plan.drive.slice(0, 2) : undefined;
   const w = choice?.weight;
-  const size = w ? formatBytes(w.trackedBytes) : 'the whole project';
+  // A Plastic project has no Turns in the main folder (docs/plastic.md, Limits), so that way isn't offered.
+  const plastic = Boolean(project.plastic?.native);
+  const bytes = w?.trackedBytes ?? choice?.plasticWeight?.bytes;
+  const size = bytes !== undefined ? formatBytes(bytes) : 'the whole project';
   const each = w ? duration(choice.fullSeconds) : 'a while';
-  const totalToday = w ? formatBytes(w.trackedBytes * (SHOWN + 1)) : undefined;
+  const totalToday = bytes !== undefined ? formatBytes(bytes * (SHOWN + 1)) : undefined;
   const rows = ['Worktree 1', 'Worktree 2', 'Worktree 3'];
   const steps: ReadonlyArray<readonly [string, string]> = [
     drive
@@ -58,7 +63,7 @@ export function DevDriveSheet({ projectId, close, back }: { projectId: string; c
     <FormSheet
       title="Make worktrees instant with a Dev Drive"
       intro={`Each new worktree of ${project.name} is a whole new copy of it today. A Dev Drive is a drive Windows 11 has for developers: on it, worktrees share the files they have in common, so a new one is ready in seconds and takes almost no space.`}
-      submitLabel={drive ? `Move ${project.name} to ${drive}` : 'Make a Dev Drive'}
+      submitLabel={!drive ? 'Make a Dev Drive' : inUse ? 'Stop Them and Move' : `Move ${project.name} to ${drive}`}
       canSubmit={plan?.kind === 'make' || plan?.kind === 'use'}
       onSubmit={async () => {
         if (plan?.kind === 'make') {
@@ -69,13 +74,18 @@ export function DevDriveSheet({ projectId, close, back }: { projectId: string; c
           toast(client, `Your Dev Drive ${made.drive.slice(0, 2)} is ready. It comes back by itself each time Windows starts`, 'success');
           return;
         }
-        const moved = await api.projects.moveToDevDrive(projectId);
+        const moved = await api.projects.moveToDevDrive(projectId, inUse?.flatMap((u) => (u.pid === undefined ? [] : [u.pid])));
         if (!moved) return;
+        if ('inUse' in moved) {
+          setInUse(moved.inUse);
+          // Asked to stop them already: what is listed now didn't close.
+          return inUse ? 'These are still open. Close them yourself, then try again.' : undefined;
+        }
         close();
         toast(client, `${project.name} is on your Dev Drive now. It opens from the same place as before. New worktrees are instant${moved.leftover ? `. Its old copy is at ${moved.leftover}. Delete it once you’ve checked nothing is missing` : ''}`, 'success');
       }}
       footer={
-        <span className={s.others}>
+        plastic ? undefined : <span className={s.others}>
           <Button
             size="small"
             variant="plain"
@@ -135,7 +145,7 @@ export function DevDriveSheet({ projectId, close, back }: { projectId: string; c
             </div>
           ))}
           <span className={s.total}>
-            <strong>{w ? formatBytes(w.trackedBytes) : 'One copy'}</strong> on disk, plus each worktree’s own changes · seconds for each new one
+            <strong>{bytes !== undefined ? formatBytes(bytes) : 'One copy'}</strong> on disk, plus each worktree’s own changes · seconds for each new one
           </span>
         </div>
       </div>
@@ -172,18 +182,28 @@ export function DevDriveSheet({ projectId, close, back }: { projectId: string; c
       </p>
       <div className={s.otherWays}>
         <span className={s.stepTitle}>Or, without a Dev Drive</span>
-        <span>
+        {plastic ? null : <span>
           <strong>Work in the Main Folder:</strong> no copies at all. Tasks take turns in {project.name}’s own folder, one at a time, each on its own branch; your own unsaved work there is put aside while a task has it.
-        </span>
+        </span>}
         <span>
           <strong>Keep Separate Copies:</strong> nothing changes. Each worktree is its own copy{w && choice?.leanPossible ? ', without the heavy asset folders' : ''}, and several can work at once.
         </span>
         <span className={s.anyTime}>You can change this any time in {project.name}’s Project Settings › New worktrees.</span>
       </div>
-      <p className={s.needs}>
-        <Icon name="info" size={12} />
-        <span>{plan?.kind === 'cant' ? plan.why : 'It needs Windows 11, an administrator’s approval once, and 60 GB or more free on a drive (the Dev Drive only fills up as files go on it).'}</span>
-      </p>
+      {inUse ? (
+        <p className={s.inUse} role="alert">
+          <Icon name="info" size={12} />
+          <span>
+            <strong>{project.name} is in use, so nothing was changed.</strong> {usersLine(inUse)}. Wait for them, or stop them: agents stop where they are and can go on later, and programs are closed.
+          </span>
+        </p>
+      ) : null}
+      {plastic && plan?.kind === 'use' ? null : (
+        <p className={s.needs}>
+          <Icon name="info" size={12} />
+          <span>{plan?.kind === 'cant' ? plan.why : plan?.kind === 'on' ? `${project.name} is on your Dev Drive ${plan.drive.slice(0, 2)} already.` :'It needs Windows 11, an administrator’s approval once, and 60 GB or more free on a drive (the Dev Drive only fills up as files go on it).'}</span>
+        </p>
+      )}
       </div>
     </FormSheet>
   );

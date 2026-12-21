@@ -25,6 +25,7 @@ import { keepSameById, sameDeep, sameItems } from '../../lib/stable.js';
 import { agentOfToolUse, allSubAgents } from '../../claude-code/subagents-model.js';
 import { openSubAgent } from '../../layout/SubAgents.js';
 import { waitState, waitTone, waitedLabel, waitingFor } from './waiting.js';
+import { HeavyWait } from '../HeavyWait.js';
 import c from '../chat.module.css';
 import s from './steps.module.css';
 
@@ -76,7 +77,23 @@ function spanOf(steps: readonly StepSummary[]): string | undefined {
  * A turn split by what you said meanwhile (`part`, see live-tail.ts) draws only its side's steps. Every step is said in words ("Ran npm test", "Asked bob's Claude: …"), never
  * a tool's name or an id; your own Claude's steps open to show what ran and what came back.
  */
-export const AgentSteps = memo(function AgentSteps({ item, running, part, subs: which }: { item: AgentItem; running: boolean; part?: TurnPart | undefined; subs?: 'running' | 'settled' | undefined }) {
+export const AgentSteps = memo(function AgentSteps({
+  item,
+  running,
+  part,
+  subs: which,
+  turnSince,
+  onNow,
+}: {
+  item: AgentItem;
+  running: boolean;
+  part?: TurnPart | undefined;
+  subs?: 'running' | 'settled' | undefined;
+  /** This card has its turn's working line: the step it's on becomes the one "now" row, with the turn's time (when it began). */
+  turnSince?: number | undefined;
+  /** Says whether the step it's on stands in for the working line (so the card leaves that line out). */
+  onNow?: ((now: boolean) => void) | undefined;
+}) {
   const selfId = useApp((st) => st.selfId);
   const detail = useApp((st) => st.prefs.subagents);
   const mine = item.owner === selfId;
@@ -122,6 +139,12 @@ export const AgentSteps = memo(function AgentSteps({ item, running, part, subs: 
   const lastRow = rows.at(-1);
   const current = working && lastRow?.status === 'running' ? lastRow : undefined;
   const finished = useMemo(() => (current ? rows.slice(0, -1) : rows), [current, rows]);
+  // One "now" row per turn: the step it's on, unless it waits on a friend (that row says so itself).
+  const stepIsNow = turnSince !== undefined && current !== undefined && !current.wait;
+  useLayoutEffect(() => {
+    onNow?.(stepIsNow);
+    return () => onNow?.(false);
+  }, [onNow, stepIsNow]);
   // Sub-agents and background work sit where they started (KLD-51); hidden, they're one line at the end.
   // A split turn's sub-agents and background work are its tail's (what's still going stays in sight at the bottom).
   // A taken-over turn's running work is drawn in its live part, at the very bottom (BLG-54); the rest stays where it started.
@@ -150,7 +173,7 @@ export const AgentSteps = memo(function AgentSteps({ item, running, part, subs: 
   const still = useStill();
   const taskOf = (step: StepSummary): TaskView | undefined => (step.task ? tasks.find((t) => t.id === step.task) : undefined);
 
-  const row = (step: StepSummary, isCurrent: boolean) => {
+  const row = (step: StepSummary, isCurrent: boolean, since?: number) => {
     const task = step.wait ? taskOf(step) : undefined;
     if (isCurrent && step.wait) return <WaitingRow step={step} task={task} now={now} />;
     return (
@@ -164,6 +187,7 @@ export const AgentSteps = memo(function AgentSteps({ item, running, part, subs: 
         now={clockFor(step, running, now)}
         openable={richOnes}
         current={isCurrent}
+        turnSince={since}
         {...(step.wait && waitedLabel(task) ? { words: waitedLabel(task) } : {})}
       />
     );
@@ -229,10 +253,12 @@ export const AgentSteps = memo(function AgentSteps({ item, running, part, subs: 
           ))}
           {current ? (
             <Slot key={current.id} still={still} id={current.id}>
-              {row(current, true)}
+              {row(current, true, stepIsNow ? turnSince : undefined)}
             </Slot>
           ) : null}
         </AnimatePresence>
+        {/* A test or build of yours that waits for a turn on this computer: why, and Run now (BLG-1427). */}
+        {mine && current?.tool === 'Bash' ? <HeavyWait toolUseId={current.id} /> : null}
         {detail === 'hidden' && item.subagents.length && part?.side !== 'head' ? (
           <div className={c.step}>
             <Icon name="claude" size={11} />
@@ -399,6 +425,12 @@ function WatchAgent({ id }: { id: string }) {
   );
 }
 
+/** How long work on the side has run: its own clock, so the row isn't drawn again every second. */
+function SideClock({ since }: { since: number }) {
+  const now = useClock(true);
+  return <span className={c.time}>{formatDuration(Math.max(0, now - since))}</span>;
+}
+
 interface SubAgentRowProps {
   sub: SubAgent;
   own: readonly StepSummary[];
@@ -422,6 +454,7 @@ const SubAgentRow = memo(function SubAgentRow({ sub, own, detail, toggle, load, 
   countRender(`sub:${sub.id}`);
   const key = `sub:${sub.id}`;
   const running = sub.status === 'running';
+  const background = sub.kind === 'background';
   const canOpen = own.length > 0;
   const head = (
     <>
@@ -430,14 +463,16 @@ const SubAgentRow = memo(function SubAgentRow({ sub, own, detail, toggle, load, 
           <Icon name="chevronRight" size={9} />
         </span>
       ) : null}
-      {running ? <Dot tone={sub.kind === 'background' ? 'claude' : 'subagent'} live /> : <Icon name={sub.status === 'failed' ? 'x' : 'check'} size={11} className={sub.status === 'failed' ? c.subFailed : c.subDone} />}
-      <span className={c.subTitle}>{sub.kind === 'background' ? `Background · ${sub.title}` : sub.title}</span>
+      {/* Work on the side has its own quiet look: only the turn's now row wears Claude's live dot. */}
+      {running ? <Dot tone={background ? 'muted' : 'subagent'} live /> : <Icon name={sub.status === 'failed' ? 'x' : 'check'} size={11} className={sub.status === 'failed' ? c.subFailed : c.subDone} />}
+      <span className={c.subTitle}>{background && !running ? `Background · ${sub.title}` : sub.title}</span>
       {sub.steps.length ? <span className={c.time}>{sub.steps.length} steps</span> : null}
+      {background && running && sub.startedAt ? <SideClock since={sub.startedAt} /> : null}
       <WatchAgent id={sub.id} />
     </>
   );
   return (
-    <div className={cx(c.sub, s.sub)} data-subagent={sub.id} data-running={running || undefined}>
+    <div className={cx(c.sub, s.sub, background && s.side)} data-subagent={sub.id} data-running={running || undefined} data-side={(background && running) || undefined} title={background && running ? 'Runs in the background, apart from what Claude does now' : undefined}>
       {canOpen ? (
         <button type="button" className={cx(c.subHead, s.subHead)} aria-expanded={isOpen} onClick={() => toggle(key)}>
           {head}

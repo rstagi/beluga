@@ -28,6 +28,12 @@ export const MachineRecord = z.object({
   ssh: z.string().min(1).max(255).optional(),
   /** Its network interfaces as it last said (BLG-1332): to wake it from the same network while it sleeps. */
   wake: z.array(WakeNic).max(8).optional(),
+  /** A factory you're a member of (BLG-1522), not a computer of yours: it hears only your device roster. */
+  kind: z.literal('factory').optional(),
+  /** Your role there, as it said when you joined. */
+  role: z.enum(['admin', 'member']).optional(),
+  /** A factory locked to its company's Tailscale (BLG-1582): its door's Tailscale name and port; the app dials only there. */
+  tailnet: z.string().min(3).max(300).optional(),
 });
 export type MachineRecord = z.infer<typeof MachineRecord>;
 
@@ -52,7 +58,7 @@ export class MachineBook {
     return record;
   }
 
-  update(id: string, patch: Partial<Pick<MachineRecord, 'name' | 'icon' | 'version' | 'lastSeen' | 'relays' | 'address' | 'ssh' | 'wake' | 'introduce'>>): void {
+  update(id: string, patch: Partial<Pick<MachineRecord, 'name' | 'icon' | 'version' | 'lastSeen' | 'relays' | 'address' | 'ssh' | 'wake' | 'introduce' | 'tailnet'>>): void {
     const current = this.get(id);
     if (current) this.save(this.list.map((r) => (r === current ? { ...r, ...patch } : r)));
   }

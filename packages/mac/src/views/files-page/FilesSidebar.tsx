@@ -3,16 +3,28 @@ import type { Places } from '@beluga/core/local-files.js';
 import { knownFolders } from '@beluga/core/sync/known.js';
 import { Icon, type IconName } from '../../components/Icon.js';
 import { Avatar, Button, cx } from '../../components/ui.js';
+import { useActions } from '../../lib/actions.js';
 import { useApp, useBeluga } from '../../lib/beluga.js';
 import { type Where, whoSees } from './files-page-model.js';
+import { goFiles, useFilesWhere } from './files-where.js';
 import s from './files-page.module.css';
 
 const PLACE_ICONS: Record<Places['places'][number]['id'], IconName> = { desktop: 'desktop', documents: 'fileText', downloads: 'download', icloud: 'cloud', home: 'home', applications: 'grid' };
 const baseName = (p: string): string => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
-/** The Files page's left column (BLG-1313): this Mac's places, the folders you share, and the ones shared with you. */
-export function FilesSidebar({ places, where, onGo }: { places: Places | undefined; where: Where | undefined; onGo: (w: Where) => void }) {
+/**
+ * The sidebar in Files mode (BLG-1313): this Mac's places, the folders you share, and the ones shared
+ * with you. A click shows the folder on the Files page.
+ */
+export function FilesSidebar() {
   const { ui } = useBeluga();
+  const actions = useActions();
+  const { places, where } = useFilesWhere();
+  const onFiles = useApp((st) => st.view.kind === 'files');
+  const onGo = (w: Where): void => {
+    goFiles(w);
+    if (!onFiles) actions.run({ type: 'view', view: { kind: 'files' } });
+  };
   const home = useApp((st) => st.home);
   const mine = useApp((st) => st.myShares);
   const links = useApp((st) => st.syncLinks);
@@ -32,7 +44,7 @@ export function FilesSidebar({ places, where, onGo }: { places: Places | undefin
       <div className={s.sideScroll}>
         <div className={s.sideTitle}>Places</div>
         {(places?.places ?? []).map((p) => (
-          <button key={p.id} type="button" className={cx(s.sideRow, isLocal(p.path) && s.sideOn)} onClick={() => onGo({ kind: 'local', path: p.path })} title={p.path}>
+          <button key={p.id} type="button" className={cx(s.sideRow, onFiles && isLocal(p.path) && s.sideOn)} onClick={() => onGo({ kind: 'local', path: p.path })} title={p.path}>
             <Icon name={PLACE_ICONS[p.id]} size={15} className={s.sideIcon} />
             <span className={s.sideText}>
               <span className={s.sideName}>{p.label}</span>
@@ -44,7 +56,7 @@ export function FilesSidebar({ places, where, onGo }: { places: Places | undefin
         <div className={s.sideTitle}>Shared by You</div>
         {shared.length ? (
           shared.map((m) => (
-            <button key={m.name} type="button" className={cx(s.sideRow, isLocal(m.root) && s.sideOn)} onClick={() => onGo({ kind: 'local', path: m.root })} title={m.root}>
+            <button key={m.name} type="button" className={cx(s.sideRow, onFiles && isLocal(m.root) && s.sideOn)} onClick={() => onGo({ kind: 'local', path: m.root })} title={m.root}>
               <Icon name={m.sync ? 'sync' : 'folder'} size={15} className={s.sideIcon} />
               <span className={s.sideText}>
                 <span className={s.sideName}>{baseName(m.root)}</span>
@@ -63,7 +75,7 @@ export function FilesSidebar({ places, where, onGo }: { places: Places | undefin
         {theirs.length ? (
           theirs.map((f) => {
             const link = links.find((l) => l.owner === f.owner && l.share === f.share);
-            const on = where?.kind === 'remote' && where.owner === f.owner && where.share === f.share;
+            const on = onFiles && where?.kind === 'remote' && where.owner === f.owner && where.share === f.share;
             return (
               <button key={`${f.owner}/${f.share}`} type="button" className={cx(s.sideRow, on && s.sideOn)} onClick={() => onGo({ kind: 'remote', owner: f.owner, share: f.share, path: '', label: f.label, ownerName: f.ownerName })}>
                 <Avatar name={f.ownerName} id={f.owner} size={18} />

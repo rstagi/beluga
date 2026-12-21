@@ -147,7 +147,7 @@ export function ExternalAgentsSettings() {
           <Switch label="Let other agents connect" on={status?.on ?? false} onChange={(on) => run(api.external.setEnabled(on))} />
         </Row>
         {status?.on ? (
-          <Row label="Pause all agents" detail={status.paused ? 'Paused: every agent is refused. Their grants stay.' : 'Refuses every agent and keeps their grants.'}>
+          <Row label="Pause all agents" detail={status.paused ? 'Paused: every agent is refused. Their grants stay.' : 'Refuses every agent, stops their work and keeps their grants.'}>
             <Switch label="Pause all agents" on={status.paused ?? false} onChange={(on) => run(api.external.setPaused(on))} />
           </Row>
         ) : null}

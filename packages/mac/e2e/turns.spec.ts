@@ -22,7 +22,7 @@ test('Work in the Main Folder: tasks take turns there, one at a time', async ({ 
   await page.goto('/');
   await expect(sidebar(page)).toBeVisible();
 
-  // 1. The choice, from What's a Dev Drive? (as Windows asks it once): a toast says what it means.
+  // 1. The choice, from What's a Dev Drive? (as Windows asks it once).
   await sidebar(page).getByRole('button', { name: 'bob-api', exact: true }).first().click();
   await page.getByRole('button', { name: 'Project Settings…' }).click();
   const settings = page.getByRole('dialog', { name: 'bob-api Settings' });
@@ -32,7 +32,6 @@ test('Work in the Main Folder: tasks take turns there, one at a time', async ({ 
     sheets.openSheet({ kind: 'dev_drive', projectId: id });
   });
   await page.getByRole('dialog', { name: 'Make worktrees instant with a Dev Drive' }).getByRole('button', { name: 'Work in the Main Folder' }).click();
-  await expect(page.getByText(/bob-api’s tasks take turns in its main folder now, one at a time/)).toBeVisible();
   await shot(page, page.locator('body'), 'turns-1-chosen');
 
   // 2. The project's box: New Task, where it will work, Start Task.
@@ -68,7 +67,6 @@ test('Work in the Main Folder: tasks take turns there, one at a time', async ({ 
   const back = page.getByRole('note', { name: 'Has the main folder' }).getByRole('button', { name: 'Give It Back' });
   await expect(back).toBeEnabled({ timeout: 30_000 });
   await back.click();
-  await expect(page.getByText(/The main folder is yours again; add-health-check waits for its next turn/)).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole('note', { name: 'Waiting for the main folder' })).toBeVisible();
+  await expect(page.getByRole('note', { name: 'Waiting for the main folder' })).toBeVisible({ timeout: 20_000 });
   await shot(page, page.locator('body'), 'turns-5-given-back');
 });

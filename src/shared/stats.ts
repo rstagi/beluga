@@ -52,6 +52,8 @@ export interface PrStat {
   readonly merged?: number;
   readonly added: number;
   readonly removed: number;
+  /** A Plastic code review Beluga opened (a Plastic project's pull request): `number` is the review's. */
+  readonly review?: true;
 }
 
 /** Which plan window: the 5-hour session, or the week. */

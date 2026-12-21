@@ -48,8 +48,16 @@ export function askEverything(yours: Permission | undefined, extra: Readonly<Rec
   // `*` first: OpenCode 2 reads the keys in order as rules, and the last one that matches wins.
   const all: Record<string, PermissionValue> = { '*': yours === 'deny' ? 'deny' : 'ask', ...own };
   for (const key of PERMISSION_KEYS) if (!(key in own)) all[key] = 'ask';
-  return { ...all, question: 'deny', ...extra };
+  return { ...all, question: 'deny', ...OWN_WORKTREE_TOOLS, ...extra };
 }
+
+/**
+ * OpenCode 2's tools that make a worktree of its own or move the session into one (B2-167). They run
+ * without asking (`*: ask` doesn't reach them), so a model made stray detached worktrees in OpenCode's
+ * data folder; denied, OpenCode leaves them out of the run. Beluga makes the worktrees: one per task.
+ * (Its worktree_remove does ask, so it is judged like any other tool.)
+ */
+const OWN_WORKTREE_TOOLS = { opencode_worktree_create: 'deny', opencode_session_move: 'deny' } as const;
 
 export interface RunConfigOptions {
   /** A file with Beluga's instructions for the run. */

@@ -99,12 +99,15 @@ export function when(at: number, now: number): string {
   return day ? clock(at) : `${new Date(at).toLocaleDateString([], { weekday: 'short' })} ${clock(at)}`;
 }
 
+/** A computer of yours on another Beluga version: it can't take work until it's updated. */
+export const OTHER_VERSION = 'On another version: update it in Settings';
+
 /** Why a computer can't take work for `runtime` now; undefined when it can. */
 export function whyNot(m: Pick<ComputerFacts, 'status' | 'lastSeen' | 'readOnly' | 'info' | 'closed'>, runtime: string, now = Date.now()): string | undefined {
-  if (m.closed) return 'It doesn’t run work from your other devices: turn it on in its Settings';
+  if (m.closed) return 'It doesn’t take work from your other devices: on it, turn on Settings › Your Computers › Let My Other Devices Run Work Here';
   if (m.status === 'unknown') return 'Not reached yet';
   if (m.status !== 'online') return m.lastSeen ? `Offline since ${when(m.lastSeen, now)}` : 'Offline';
-  if (m.readOnly) return 'On another version: update it in Settings';
+  if (m.readOnly) return OTHER_VERSION;
   const words = runtimeWords(runtime);
   const r = m.info?.runtimes.find((x) => x.id === runtime);
   if (!r || r.state === 'missing') return `${words} isn’t set up there`;

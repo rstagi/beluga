@@ -1,6 +1,6 @@
 import { RemoteList } from '../machines/RemoteList.js';
 import { remotePlans } from '../machines/remote-work.js';
-import { useRemoteSources } from '../machines/use-remote.js';
+import { useComputerSources, useFactoryList } from '../factory/sidebar/use-sidebar-work.js';
 import { useEffect, useMemo } from 'react';
 import type { Plan } from '@beluga/core/plans/model.js';
 import { Icon } from '../components/Icon.js';
@@ -162,8 +162,16 @@ function PlanRow({ plan }: { plan: Plan }) {
 
 /** The plans of the project of this name on your computers, tagged. */
 function RemotePlans({ project }: { project: string }) {
-  const sources = useRemoteSources();
-  const rows = useMemo(() => remotePlans(sources).filter((t) => t.item.project === project).map((t) => ({ ...t, item: { id: t.item.id, title: t.item.title, sub: t.item.status, page: { kind: 'plan' as const, id: t.item.id } } })), [sources, project]);
-  return <RemoteList title="Plans on your computers" rows={rows} />;
+  const sources = useComputerSources();
+  // A factory's plans (BLG-1587): its own list, with whose each is.
+  const factory = useFactoryList('plan');
+  const rows = useMemo(
+    () => [
+      ...remotePlans(sources).filter((t) => t.item.project === project).map((t) => ({ ...t, item: { id: t.item.id, title: t.item.title, sub: t.item.status, page: { kind: 'plan' as const, id: t.item.id } } })),
+      ...factory.filter((t) => t.item.project === project).map((t) => ({ ...t, item: { id: t.item.id, title: t.item.title, mark: t.item.mark, page: { kind: 'plan' as const, id: t.item.id } } })),
+    ],
+    [sources, factory, project],
+  );
+  return <RemoteList title={factory.length ? 'Plans on your computers and factories' : 'Plans on your computers'} rows={rows} />;
 }
 

@@ -1,0 +1,9 @@
+/* A split's row in the sidebar (SplitRows.tsx): × to take it apart shows on hover, taking no room until then. */
+.end {
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.row:hover .end,
+.end:focus-visible {
+  opacity: 1;
+}

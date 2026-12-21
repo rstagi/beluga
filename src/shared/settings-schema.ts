@@ -9,12 +9,13 @@ import { SubscriptionSettings, readPicks } from './subscriptions.js';
 import { MAX_AGENT_ARGS, MAX_AGENT_ARG_LENGTH } from './agent-args.js';
 import { THREAD_LIMITS_DEFAULT, THREAD_LIMITS_MAX } from './threads.js';
 import { FETCH_EVERY_DEFAULT, fetchEveryMinutes } from './background-fetch.js';
-import { AUTOPILOT_WAIT_DEFAULT, autopilotWaitMinutes } from './autopilot-wait.js';
+import { AUTOPILOT_WAIT_DEFAULT, autopilotWaitMinutes, standInNoteOf } from './autopilot-wait.js';
 import { BRANCH_PREFIX_DEFAULT, BRANCH_PREFIX_RE } from './branch-prefix.js';
 import { NamingRules, PR_TITLE_RULE_MAX, WORKTREE_NAME_RULE_MAX } from './naming.js';
 import { INBOX_NEW_CHATS, INBOX_NEW_CHATS_DEFAULT } from './inbox-order.js';
 import { WRITING_STYLE_DEFAULT, WRITING_STYLES } from './writing-style.js';
 import { PlanDefaultsSchema } from './plan-defaults.js';
+import { StarterListSetting } from './starters.js';
 /** How long one check's name may be, and how many a project may have not counted (core/ci/deploy.ts). */
 export const UNCOUNTED_CHECK_MAX = 300;
 export const UNCOUNTED_CHECKS_MAX = 50;
@@ -89,6 +90,8 @@ export const NotifySettings = z.object({
   planMilestones: z.boolean().default(true),
   /** When Claude needs you (a question, an approval, a decision, a milestone to pass): a card on top of whatever you're doing, as friends' requests get. */
   popup: z.boolean().default(true),
+  /** A chat in Later (Remind Me Later) stays quiet till its time, also when your agent asks you there: no notification, no pop-up, no phone push (BLG-74). */
+  muteLater: z.boolean().default(true),
   /** Desktop notifications only while no Beluga window is in front. */
   onlyAway: z.boolean().default(false),
   /** Do Not Disturb: no desktop notifications (the inbox still fills). Ends at `until` (ms), or when you turn it off. */
@@ -135,8 +138,14 @@ export const Settings = z.object({
   tunnel: z.enum(['auto', 'p2p', 'cloudflared', 'ngrok', 'none']).default('auto'),
   /** Keep the Mac from sleeping while a phone is paired, so it stays reachable (companion/awake.ts): never, on power only, or always. */
   keepAwake: z.enum(KEEP_AWAKE).default('off'),
+  /** Keep the computer from sleeping while an agent works (core/awake-while-working.ts). */
+  awakeWhileWorking: z.boolean().catch(true).default(true),
   /** Let My Other Devices Run Work Here (BLG-1338): your other Macs and PCs may start work on this one. This device's own, never synced. */
   othersRunHere: z.boolean().default(true),
+  /** Your Devices Keep the Same .env Files and Variables (BLG-1418): your Macs and PCs with the app sync them, no ask. Synced. */
+  sameEnvOnDevices: z.boolean().default(true),
+  /** Computers without the app you let on your friends network too (Be Me While My Devices Sleep, BLG-1440/1486), by device id. Synced. */
+  standbyComputers: z.array(z.string().regex(/^[0-9a-f]{16}$/)).max(32).default([]),
   /** Low Power mode: Beluga does less and shows less to save the battery (core/power-saver.ts). */
   lowPower: z.enum(LOW_POWER).default('off'),
   /** Whether your own Claude asks before shell commands and other risky actions. */
@@ -165,6 +174,8 @@ export const Settings = z.object({
   uncountedChecks: z.record(z.string().min(1).max(80), z.array(z.string().max(UNCOUNTED_CHECK_MAX)).max(UNCOUNTED_CHECKS_MAX)).optional().catch(undefined),
   /** Run the project's setup script (e.g. npm install) in every new worktree. */
   autoSetup: z.boolean().default(true),
+  /** Run the Claude Code on PATH instead of the copy Beluga downloads (#891). Off until you turn it on. */
+  claudeFromPath: z.boolean().catch(false).default(false),
   /** Show how full each conversation's context is. */
   contextMeter: z.boolean().default(true),
   /** Compact a conversation on its own when its context is nearly full (the chat stays on screen). Off until you turn it on. */
@@ -195,14 +206,14 @@ export const Settings = z.object({
   chatLimit: z.number().int().min(0).max(CHAT_LIMIT_MAX).catch(CHAT_LIMIT_DEFAULT),
   /** Your agents may start child threads (core/threads). Off until you turn it on. */
   agentThreads: z.boolean().default(false),
-  /** With threads off: ask how to make a change in a main folder (core/thread-offer.ts), or move the chat as before. */
-  threadOffer: z.enum(['ask', 'move']).catch('ask'),
+  /** A chat that needs to change files moves itself into a worktree: at once, or after asking you (core/move-question.ts). */
+  moveToWorktree: z.enum(['auto', 'ask']).catch('auto'),
   /** How far those threads go (shared/threads.ts). */
   threadLimits: ThreadLimitsSchema.catch(THREAD_LIMITS_DEFAULT),
   /** Sort chats into Inbox, Working, Later and Settled (core/triage). Off: nothing settles, and triage.json only keeps Remind Me Later. */
   chatCategories: z.boolean().catch(false),
   /** A proposal (core/assistant): chats with no project use this computer's tools; Your Mac's chats move into Chats. */
-  yourMacInChats: z.boolean().catch(false),
+  yourMacInChats: z.boolean().catch(true),
   /** Where a chat that newly comes to the Inbox goes, with the categories on (inbox-order.ts). */
   inboxNewChats: z.enum(INBOX_NEW_CHATS).catch(INBOX_NEW_CHATS_DEFAULT),
   /** A merged PR settles its chat. */
@@ -223,6 +234,8 @@ export const Settings = z.object({
   branchPins: z.record(z.string().max(40), z.string().max(40)).catch({}),
   /** Minutes work on Autopilot waits for your answer before your agent carries on without it; 0: until you answer (BLG-998). */
   autopilotWait: z.number().transform(autopilotWaitMinutes).catch(AUTOPILOT_WAIT_DEFAULT),
+  /** Your own instructions for Full Autopilot's stand-in. Unset: none. */
+  standInNote: z.unknown().transform(standInNoteOf).optional().catch(undefined),
   /** How you plan (BLG-1366, shared/plan-defaults.ts): what every new plan starts from. Unset: the built-in defaults. */
   planDefaults: PlanDefaultsSchema.optional().catch(undefined),
   /** Claude keeps screenshots and scratch output in the workspace's git-ignored `.beluga/scratch/` folder. */
@@ -233,6 +246,8 @@ export const Settings = z.object({
   chatPlans: z.boolean().default(false),
   /** How your agents write their prose (shared/writing-style.ts, BLG-1083): Plain English until you pick another. */
   writingStyle: z.enum(WRITING_STYLES).catch(WRITING_STYLE_DEFAULT),
+  /** Starter prompts (shared/starters.ts, BLG-1510): sent with the first message of each new chat or worktree where they belong. */
+  starters: StarterListSetting,
   /** How much of Claude's sub-agent work the chat shows. */
   subagents: z.enum(['full', 'compact', 'hidden']).default('full'),
   /** Workspace buttons you chose to hide from the top bar. */
@@ -243,7 +258,7 @@ export const Settings = z.object({
   chatClaude: z.enum(['everyone', 'trusted', 'off']).default('everyone'),
   /** Who sees how much of your plans (Claude Code, Codex…) you have left, on your profile: people you trust, every friend, or no one (BLG-597). */
   shareUsage: z.enum(['trusted', 'everyone', 'off']).default('trusted'),
-  /** Tell friends when you've seen their direct messages (BLG-798: Seen, sent only from a screen of yours, never by your Always On itself). */
+  /** Tell friends when you've seen their direct messages (BLG-798: Seen, sent only from a screen of yours, never by a computer of yours on its own). */
   readReceipts: z.boolean().default(true),
   /** Friends of your friends may find you by name in Add a Friend, through your friends (BLG-1042). */
   findable: z.boolean().default(true),

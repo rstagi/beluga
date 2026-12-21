@@ -4,7 +4,7 @@ import { planForHome } from '@beluga/core/plans/model.js';
 import { ASSISTANT_TITLE, THIS_COMPUTER } from '@beluga/shared/assistant.js';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { agentOfWorktree, agentTitle, isAgentWorktree } from '../claude-code/subagents-model.js';
-import { activityOf, findWorkspace, stateOf } from '@beluga/ui/workspace-models.js';
+import { activityOf, chatWorktreesOf, findWorkspace, stateOf } from '@beluga/ui/workspace-models.js';
 import { describePr } from '@beluga/shared/format.js';
 import { Icon } from '../components/Icon.js';
 import { useContinueOn } from '../machines/continue-on.js';
@@ -13,11 +13,11 @@ import { Button, Dot, IconButton, Segmented, Tip, cx } from '../components/ui.js
 import { ConvoSwitch, SWITCH_ICONS_W, SWITCH_W } from '../agent-term/ConvoSwitch.js';
 import { terminalCapable } from '../lib/convo-mode.js';
 import { useActions } from '../lib/actions.js';
-import { AtHome, toast, useApp, useBeluga } from '../lib/beluga.js';
+import { AtHome, toast, useApp, useBeluga, useMachine } from '../lib/beluga.js';
 import { MachineTag } from '../machines/MachineTag.js';
 import { AskedTag } from '../machines/AskedBy.js';
 import { sameDeep, sameFields } from '../lib/stable.js';
-import type { AppState } from '@beluga/core/store.js';
+import type { AppState, View } from '@beluga/core/store.js';
 import { type ToolAction, isPrStep, shortOf, toolbarActions } from './toolbar-actions.js';
 import { type BranchFold, BranchControl, BranchPill, pillHidden, shortLabel, withDeploy } from './BranchControl.js';
 import { DeployPill, deployPillWidth } from '../deploy/DeployPill.js';
@@ -27,12 +27,16 @@ import { isPlanAction, runPlanAction } from '../lib/plan-task.js';
 import { askBeforeWork } from '../lib/work-confirm.js';
 import { getPrefs, setPrefs, usePrefs } from '../lib/prefs.js';
 import { togglePanel } from '../lib/panel.js';
+import { besideable } from './split/split-model.js';
+import { pickBeside, toggleFull } from './split/split-actions.js';
+import { useSplitShowing } from './split/split-sync.js';
+import { ProjectIcon } from '../components/ProjectIcon.js';
+import { projectColor } from '../lib/row-colors.js';
 import { usePhoneLayout } from '../lib/phone-layout.js';
 import { navBack, navForward, useNavAbility } from '../lib/nav.js';
 import { panelFits } from '../lib/panel-model.js';
 import { mod } from '../lib/system.js';
 import { NotificationBell } from './NotificationCenter.js';
-import { ContinueButton } from '../chat/AskBanner.js';
 import { useConversationHeader } from '../network/ConversationHeader.js';
 import { ContextNote } from '../chat/ContextMeter.js';
 import { PeopleHere } from './PeopleHere.js';
@@ -83,11 +87,31 @@ function SearchButton() {
  */
 function ProjectName({ id, name, crumb = true }: { id: string; name: string; crumb?: boolean }) {
   const icon = useProjectIcon(id);
+  // Chats side by side (BLG-1498): the focused pane's own badge, so the bar says which chat it's about.
+  const split = useSplitShowing();
+  const colors = usePrefs().rowColors;
   return (
     <span className={crumb ? s.crumb : s.name}>
-      {icon ? <img className={s.projectIcon} src={icon} alt="" draggable={false} /> : null}
+      {icon ? <img className={s.projectIcon} src={icon} alt="" draggable={false} /> : split ? <span className={s.projectTile}><ProjectIcon id={id} name={name} size={14} color={projectColor(colors, id)} /></span> : null}
       {name}
     </span>
+  );
+}
+
+/**
+ * Split: a chat to open beside this one (⌘K's list, its chats opening beside). With chats side by
+ * side, Full Screen beside it. Only on a chat: elsewhere there's nothing to open beside.
+ */
+function SplitButtons({ view }: { view: View }) {
+  const { ui, client } = useBeluga();
+  const machine = useMachine();
+  const showing = useSplitShowing();
+  if (machine || (!showing && !besideable(view))) return null;
+  return (
+    <>
+      <IconButton size="large" icon="splitView" label={showing ? 'Open another chat beside these' : 'Open a chat beside this one'} keys={shortcutKeys('split-open')} active={showing} onClick={() => pickBeside(ui.windowStore)} />
+      {showing ? <IconButton size="large" icon="expand" label="Full Screen: the chats fill the window" keys={shortcutKeys('split-full')} onClick={() => toggleFull(client)} /> : null}
+    </>
   );
 }
 
@@ -141,6 +165,8 @@ function Shell({ title, subtitle, center, right, headerRef }: { title: ReactNode
           <SearchButton />
           <NotificationBell />
         </AtHome>
+        {/* Chats side by side (BLG-1498): another chat beside this one; once they are, the window to themselves. */}
+        {phone ? null : <SplitButtons view={view} />}
         {/* No panel here, no button for it: a button that can only say so is nothing to click. */}
         {fits ? (
           <IconButton size="large"
@@ -170,6 +196,8 @@ function toolbarPick(full: AppState) {
     ws,
     sub: ws && agent ? agentOfWorktree(full.claudeCode.sessions, ws) : undefined,
     made: ws && !agent ? { st: stateOf(full, ws, 0), tools: toolbarActions(full, ws), live: Boolean(act?.running || act?.awaiting) } : undefined,
+    // A chat's worktrees: each with its own branch, pull request and merge.
+    worktrees: ws?.kind === 'chat' ? chatWorktreesOf(full.projects, ws).map((w) => ({ ws: w, project: full.projects.find((p) => p.id === w.projectId)?.name ?? '', branch: toolbarActions(full, w).branch })) : [],
     projects: full.projects,
     prs: full.prs,
     plans: full.plans,
@@ -186,9 +214,9 @@ function toolbarPick(full: AppState) {
 
 /** The slices the same objects, and what was worked out from them the same plain data. */
 function sameToolbar(a: ReturnType<typeof toolbarPick>, b: ReturnType<typeof toolbarPick>): boolean {
-  const { sub: sa, made: ma, ...ra } = a;
-  const { sub: sb, made: mb, ...rb } = b;
-  return sameFields(ra, rb) && sameDeep(sa, sb) && sameDeep(ma, mb);
+  const { sub: sa, made: ma, worktrees: wa, ...ra } = a;
+  const { sub: sb, made: mb, worktrees: wb, ...rb } = b;
+  return sameFields(ra, rb) && sameDeep(sa, sb) && sameDeep(ma, mb) && sameDeep(wa, wb);
 }
 
 export function Toolbar() {
@@ -292,7 +320,7 @@ export function Toolbar() {
                 <span className={s.ellipsis}>{ws.branch}</span>
               </span>
             ) : ws.kind === 'chat' ? (
-              <span className={s.meta}>{ws.turn ? (ws.turnAt === 'holding' ? `Has the main folder · ${ws.turn.branch}` : 'Waiting for the main folder') : ws.askOnly ? (planForHome(state.plans, `ws:${ws.id}`) ? 'The plan’s conversation · main folder' : 'Questions only · main folder') : 'Agent chat'}</span>
+              <span className={s.meta}>{ws.turn ? (ws.turnAt === 'holding' ? `Has the main folder · ${ws.turn.branch}` : 'Waiting for the main folder') : ws.askOnly ? (planForHome(state.plans, `ws:${ws.id}`) ? 'The plan’s conversation · main folder' : 'Main folder') : 'Agent chat'}</span>
             ) : null}
             {pr && !branch ? (
               <span className={cx(s.meta, s.metaPr, pr.state === 'MERGED' && s.metaMerged)} title={describePr(pr)} data-pr-state={pr.state}>
@@ -308,12 +336,18 @@ export function Toolbar() {
             {/* Friends you shared it with over the network, each with how they're doing; nothing while it's only yours. */}
             <PeopleHere wsId={ws.id} />
             {plainBranch ? <BranchControl wsId={ws.id} branch={plainBranch} fold={fold} deployFailed={deployFailed} deployLive={deploy ? deployLive(deploy) : false} {...(ws.afterDeploy ? { afterDeploy: ws.afterDeploy.then } : {})} /> : null}
-            {/* A main folder is questions only: what it needs next is a worktree to work in. */}
-            {ws.askOnly && !ws.turn && !planForHome(state.plans, `ws:${ws.id}`) ? (
-              <span className={s.primaryWrap}>
-                <ContinueButton wsId={ws.id} className={s.primary} />
-              </span>
-            ) : primary ? (
+            {/* A chat's worktrees: each its project's name and its branch control (pull request, merge, archive). */}
+            {state.worktrees.map((w) =>
+              w.branch ? (
+                <span key={w.ws.id} className={s.worktreeOfChat} data-worktree={w.ws.id} title={`${w.project}: worktree ${w.ws.name} (${w.ws.branch ?? w.ws.base ?? ''})`}>
+                  <span className={s.worktreeProject}>{w.project}</span>
+                  {/* Several: the pill folds to its icon, so the chat's title keeps its room. */}
+                  <BranchPill wsId={w.ws.id} branch={w.branch} fold={state.worktrees.length > 1 ? 'all' : 'none'} />
+                  <BranchControl wsId={w.ws.id} branch={w.branch} fold="all" />
+                </span>
+              ) : null,
+            )}
+            {primary ? (
               <Tip label={fold === 'all' ? `${primary.label}: ${primary.hint}` : primary.hint} keys={primary.keys}>
                 <span className={s.primaryWrap}>
                   <Button size="large" variant={primary.action === 'merge' ? 'merge' : 'primary'} icon={primary.icon} aria-label={fold === 'all' ? primary.label : undefined} className={cx(s.primary, primary.tone === 'error' && s.primaryError)} aria-disabled={primary.disabled} data-tool={primary.action} data-tool-ws={ws.id} onClick={() => run(primary)}>
@@ -438,6 +472,8 @@ export function Toolbar() {
   }
 
   if (view.kind === 'plans') return <Shell headerRef={headerRef} title={<span className={s.name}>Plans</span>} />;
+
+  if (view.kind === 'queue') return <Shell headerRef={headerRef} title={<span className={s.name}>Queue</span>} subtitle={<span className={s.meta}>What runs and waits on your factory</span>} />;
 
   if (view.kind === 'issues') return <Shell headerRef={headerRef} title={<span className={s.name}>Issues</span>} subtitle={<span className={s.meta}>From GitHub · your agent investigates, fixes, or writes them up as tasks</span>} />;
 

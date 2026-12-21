@@ -1,6 +1,7 @@
+import { planInto } from '../../../../src/shared/plan-done.js';
 import type { BoardState } from '../../../../src/core/board/model.js';
 import type { Actor } from '../../../../src/core/board/model.js';
-import { AUTONOMY_INFO, type Autonomy, type Plan, type PlanBody, type PlanEvent, type PlanPr, type PlansState, allTasks, diffBodies, milestoneDeps, planPlaces, planProjects, planPrs, planTitle, reviewState, shownBody, startsByItself, tasksWithoutProject } from '../../../../src/core/plans/model.js';
+import { AUTONOMY_INFO, type Autonomy, type Plan, type PlanBody, type PlanEvent, type PlanPr, type PlansState, allTasks, diffBodies, milestoneDeps, planPlaces, planProjects, planPrs, planTitle, reviewState, shownBody, startsByItself, stuckLine, tasksWithoutProject } from '../../../../src/core/plans/model.js';
 import { type MilestoneState, type MilestoneView, type NextStep, type PlanView, type TaskState, type TaskView, agentNowWords } from '../../../../src/core/plans/progress.js';
 import { pulseWords } from '../../../../src/core/plans/watchdog.js';
 import { taskTimes } from '../../../../src/core/plans/times.js';
@@ -23,7 +24,7 @@ export const TASK_STATE: Readonly<Record<TaskState, { readonly label: string; re
   blocked: { label: 'Waiting', tone: 'muted' },
   ready: { label: 'Ready', tone: 'accent' },
   running: { label: 'Working', tone: 'claude' },
-  asking: { label: 'Waiting for you', tone: 'warn' },
+  asking: { label: 'Waiting for your answer', tone: 'warn' },
   idle: { label: 'Stopped without finishing', tone: 'warn' },
   stalled: { label: 'Needs you', tone: 'warn' },
   review: { label: 'In review', tone: 'info' },
@@ -64,6 +65,7 @@ export function milestoneLabel(view: Pick<PlanView, 'milestones' | 'open'>, m: M
 export function planStatus(view: Pick<PlanView, 'plan' | 'next'>): { readonly label: string; readonly tone: Tone } {
   const { plan, next } = view;
   if (plan.closedAt) return { label: 'Closed', tone: 'muted' };
+  if (plan.archivedAt) return { label: 'Archived', tone: 'muted' };
   if (!plan.body) return { label: 'Draft', tone: 'muted' };
   if (plan.status === 'done' && !plan.draft) {
     if (next.kind !== 'ship') return { label: 'Done', tone: 'ok' };
@@ -73,8 +75,9 @@ export function planStatus(view: Pick<PlanView, 'plan' | 'next'>): { readonly la
     if (prs.length) return { label: prs.length > 1 ? 'PRs open' : 'PR open', tone: 'info' };
     return { label: 'Ready to ship', tone: 'accent' };
   }
+  // Paused (BLG-75): it never says it needs you, proposed changes included.
+  if (plan.paused) return { label: plan.draft ? 'Paused · changes proposed' : 'Paused', tone: 'muted' };
   if (plan.draft) return { label: 'Changes proposed', tone: 'accent' };
-  if (plan.paused) return { label: 'Paused', tone: 'muted' };
   switch (next.kind) {
     case 'pass':
     case 'start':
@@ -206,7 +209,7 @@ export const tasksSayProject = (plan: Plan): boolean => projectsOf(plan).length 
 
 /** The plans with work in a project (undefined: those with no project yet): running first, then drafts, then finished; newest first in each. */
 export function plansOf(state: PlansState, projectId: string | undefined): Plan[] {
-  const rank = (p: Plan): number => (p.closedAt ? 2 : p.status === 'active' ? 0 : p.status === 'draft' ? 1 : 2);
+  const rank = (p: Plan): number => (p.archivedAt ? 3 : p.closedAt ? 2 : p.status === 'active' ? 0 : p.status === 'draft' ? 1 : 2);
   // One that moved to another computer runs there: its record here stays off the lists (its page still opens).
   return state.plans.filter((p) => (projectId ? planPlaces(p).includes(projectId) : !planPlaces(p).length) && !p.movedTo).sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt);
 }
@@ -293,6 +296,8 @@ export function headline(view: PlanView, doneIn?: (project: string) => PlanDone,
   const alsoRunning = running.length ? ` · ${count(running.length, 'task')} running` : '';
   // Closed in its chat: a record (a merge that was under way still finishes).
   if (plan.closedAt) return mergingLine(view) ?? { who: 'beluga', text: 'Closed: you can read it, but it no longer runs or changes' };
+  // Archived (BLG-75): off the lists and paused until you restore it.
+  if (plan.archivedAt) return { who: 'beluga', text: 'Archived: off the sidebar and the Inbox. Restore it from ••• to bring it back' };
   if (!plan.body && view.milestones.length) {
     // The draft's review before approval (BLG-772).
     const review = reviewState(plan);
@@ -307,6 +312,9 @@ export function headline(view: PlanView, doneIn?: (project: string) => PlanDone,
     const merging = mergingLine(view);
     if (merging) return merging;
   }
+  // Beluga climbed its whole rescue ladder (BLG-1598): what it's stuck on, and what to click, never "checking" over nothing.
+  const stuck = next.kind !== 'answer' && next.kind !== 'done' ? stuckLine(plan) : undefined;
+  if (stuck) return { who: 'you', text: `${stuck.text}: ${stuck.todo}` };
   switch (next.kind) {
     case 'approve':
     case 'review_changes':
@@ -688,7 +696,7 @@ function shipHeadline(plan: Plan, branch: string, doneIn: ((project: string) => 
   const more = lead.at.length > 1;
   switch (a.kind) {
     case 'local':
-      return { who: 'you', text: `Every milestone passed: merge ${branch} into main here${where}` };
+      return { who: 'you', text: `Every milestone passed: merge ${branch} ${planInto(branch)}${where}` };
     case 'status':
       return { who: 'you', text: `Every milestone passed: move the plan’s tasks${where} to ${a.status === 'done' ? 'Done' : 'In Review'}` };
     case 'agent':

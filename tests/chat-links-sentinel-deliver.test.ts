@@ -149,3 +149,18 @@ describe('the prompt a sentinel sends', () => {
     expect(chatMessagePrompt(origin, '/review the $deploy')).toContain('/review the $\u200bdeploy');
   });
 });
+
+describe('ChatSendService.deliverFromDevice (BLG-1420)', () => {
+  it('hands a job from your other device to a chat here, wanting a reply, once per task', async () => {
+    const { service, delivered } = setup();
+    const from = { id: 'mac-1', ref: 'mac-1/room', title: 'Debugging (on MacBook)', agent: { runtime: 'claude' as const, label: 'Your agent on MacBook' } };
+    const job = { from, requestId: 't_1', channel: 'ws:tgt', text: 'Find why the buttons fail' };
+    const id = await service.deliverFromDevice(job);
+    expect(await service.deliverFromDevice(job)).toBe(id);
+    expect(delivered).toHaveLength(1);
+    const origin = delivered[0]!.origin!;
+    expect(origin).toMatchObject({ ref: 'mac-1/room', replyWanted: true, hop: 1 });
+    expect(origin.sentinel).toBeUndefined();
+    expect(chatMessagePrompt(origin, job.text)).toContain('A reply is wanted');
+  });
+});

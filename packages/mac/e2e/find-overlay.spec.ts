@@ -25,9 +25,9 @@ test('⌘K, a word, Enter: the chat opens at the message that says it; Esc close
   await composer(page).fill('remember the tamarind key');
   await composer(page).press('Enter');
   await expect(page.getByText('remember the tamarind key').last()).toBeVisible();
-  await sidebar(page).getByText('Your Mac', { exact: true }).click();
+  await sidebar(page).getByText(/^Your (Mac|Windows|Linux)$/).click();
 
-  await page.keyboard.press('Meta+K');
+  await page.keyboard.press('ControlOrMeta+K');
   await expect(box(page)).toBeFocused();
   await page.keyboard.type('tamarind');
   await expect(chats(page).first()).toContainText('remember the tamarind key');
@@ -47,7 +47,7 @@ test('⌘K, a word, Enter: the chat opens at the message that says it; Esc close
   await expect(composer(page)).toHaveAttribute('placeholder', /add-auth/);
   await expect(jumped(page)).toContainText('remember the tamarind key');
 
-  await page.keyboard.press('Meta+K');
+  await page.keyboard.press('ControlOrMeta+K');
   await expect(overlay(page)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(overlay(page)).toBeHidden();
@@ -56,7 +56,7 @@ test('⌘K, a word, Enter: the chat opens at the message that says it; Esc close
 test('nothing found offers Ask; the commands still run from ⌘K', async ({ page }) => {
   await page.goto('/');
   await sidebar(page).getByRole('button', { name: 'bob-api' }).first().waitFor();
-  await page.keyboard.press('Meta+K');
+  await page.keyboard.press('ControlOrMeta+K');
   await page.keyboard.type('zzqxv nobody said this');
   await expect(overlay(page).getByText('No chat says “zzqxv nobody said this”')).toBeVisible();
   await expect(overlay(page).getByRole('button', { name: /Ask/ })).toBeVisible();

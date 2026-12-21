@@ -15,11 +15,14 @@ mod drag_inside;
 #[cfg(windows)]
 mod drop_paths;
 mod export;
+mod factory_lock;
 mod focus;
 mod i18n;
 mod media_access;
 mod menu;
 mod native_menu;
+#[cfg(windows)]
+mod page_failed;
 mod popup;
 #[cfg(target_os = "macos")]
 mod power;
@@ -29,11 +32,13 @@ mod rename;
 mod requests;
 mod service;
 mod shared_window;
+mod sign_in;
 mod sounds;
 mod spout;
 mod update_rules;
 mod updater;
 mod widgets;
+mod window_ctl;
 
 use std::collections::HashMap;
 use std::process::Child;
@@ -58,6 +63,12 @@ pub struct AppState {
 #[tauri::command]
 async fn daemon_endpoint(app: tauri::AppHandle) -> Result<daemon::Endpoint, String> {
     daemon::ensure(&app, &[]).await
+}
+
+/// Beluga was stopped on purpose (`beluga stop`): the app quits too, instead of starting it again (#891).
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    quit::quit(&app);
 }
 
 /// Start Beluga again with these arguments (joining a friend's room from a link): the current
@@ -133,17 +144,6 @@ fn set_menu_state(
 fn set_menu_keys(app: tauri::AppHandle, keys: HashMap<String, Option<String>>) {
     if let Some(m) = app.menu() {
         menu::apply_keys(&m, &keys);
-    }
-}
-
-/// Windows: the menu bar's menus as one menu, opened at a place in the window (the beluga button,
-/// layout/AppMenu.tsx). Its items run as the menu bar's do.
-#[tauri::command]
-fn popup_app_menu(window: tauri::Window, x: f64, y: f64) {
-    if let Some(m) = window.app_handle().menu() {
-        if let Err(e) = window.popup_menu_at(&m, tauri::LogicalPosition::new(x, y)) {
-            eprintln!("beluga: the app menu didn't open: {e}");
-        }
     }
 }
 
@@ -322,10 +322,15 @@ pub fn run() {
             native_menu::native_menu,
             daemon_endpoint,
             restart_daemon,
+            quit_app,
+            factory_lock::factory_lock,
+            sign_in::start_at_sign_in,
+            sign_in::set_start_at_sign_in,
             set_menu_state,
             set_vibrancy,
             set_menu_keys,
-            popup_app_menu,
+            window_ctl::popup_app_menu,
+            window_ctl::window_control,
             set_tray_status,
             set_tray_presence,
             requests::set_tray_requests,
@@ -390,6 +395,8 @@ pub fn run() {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
                 drop_paths::install(&window);
+                // A page that stops answering leaves a record (src/page_failed.rs).
+                page_failed::install(&window);
                 // The microphone and camera for calls and dictation (src/media_access.rs).
                 media_access::install(&window);
             }
@@ -462,14 +469,21 @@ pub fn run() {
                 let _ = daemon::ensure(&handle, &[]).await;
             });
             updater::start(app.handle());
+            // Start Beluga when you sign in: on by default (once), and kept pointing at this copy.
+            std::thread::spawn(sign_in::start);
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the window keeps Beluga (and your room) running in the menu bar.
+            // Closing the window keeps Beluga (and your room) running in the menu bar (or the
+            // tray on Windows). The engine runs with --keep-alive, so it and its link to your other
+            // devices stay up with no window (BLG-1425). The hidden page still shows this device's
+            // notifications: tauri.conf.json sets backgroundThrottling to "throttle", because
+            // macOS 14+ otherwise suspends a hidden web view after about 5 minutes.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     api.prevent_close();
                     let _ = window.hide();
+                    window_ctl::say_where_it_went(window.app_handle());
                 }
             }
         })

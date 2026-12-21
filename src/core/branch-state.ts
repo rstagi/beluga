@@ -1,7 +1,8 @@
+import { shortBranch } from '../shared/branch-label.js';
 import type { DomainState } from './store.js';
 import type { PrCheck, PullRequest } from './work-store.js';
 import type { ForkOf } from '../workspaces/github.js';
-import type { ProjectSync, Workspace } from '../workspaces/types.js';
+import type { PlasticLine, ProjectSync, Workspace } from '../workspaces/types.js';
 import { COMPUTER_WORD, THIS_COMPUTER } from '../shared/assistant.js';
 
 /**
@@ -63,9 +64,12 @@ export type BranchStepId =
   | 'land'
   | 'land_on'
   | 'land_off'
+  | 'checkin_pending'
   | 'push_main'
+  | 'plastic_review'
   | 'update_main'
   | 'continue_after_merge'
+  | 'finish'
   | 'archive'
   | 'delete';
 
@@ -93,14 +97,31 @@ export interface BranchState {
   readonly steps: readonly BranchStep[];
   /** The same steps in their usual order, whichever is pinned: the menu keeps its rows where they are. */
   readonly menu: readonly BranchStep[];
+  /**
+   * Its work is in `into` in the main folder only, and that remote branch ("origin/main") doesn't have it yet
+   * (BLG-1390): Delete's confirm says so, as deleting is fine but the work isn't shipped.
+   */
+  readonly notOnRemote?: string;
 }
 
 export interface BranchOptions {
   /** Doing a plan's task: the plan merges it, so no merge or PR steps of its own. */
   readonly planned?: boolean;
+  /** It does a task on the board (see `worktreeTasks`): "Move its tasks" can lead. */
+  readonly task?: boolean;
+  /** A Plastic task whose board says "Finished tasks: Request a Plastic review" (`plasticFinish`): the review leads, not Merge. */
+  readonly review?: boolean;
   /** Your pins (BLG-1260): for a state, the step its main button does, when that step is there. */
   readonly pins?: BranchPins;
 }
+
+/** The branch-state options a worktree's board sets (both screens pass these). */
+export const boardOptions = (board: { readonly projects: Readonly<Record<string, { readonly plasticFinish?: string }>> }, ws: Pick<Workspace, 'projectId'>): Pick<BranchOptions, 'review'> =>
+  board.projects[ws.projectId]?.plasticFinish === 'review' ? { review: true } : {};
+
+/** The board tasks a worktree does or carries that aren't finished yet (the "Move its tasks" step moves these). */
+export const worktreeTasks = <T extends { readonly status: string; readonly worktrees: readonly string[]; readonly carriedBy?: string }>(issues: readonly T[], wsId: string): T[] =>
+  issues.filter((i) => (i.worktrees.includes(wsId) || i.carriedBy === wsId) && i.status !== 'done' && i.status !== 'canceled');
 
 /** Your pinned main button per state of the branch (a pin in the branch button's menu, or Settings). */
 export type BranchPins = Readonly<Partial<Record<BranchKind, BranchStepId>>>;
@@ -127,7 +148,7 @@ export type DoneButton = 'archive' | 'delete' | 'continue_after_merge';
 const DONE_STEPS: ReadonlySet<BranchStepId> = new Set<DoneButton>(['archive', 'delete', 'continue_after_merge']);
 
 /** `id` first, when it's there: the rest keep their order. */
-const lead = (steps: readonly BranchStep[], id: BranchStepId | undefined): readonly BranchStep[] => {
+const pinFirst = (steps: readonly BranchStep[], id: BranchStepId | undefined): readonly BranchStep[] => {
   const first = id ? steps.find((s) => s.id === id) : undefined;
   return first ? [first, ...steps.filter((s) => s !== first)] : steps;
 };
@@ -147,11 +168,25 @@ export function prsWithoutGh(project: { readonly cnb?: boolean; readonly azure?:
 export function onGitHub(state: Pick<DomainState, 'projects' | 'gh'>, ws: Pick<Workspace, 'projectId'>): boolean {
   const project = state.projects.find((p) => p.id === ws.projectId);
   const sync = project?.sync;
+  // A Plastic project with no git remote merges into main here, then checks in to Plastic.
+  if (project && onPlastic(project)) return false;
   // On cnb.cool or Azure DevOps: its pull requests go through the host's API, so gh isn't needed.
   if (prsWithoutGh(project)) return !sync || Boolean(sync.upstream);
   // github false: origin is elsewhere (GitLab, Bitbucket…), where gh can't open one.
   return state.gh !== false && project?.github !== false && (!sync || Boolean(sync.upstream));
 }
+
+/** A long text cut to one hint's length (the phone shows hints too). */
+const clipped = (text: string, max = 120): string => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+
+/** Shared on Plastic, not on a git remote: its main folder is a Plastic workspace and git has no upstream. A project with both keeps git's flows. */
+export const onPlastic = (p: { readonly plastic?: unknown; readonly sync?: Pick<ProjectSync, 'upstream'> }): boolean => Boolean(p.plastic) && !p.sync?.upstream;
+
+/** The worktree's project is shared on Plastic only: no PR to ask for, it merges into main here. */
+export const plasticOnly = (state: Pick<DomainState, 'projects'>, ws: Pick<Workspace, 'projectId'>): boolean => {
+  const project = state.projects.find((p) => p.id === ws.projectId);
+  return Boolean(project && onPlastic(project));
+};
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -224,7 +259,14 @@ export function prOnOriginal(fork: ForkOf | undefined, pr: Pick<PullRequest, 'ur
  * Push main (Straight to main's next step): the main folder's `into` has commits its remote doesn't.
  * Undefined: nothing to push, no remote, or `into` isn't the branch the project tracks.
  */
-export function pushMainStep(sync: ProjectSync | undefined, into: string): { readonly step: BranchStep; readonly count: number; readonly upstream: string } | undefined {
+export function pushMainStep(sync: ProjectSync | undefined, into: string, plastic?: PlasticLine): { readonly step: BranchStep; readonly count: number; readonly upstream: string } | undefined {
+  // A Plastic project: Push main checks main's commits in to Plastic.
+  if (plastic && !sync?.upstream) {
+    if (!sync || sync.branch !== into || plastic.toCheckIn <= 0) return undefined;
+    const count = plastic.toCheckIn;
+    const upstream = `Plastic ${plastic.branch ?? ''}`.trim();
+    return { count, upstream, step: { id: 'push_main', label: `Check In ${into} to Plastic`, hint: `Checks in what the ${plural(count, 'commit')} on ${into} changed to ${upstream}` } };
+  }
   if (!sync?.upstream || !sync.local || sync.branch !== into || sync.ahead <= 0) return undefined;
   const remote = sync.remote ?? 'origin';
   const count = sync.ahead;
@@ -249,11 +291,53 @@ export function updateMainStep(sync: ProjectSync | undefined, into: string): Bra
   return { id: 'update_main', label: `Update ${into} on This ${COMPUTER_WORD}`, hint: `Brings the ${plural(sync.behind, 'new commit')} on ${sync.upstream} into ${into} in your main folder, so it has this work too` };
 }
 
+/** The step that puts a pending-changes task's work in the main folder. */
+export const PUT_IN_MAIN = 'Put in the Main Folder';
+
+/**
+ * A Plastic task in pending changes mode (workspaces/plastic-pending.ts): it has no branch and checks
+ * nothing in. Its work waits in its folder, then is pending in the main folder, until the owner
+ * checks in (here or in the Plastic client): then it is done.
+ */
+function pendingModeState(ws: Workspace, conflicts: readonly string[] = []): BranchState {
+  const into = ws.base ?? '';
+  const st = ws.status;
+  const changed = st?.changed ?? 0;
+  const waiting = st?.pendingMode?.waiting ?? 0;
+  const inMain = st?.pendingMode?.inMain ?? 0;
+  const at = (kind: BranchKind, label: string, tone: BranchTone, detail: string, steps: ReadonlyArray<BranchStep | false>): BranchState => {
+    // No pins here: the menu is the steps as they are.
+    const shown = steps.filter((x): x is BranchStep => Boolean(x));
+    return { kind, label, tone, detail, branch: into, into, steps: shown, menu: shown };
+  };
+  const archive: BranchStep = { id: 'archive', label: 'Archive Task', hint: 'Puts its folder away. What it put in the main folder stays there, and the conversation is kept' };
+  const remove: BranchStep = { id: 'delete', label: 'Delete Task…', hint: waiting ? `Its folder and conversation go for good, with the ${plural(waiting, 'change')} that ${waiting === 1 ? 'isn’t' : 'aren’t'} in the main folder yet. What is in the main folder stays there` : 'Its folder and conversation go for good. What it put in the main folder stays there', danger: true };
+  const checkIn: BranchStep | false = inMain > 0 && { id: 'checkin_pending', label: 'Check In…', hint: `Checks in the ${plural(inMain, 'file')} this task put in the main folder to ${into} on Plastic, with your comment. Your other pending changes stay pending` };
+  // Its folder is behind the branch in a file that can't be merged (not text): the owner picks a side of each (B2-108).
+  if (conflicts.length)
+    return at('merge_conflict', 'Conflict', 'error', `${plural(conflicts.length, 'file')} changed here and on ${into} and can’t be merged: pick which one to keep`, [
+      { id: 'merge_claude', label: 'Resolve Conflicts…', hint: `Shows both sides of ${conflicts.length === 1 ? 'the file' : 'each file'}. You pick one, then the work goes to the main folder as pending changes` },
+      remove,
+    ]);
+  if (st?.landed) return at('merged', 'Checked in', 'merged', `Its work is checked in on ${into}, so this task is done: archive it, or carry on here`, [archive, remove]);
+  if (!changed) return at('clean', 'No changes', 'muted', 'Nothing pending from this task', []);
+  if (waiting)
+    return at('uncommitted', plural(waiting, 'change'), 'info', `${plural(waiting, 'change')} not in the main folder yet: ${waiting === 1 ? 'it goes' : 'they go'} there as pending changes on ${into} when your agent finishes`, [
+      { id: 'land', label: PUT_IN_MAIN, hint: `Copies ${waiting === 1 ? 'it' : 'them'} into the main folder as pending changes on ${into} now. Nothing is checked in` },
+      remove,
+    ]);
+  return at('unshipped', 'Pending in main folder', 'ok', `${plural(changed, 'pending change')} in the main folder on ${into}, not checked in: check in here or in the Plastic client`, [checkIn, archive, remove]);
+}
+
 /** A worktree's branch, or undefined for what has none (chats, the main folder, archived ones, a detached HEAD). */
 export function branchState(state: Pick<DomainState, 'projects' | 'gh' | 'prs' | 'conflicts'>, ws: Workspace, opts: BranchOptions = {}): BranchState | undefined {
-  if (ws.kind !== 'worktree' || ws.archived || ws.pending || !ws.branch) return undefined;
+  if (ws.kind === 'worktree' && !ws.archived && !ws.pending && ws.plasticTask?.pendingMode) return pendingModeState(ws, state.conflicts[ws.id]);
+  // Straight to main with no branch of its own (B2-164): its work is on a detached HEAD and lands on its base.
+  if (ws.kind !== 'worktree' || ws.archived || ws.pending || (!ws.branch && !ws.landOnBase)) return undefined;
   const project = state.projects.find((p) => p.id === ws.projectId);
   const into = short(ws.base ?? project?.base ?? 'main');
+  // In a label: a Plastic branch by its own name ("/dev"); hints keep the full path (B2-110).
+  const name = shortBranch(into);
   const pr = state.prs[ws.id];
   const st = ws.status;
   const changed = st?.changed ?? 0;
@@ -273,24 +357,28 @@ export function branchState(state: Pick<DomainState, 'projects' | 'gh' | 'prs' |
     // Where its work goes is a setting, not a next step: it never becomes the main button.
     if (pin === 'land_on' || pin === 'land_off') return undefined;
     if (pin && !DONE_STEPS.has(pin)) return pin;
-    // Main to update or push doesn't hold a finished pin back: that work is in main already, so archiving
-    // or deleting loses nothing (without a pin, Update or Push main still leads, as it's first in the menu).
+    // Main to push holds a finished pin back (BLG-1390): the work is only on this Mac, so a pinned
+    // Delete or Archive leading would read as shipped. Push leads; both stay in the menu.
+    if (menu.some((s) => s.id === 'push_main')) return undefined;
+    // Main to update doesn't hold a finished pin back: that work is in main already, so archiving
+    // or deleting loses nothing (without a pin, Update main still leads, as it's first in the menu).
     // New work since the merge (changes, or commits pushed nowhere): it isn't done, so carrying on
     // leads, never Archive or Delete.
     const fresh = changed > 0 || unpushed > 0;
     if (fresh && menu.some((s) => s.id === 'continue_after_merge')) return 'continue_after_merge';
     return pin === 'delete' && fresh ? undefined : pin;
   };
-  const ordered = (kind: BranchKind, menu: readonly BranchStep[]) => ({ steps: lead(menu, pinFor(kind, menu)), menu });
-  const at = (kind: BranchKind, label: string, tone: BranchTone, detail: string, steps: ReadonlyArray<BranchStep | false | undefined>): BranchState => ({
+  const ordered = (kind: BranchKind, menu: readonly BranchStep[]) => ({ steps: pinFirst(menu, pinFor(kind, menu)), menu });
+  const at = (kind: BranchKind, label: string, tone: BranchTone, detail: string, steps: ReadonlyArray<BranchStep | false | undefined>, notOnRemote?: string): BranchState => ({
     kind,
     label,
     tone,
     detail,
-    branch: ws.branch!,
+    branch: ws.branch ?? into,
     into,
     ...(pr ? { pr: { number: pr.number, state: pr.state } } : {}),
     ...ordered(kind, steps.filter((x): x is BranchStep => Boolean(x))),
+    ...(notOnRemote ? { notOnRemote } : {}),
   });
 
   const commit: BranchStep | false = changed > 0 && { id: 'commit', label: 'Commit…', hint: `Your agent commits the ${plural(changed, 'uncommitted change')} with a message`, claude: true };
@@ -300,10 +388,18 @@ export function branchState(state: Pick<DomainState, 'projects' | 'gh' | 'prs' |
   const remove: BranchStep = {
     id: 'delete',
     label: 'Delete Worktree…',
-    hint: unpushed ? `${plural(unpushed, 'commit')} on ${ws.branch} ${unpushed === 1 ? 'was' : 'were'} never pushed or merged into ${into}: deleting loses ${unpushed === 1 ? 'it' : 'them'} and the conversation. Archive keeps both.` : 'Remove the folder and its branch for good',
+    // A Plastic task's branch keeps what is checked in (B2-85); the phone offers Delete only once it is merged.
+    hint: ws.plasticTask
+      ? 'Remove the folder and the conversation for good (what is checked in stays on Plastic)'
+      : unpushed
+        ? `${plural(unpushed, 'commit')} on ${ws.branch} ${unpushed === 1 ? 'was' : 'were'} never pushed or merged into ${into}: deleting loses ${unpushed === 1 ? 'it' : 'them'} and the conversation. Archive keeps both.` : 'Remove the folder and its branch for good',
     danger: true,
   };
-  const finish: BranchStep[] = [archive, { id: 'continue_after_merge', label: 'Continue After Merge…', hint: `Starts again from the latest ${into}, with the same chat` }, remove];
+  // Only in main here (BLG-1390): Delete is still yours, and its hint says the remote doesn't have the work yet.
+  const removeUnpushed = (upstream: string, checkIn = false): BranchStep => ({ ...remove, hint: `Its work stays in ${into} on ${THIS_COMPUTER}, but ${upstream} doesn’t have it yet: ${checkIn ? 'check it in' : 'push'} first to put it there` });
+  const carryOn: BranchStep = { id: 'continue_after_merge', label: 'Continue After Merge…', hint: `Starts again from the latest ${into}, with the same chat` };
+  // A Plastic task carries on after a merge with a new task (it has no git to start its branch again).
+  const finish: BranchStep[] = ws.plasticTask ? [archive, remove] : [archive, carryOn, remove];
   const auto: BranchStep = { id: 'merge_auto', label: 'Merge When Ready', hint: `Beluga merges PR #${pr?.number} once its checks pass, and tells you if they fail` };
   const admin: BranchStep = { id: 'merge_admin', label: 'Merge Now, Skipping Checks', hint: 'Past its checks and reviews, and stops the checks still running (needs admin rights on the repository)', danger: true };
   const openPr: BranchStep | false = Boolean(pr) && { id: 'open_pr', label: `Open PR #${pr?.number}`, hint: 'Its checks, review and every way to merge' };
@@ -326,18 +422,25 @@ export function branchState(state: Pick<DomainState, 'projects' | 'gh' | 'prs' |
     return at('clean', 'No changes', 'muted', `PR #${ws.prDone} went into ${into}: nothing new on ${ws.branch} yet, and the next change gets a new PR`, []);
   }
   // Straight to main (no open PR): its work lands in the main folder as its agent finishes (core/land-on-base.ts).
-  if (ws.landOnBase && pr?.state !== 'OPEN' && !planned) {
-    const ahead = st?.ahead ?? 0;
-    const off: BranchStep = { id: 'land_off', label: 'Stay on Its Branch', hint: `From now on its work stays on ${ws.branch} until you open a PR or merge it. What’s on ${into} already stays` };
-    const push = pushMainStep(project?.sync, into);
+  // With no branch of its own, landing is the only way its work goes anywhere: a plan's task too.
+  if (ws.landOnBase && ((pr?.state !== 'OPEN' && !planned) || !ws.branch)) {
+    // Landed: a Plastic task still counts every changeset on its branch as ahead, though none is left to merge (B2-79).
+    const ahead = st?.landed ? 0 : (st?.ahead ?? 0);
+    // A Plastic task with no branch (B2-171) works on its base itself: it can't take a branch of its own.
+    const off: BranchStep | false = ws.branch
+      ? { id: 'land_off', label: 'Stay on Its Branch', hint: `From now on its work stays on ${ws.branch} until you open a PR or merge it. What’s on ${into} already stays` }
+      : !ws.plasticTask && { id: 'land_off', label: 'Work on a Branch', hint: `Its work gets a branch of its own and stays there until you open a PR or merge it. What’s on ${into} already stays` };
+    const push = pushMainStep(project?.sync, into, project?.plastic);
     // All of it is on main already: Delete loses nothing, so it sits beside Archive, as it does once merged.
+    // While main here is ahead of its remote, Delete's hint and confirm say the work isn't there yet (BLG-1390).
     if (!changed && !ahead) {
-      if (push) return at('not_pushed', `${plural(push.count, 'commit')} not pushed`, 'info', `Everything here is on ${into} in the main folder, and ${plural(push.count, 'commit')} on ${into} ${push.count === 1 ? 'isn’t' : 'aren’t'} on ${push.upstream} yet`, [push.step, archive, off, remove]);
-      return at('clean', `On ${into}`, 'ok', `Everything here is on ${into} in the main folder: what your agent does next lands there too`, [archive, off, remove]);
+      const checkIn = Boolean(project && onPlastic(project));
+      if (push) return at('not_pushed', `${plural(push.count, 'commit')} not ${checkIn ? 'checked in' : 'pushed'}`, 'info', `Everything here is on ${into} in the main folder, and ${plural(push.count, 'commit')} on ${into} ${push.count === 1 ? 'isn’t' : 'aren’t'} on ${push.upstream} yet`, [push.step, archive, off, removeUnpushed(push.upstream, checkIn)], push.upstream);
+      return at('clean', `On ${name}`, 'ok', `Everything here is on ${into} in the main folder: what your agent does next lands there too`, [archive, off, remove]);
     }
     const what = [changed && plural(changed, 'change'), ahead && plural(ahead, 'commit')].filter(Boolean).join(' and ');
-    return at('unshipped', `Lands on ${into}`, 'info', `${what} land${changed + ahead === 1 ? 's' : ''} on ${into} in the main folder when your agent finishes`, [
-      { id: 'land', label: `Land on ${into} Now`, hint: `${changed ? 'Commits what’s left and puts' : 'Puts'} it on ${into} in the main folder (no PR, not pushed yet)` },
+    return at('unshipped', `Lands on ${name}`, 'info', `${what} land${changed + ahead === 1 ? 's' : ''} on ${into} in the main folder when your agent finishes`, [
+      { id: 'land', label: `Land on ${name} Now`, hint: `${changed ? 'Commits what’s left and puts' : 'Puts'} it on ${into} in the main folder (no PR, not pushed yet)` },
       push && push.step,
       off,
     ]);
@@ -346,9 +449,15 @@ export function branchState(state: Pick<DomainState, 'projects' | 'gh' | 'prs' |
   // with no PR: all of it in main now (nothing ahead), and Beluga remembers merging it (BLG-1201).
   const mergedNoPr = Boolean(ws.mergedHead) && ws.prDone === undefined && (st?.ahead ?? 0) === 0;
   if ((st?.landed || mergedNoPr) && pr?.state !== 'OPEN' && !changed) {
-    // Merged into the main folder and not pushed yet: pushing leads, whenever you're ready (archiving is next to it).
-    const push = planned ? undefined : pushMainStep(project?.sync, into);
-    if (push) return at('merged', `Merged on ${THIS_COMPUTER}`, 'merged', `Its commits are in ${into} in the main folder, and ${plural(push.count, 'commit')} on ${into} ${push.count === 1 ? 'isn’t' : 'aren’t'} on ${push.upstream} yet: push when you’re ready`, [push.step, ...finish]);
+    if (ws.plasticTask) return at('merged', 'Merged', 'merged', `Its changesets are in ${into} on Plastic, so this task is done: archive it`, planned ? [] : finish);
+    // Merged into the main folder and not pushed yet (BLG-1390; on a Plastic project: not checked in): it isn't shipped, so it doesn't look done.
+    // Blue, not merged purple; Push leads even over a pinned Delete; Delete's hint and confirm say the remote lacks it.
+    const checkIn = Boolean(project && onPlastic(project));
+    // Nothing ahead of a remote base ("origin/main"): its work is there already (merged and pushed, BLG-1428),
+    // whatever else main here has to push. Not on Plastic: there the check-in is what ships it.
+    const onRemoteBase = !checkIn && (st?.ahead ?? 0) === 0 && (ws.base ?? project?.base ?? 'origin/main').includes('/');
+    const push = planned || onRemoteBase ? undefined : pushMainStep(project?.sync, into, project?.plastic);
+    if (push) return at('merged', checkIn ? 'Merged, not checked in' : `Not on ${push.upstream} yet`, 'info', `Merged into ${into} on ${THIS_COMPUTER} only: ${plural(push.count, 'commit')} on ${into} ${push.count === 1 ? 'isn’t' : 'aren’t'} on ${push.upstream} yet. ${checkIn ? 'Check in' : 'Push'} to ship it`, [push.step, archive, carryOn, removeUnpushed(push.upstream, checkIn)], push.upstream);
     // Merged on GitHub (Merge into main, or a PR Beluga didn't see) and main here is behind: updating it leads.
     const update = planned ? undefined : updateMainStep(project?.sync, into);
     if (update) return at('merged', 'Merged on GitHub', 'merged', `Its commits are in ${project?.sync?.upstream ?? into}, and ${into} on ${THIS_COMPUTER} doesn’t have them yet: update it, or archive this worktree as it is`, [update, ...finish]);
@@ -391,7 +500,7 @@ export function branchState(state: Pick<DomainState, 'projects' | 'gh' | 'prs' |
       ]);
     }
     if (blocker === 'resolve_pr') {
-      return at('conflicts', `Conflicts with ${into}`, 'error', `${n} conflicts with ${into}, which moved on since: GitHub can’t merge it until they’re resolved`, [
+      return at('conflicts', `Conflicts with ${name}`, 'error', `${n} conflicts with ${into}, which moved on since: GitHub can’t merge it until they’re resolved`, [
         { id: 'resolve_pr', label: 'Resolve Conflicts…', hint: `Your agent merges the latest ${into} in here, resolves the conflicts and pushes`, claude: true },
         openPr,
       ]);
@@ -425,7 +534,7 @@ export function branchState(state: Pick<DomainState, 'projects' | 'gh' | 'prs' |
       ]);
     }
     if (pr.mergeState === 'behind') {
-      return at('behind', `Behind ${into}`, 'warn', `${n} needs the latest ${into} before it can merge`, [
+      return at('behind', `Behind ${name}`, 'warn', `${n} needs the latest ${into} before it can merge`, [
         { id: 'update_branch', label: 'Update Branch', hint: `GitHub merges the latest ${into} into ${ws.branch}` },
         { id: 'resolve_pr', label: 'Update with Your Agent…', hint: `Your agent merges ${into} in here, resolving anything in the way, and pushes`, claude: true },
         openPr,
@@ -460,7 +569,7 @@ export function branchState(state: Pick<DomainState, 'projects' | 'gh' | 'prs' |
   const ahead = st?.ahead ?? 0;
   const ship: BranchStep | false = !planned && (github
     ? { id: 'pr', label: 'Create PR', hint: `${changed ? 'Commits what’s left and opens' : 'Opens'} a pull request into ${into} on GitHub` }
-    : { id: 'merge', label: `Merge into ${into}…`, hint: `Its commits become one commit on ${into} on ${THIS_COMPUTER}: shows what would merge and checks it first` });
+    : { id: 'merge', label: `Merge into ${name}…`, hint: `Its commits become one commit on ${into} on ${THIS_COMPUTER}: shows what would merge and checks it first` });
   // The same merge, then main goes to its remote at once (never forced): the merge sheet asks first.
   const mergePush = planned ? [] : mergePushStep(project?.sync, into);
   // Create PR's other ways, under its chevron.
@@ -472,15 +581,72 @@ export function branchState(state: Pick<DomainState, 'projects' | 'gh' | 'prs' |
           { id: 'pr_draft', label: 'Create Draft PR', hint: 'A PR that can’t merge until you mark it ready' },
           ...(project?.fork ? [{ id: 'pr_original' as const, label: `Create PR on ${originalName}`, hint: `Opens a PR into ${originalName}’s ${project.fork.branch} for its maintainers` }] : []),
           // No pull request: one merge, checked in the main folder first; Push main leads after it (BLG-1201, BLG-1234).
-          { id: 'merge', label: `Squash and Merge into ${into}…`, hint: `Merges into ${into} on ${THIS_COMPUTER}. You push it later` },
+          { id: 'merge', label: `Squash and Merge into ${name}…`, hint: `Merges into ${into} on ${THIS_COMPUTER}. You push it later` },
           ...mergePush,
         ]
       : [];
+  // The project's "When a plan is ready" (beluga.json planDone) picks the lead button; the other ways stay in its menu.
+  const done = project?.scripts?.planDone;
+  // Only on a Plastic project: a git project's buttons stay as they were.
+  const lead: BranchStep | false =
+    !planned &&
+    project !== undefined &&
+    onPlastic(project) &&
+    (done?.do === 'merge' && github
+      ? { id: 'merge', label: `Merge into ${name} Here…`, hint: `No pull request: shows what would merge into ${into} on ${THIS_COMPUTER} and checks it first` }
+      : done?.do === 'status' && opts.task
+        ? { id: 'finish', label: `Move Task to ${done.status === 'done' ? 'Done' : 'In Review'}`, hint: `Its task goes to ${done.status === 'done' ? 'Done' : 'In Review'} on the board (a synced tracker such as Jira follows); nothing is merged` }
+        : done?.do === 'agent'
+          ? { id: 'finish', label: 'Ask Your Agent to Finish…', hint: `Your agent does this project’s steps: ${clipped(done.prompt)}`, claude: true }
+          : false);
   // The small-change path (core/land-on-base.ts), last in the menu: on from now, and what's here lands at once.
-  const landOn: BranchStep | false = !planned && { id: 'land_on', label: `Straight to ${into} on ${THIS_COMPUTER}`, hint: `From now on, each time your agent finishes, its work is committed to ${into} on ${THIS_COMPUTER}. No PR. You push later` };
+  const landOn: BranchStep | false = !planned && { id: 'land_on', label: `Straight to ${name} on ${THIS_COMPUTER}`, hint: `From now on, each time your agent finishes, its work is committed to ${into} on ${THIS_COMPUTER}. No PR. You push later` };
+  // A Plastic-mode task (no git): Merge runs on the Plastic server, or its own branch goes to a Plastic
+  // code review when its board says so. Its agent checks in every turn, so its changesets are what's "ahead".
+  if (ws.plasticTask && !planned) {
+    const merge: BranchStep = { id: 'merge', label: `Merge into ${name}…`, hint: `Shows what would merge into ${into} on Plastic and checks it first` };
+    const checkIn: BranchStep | false = changed > 0 && { id: 'commit', label: 'Check In…', hint: `Your agent checks in the ${plural(changed, 'pending change')} to ${ws.branch} with a comment`, claude: true };
+    const land: BranchStep = { id: 'land_on', label: `Straight to ${name}`, hint: `Checks in its work and merges it into ${into} on Plastic now and each time your agent finishes` };
+    const review = ws.plasticReview;
+    if (!review) {
+      const ask: BranchStep = { id: 'plastic_review', label: 'Request Plastic Review', hint: `Opens a Plastic code review on ${ws.branch}: every check-in there is in it, now and later` };
+      const ways = opts.review ? [ask, merge] : [merge, ask];
+      if (changed) return at('uncommitted', plural(changed, 'change'), 'muted', `${plural(changed, 'pending change')}${ahead ? ` and ${plural(ahead, 'changeset')}` : ''} not in ${into} yet`, [checkIn, lead, ...ways, land]);
+      if (ahead) return at('unshipped', 'Ready to merge', 'ok', `${plural(ahead, 'changeset')} on ${ws.branch} not in ${into} yet`, [lead, ...ways, land]);
+      return at('clean', 'No changes', 'muted', `Nothing on ${ws.branch} that isn’t in ${into}`, []);
+    }
+    const said = review.status ?? 'Under review';
+    const why = `Plastic review #${review.id} on ${ws.branch}: ${said}${review.error ? ` (couldn’t check it just now: ${review.error})` : ''}`;
+    // Rewound to its start (or nothing checked in since): the review stays on Plastic, and there is nothing to merge.
+    if (!ahead && !changed) return at('clean', 'No changes', 'muted', `Nothing on ${ws.branch} that isn’t in ${into}. ${why}`, []);
+    // What's pending is checked in before a merge is offered first, and a branch with no changeset has nothing to merge.
+    const next = changed ? [checkIn, ahead > 0 && merge] : [merge];
+    if (/rework/i.test(said)) return at('changes_requested', 'Rework required', 'warn', why, [checkIn, { id: 'review_claude', label: 'Ask Your Agent to Review…', hint: 'Your agent reviews the branch and suggests what to change', claude: true }, ahead > 0 && merge]);
+    if (/^reviewed$/i.test(said.trim())) return at('ready', 'Reviewed', 'ok', `${why}: merge it into ${into} (here, or in Plastic)`, next);
+    return at('review', 'In review', 'wait', why, next);
+  }
+  // A Plastic project: a Plastic code review on its own child branch is its pull request.
+  if (project && onPlastic(project) && !planned && ahead > 0) {
+    const review = ws.plasticReview;
+    const reviewStep: BranchStep = review
+      ? { id: 'plastic_review', label: 'Update Plastic Review', hint: `Checks in the commits here that review #${review.id} doesn’t have yet to ${review.branch}${changed ? ` (the ${plural(changed, 'uncommitted change')} stay here)` : ''}` }
+      : { id: 'plastic_review', label: 'Request Plastic Review', hint: `Checks in what ${ws.branch}’s commits changed to a Plastic child branch of its own and opens a code review on it${changed ? ` (the ${plural(changed, 'uncommitted change')} stay here)` : ''}` };
+    if (!review) {
+      if (changed) return at('uncommitted', plural(changed, 'change'), 'muted', `${plural(changed, 'uncommitted change')} and ${plural(ahead, 'commit')} not in ${into} yet`, [commit, lead, ship, reviewStep, landOn]);
+      return at('unshipped', 'Ready to merge', 'ok', `${plural(ahead, 'commit')} on ${ws.branch} not in ${into} yet`, [lead, ship, reviewStep, landOn]);
+    }
+    const n = `Plastic review #${review.id}`;
+    if (unpushed > 0) return at('not_pushed', `${plural(unpushed, 'commit')} not in review`, 'info', `${plural(unpushed, 'commit')} here ${unpushed === 1 ? 'isn’t' : 'aren’t'} in ${n} on ${review.branch} yet`, [reviewStep, ship, commit]);
+    const said = review.status ?? 'Under review';
+    const why = `${n} on ${review.branch}: ${said}${review.error ? ` (couldn’t check it just now: ${review.error})` : ''}`;
+    if (/rework/i.test(said)) return at('changes_requested', 'Rework required', 'warn', why, [commit, { id: 'review_claude', label: 'Ask Your Agent to Review…', hint: 'Your agent reviews the branch and suggests what to change', claude: true }, ship]);
+    if (/^reviewed$/i.test(said.trim())) return at('ready', 'Reviewed', 'ok', `${why}: merge it into ${into}, then check ${into} in`, [ship, commit]);
+    return at('review', 'In review', 'wait', why, [ship, commit]);
+  }
   if (pr?.state === 'CLOSED' && !changed && !ahead) return at('closed', 'PR closed', 'muted', `PR #${pr.number} was closed without merging`, planned ? [] : [archive, remove]);
+  // Uncommitted work: committing (or Create PR) leads; the project's own way comes right after.
   // Work in progress, not a problem: a quiet grey pill, never a warning (Kayra: a small thing stays small).
-  if (changed) return at('uncommitted', plural(changed, 'change'), 'muted', `${plural(changed, 'uncommitted change')}${ahead ? ` and ${plural(ahead, 'commit')}` : ''} not in ${into} yet`, github ? [ship, ...prWays, commit, landOn] : [commit, ship, ...mergePush, landOn]);
-  if (ahead) return at('unshipped', github ? `${plural(ahead, 'commit')} · no PR` : 'Ready to merge', github ? 'info' : 'ok', `${plural(ahead, 'commit')} on ${ws.branch} not in ${into} yet`, github ? [ship, ...prWays, landOn] : [ship, ...mergePush, landOn]);
+  if (changed) return at('uncommitted', plural(changed, 'change'), 'muted', `${plural(changed, 'uncommitted change')}${ahead ? ` and ${plural(ahead, 'commit')}` : ''} not in ${into} yet`, github ? [ship, lead, ...prWays, commit, landOn] : [commit, lead, ship, ...mergePush, landOn]);
+  if (ahead) return at('unshipped', github ? `${plural(ahead, 'commit')} · no PR` : 'Ready to merge', github ? 'info' : 'ok', `${plural(ahead, 'commit')} on ${ws.branch} not in ${into} yet`, github ? [lead, ship, ...prWays, landOn] : [lead, ship, ...mergePush, landOn]);
   return at('clean', 'No changes', 'muted', `Nothing on ${ws.branch} that isn’t in ${into}`, []);
 }

@@ -1,4 +1,5 @@
 import { familyAtWork } from '../threads/family.js';
+import { WORK_RULE } from '../../agent/prompt.js';
 import { randomBytes } from 'node:crypto';
 import { isReportChat } from '../../shared/chat-work.js';
 import { existsSync, mkdirSync, promises as fs, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -532,7 +533,8 @@ export class MacAssistant {
     if (!this.on || from !== this.deps.selfId() || !channel.startsWith('ws:')) return undefined;
     const id = channel.slice('ws:'.length);
     const ws = this.deps.store.getState().projects.find((p) => p.id === 'chats' && !p.root)?.workspaces.find((w) => w.id === id);
-    if (!ws || ws.kind !== 'chat' || ws.askOnly || ws.thread || ws.archived) return undefined;
+    // It keeps them while it works in worktrees of projects: it is still a chat with no project.
+    if (!ws || ws.archived || ws.kind !== 'chat' || ws.askOnly || ws.thread) return undefined;
     return { tools: this.tools(channel, ws.path), brief: plainChatBrief(), threadsBrief: plainChatBrief({ threads: true }) };
   }
 
@@ -661,6 +663,8 @@ export class MacAssistant {
 /** What the Mac briefs know about the run: `threads` when it has the thread tools (mcp__beluga_threads__*). */
 export interface MacBriefOptions {
   readonly threads?: boolean;
+  /** A chat with no project: it moves itself into a worktree of a project to change files there. */
+  readonly moves?: boolean;
 }
 
 /** What Claude is told it is, here. */
@@ -683,7 +687,7 @@ export function plainChatBrief(opts: MacBriefOptions = {}): string {
     `This is a chat with no project, on ${THIS_COMPUTER}. The owner uses it for anything: questions, and ${THIS_COMPUTER} as a whole.`,
     `They may write from their phone, away from ${THE_COMPUTER}: answer short and in plain words, and send back what they asked for`,
     'rather than describing it.',
-    ...macToolsBrief(opts),
+    ...macToolsBrief({ moves: true, ...opts }),
   ].join('\n');
 }
 
@@ -702,7 +706,18 @@ function macToolsBrief(opts: MacBriefOptions): string[] {
     '  memory right now, run a read-only command (`ps -Ao pid,pcpu,pmem,comm -r | head -15`, `top -l 1 -n 10`).',
     '- list_work: the projects (and what each is about), their worktrees and chats (ids), what agents are working on,',
     '  the plans. Check it before starting anything or writing a task, and to answer "what\'s running?".',
-    ...(opts.threads
+    ...(opts.moves
+      ? [
+          '- To change files in a project, get a worktree of it for this chat: call mcp__beluga__work_in_project with the',
+          '  task and `project` (its name) before the first change. The conversation goes on there, the same chat.',
+          '  A project the owner names or tags with @ is certain: set it and do not ask. When you are certain from the',
+          '  conversation, do not ask either. Clearly no project fits: set `new_project: true` (Beluga makes it). Leave both out only when it is truly',
+          '  unclear: Beluga asks the owner where.',
+          '- start_worktree: a new worktree in a project with its own agent, in a separate chat. Use it only when the owner asks',
+          '  for a separate worktree.',
+          ...WORK_RULE,
+        ]
+      : opts.threads
       ? [
           '- start_worktree: a new worktree in a project with its own agent, in a separate chat. Use it only when the owner asks',
           '  for a separate worktree. For project work, start a thread of this chat with mcp__beluga_threads__thread_start',

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SEND_FILE_IN_TASK, filesOutside, readResultFiles } from '../../src/core/gateway/result.js';
+import { filesOutside, readResultFiles } from '../../src/core/gateway/result.js';
 import { type Crowd, befriend, crowd, settle } from '../mesh/helpers.js';
 import { type Node, node, task } from './helpers.js';
 
@@ -59,7 +59,7 @@ describe('a friend asks for files', () => {
     };
   }
 
-  it('send_file is stopped without asking; one yes sends the file outside the folder back', async () => {
+  it('send_file is not vetoed; one yes sends the file outside the folder back', async () => {
     const [kay, bob] = await pair('sbA1', 'sbA2');
     const file = path.join(scratch('bob-home'), 'beluga-stall-report.md');
     writeFileSync(file, '# stall report');
@@ -74,7 +74,7 @@ describe('a friend asks for files', () => {
     expect(sendBack[0]!.once).toBe(true);
     sendBack[0]!.answer('yes');
     await settle(() => task(kay, t.id)?.state === 'done' && (task(kay, t.id)?.result?.files.length ?? 0) > 0);
-    expect(vetoes).toEqual([SEND_FILE_IN_TASK]);
+    expect(vetoes).toEqual([undefined]);
     expect(task(kay, t.id)?.result?.files.map((f) => f.name)).toEqual(['beluga-stall-report.md']);
     expect(task(kay, t.id)?.result?.problems ?? []).toEqual([]);
   }, 60_000);

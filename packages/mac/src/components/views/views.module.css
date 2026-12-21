@@ -532,6 +532,7 @@ th[style*='right'] .th {
   align-items: center;
   gap: 5px;
   height: 19px;
+  white-space: nowrap;
   padding: 0 7px;
   border-radius: 999px;
   font-size: 11px;

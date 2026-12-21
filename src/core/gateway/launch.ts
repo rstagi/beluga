@@ -15,6 +15,12 @@ import { Gateway, type MeshNode } from './gateway.js';
 import { attachGateway, detachGateway } from './registry.js';
 import { boardOf } from '../board/registry.js';
 import type { ApproveOpts, Pending } from './serve.js';
+import { machinesOf } from '../../machines/registry.js';
+import { ownWorkOf } from '../../machines/own-work.js';
+import { OwnAsks } from './own-asks.js';
+import { ownDevicesPort } from '../../machines/own-devices.js';
+import { installedVersion } from '../version.js';
+import { computerName } from '../computer-name.js';
 
 /**
  * Start the gateway for the daemon (the Mac app's Beluga): tasks between Claudes over today's
@@ -31,15 +37,15 @@ const chatIn = (session: Session): Chat | undefined => {
   }
 };
 
-/** The mesh node as the gateway sees it. */
-export function meshNode(mesh: Mesh): MeshNode {
+/** The mesh node as the gateway sees it; `own`: your other computers, which reach a friend this one isn't linked to (BLG-1486). */
+export function meshNode(mesh: Mesh, own?: OwnAsks): MeshNode {
   return {
     get peerId() {
       return mesh.peerId;
     },
     isFriend: (id) => mesh.isFriend(id),
-    isLinked: (id) => mesh.isLinked(id),
-    sendGateway: (id, payload) => mesh.sendGateway(id, payload),
+    isLinked: (id) => mesh.isLinked(id) || own?.linkedVia(id) !== undefined,
+    sendGateway: (id, payload) => mesh.sendGateway(id, payload) || Boolean(own?.relay(id, payload)),
     nameFor: (id) => mesh.nameFor(id),
     belugaOf: (id) => mesh.belugaOf(id),
     post: (conversation, text, extras) => void mesh.post(conversation, text, extras),
@@ -62,6 +68,22 @@ export function meshNode(mesh: Mesh): MeshNode {
       };
     },
   };
+}
+
+/** A friend's ask on your computers (own-asks.ts), over this network's channel between them. */
+function ownAsks(session: Session, mesh: Mesh, gateway: Gateway): OwnAsks {
+  return new OwnAsks(
+    {
+      get self() {
+        return mesh.deviceAddress;
+      },
+      send: (channel, payload, to) => mesh.sendOwn(channel, payload, to),
+      // Read when asked: OwnWork starts with your devices (companion/launch.ts), after the gateway.
+      target: (project) => ownWorkOf(session)?.askTarget(project) ?? mesh.deviceAddress,
+      linkedVia: (peerId) => ownWorkOf(session)?.linkedVia(peerId),
+    },
+    { deliver: (from, raw) => gateway.onForwarded(from, raw), sendOut: (to, raw) => mesh.sendGateway(to, raw) },
+  );
 }
 
 /** Ask through today's approval cards (linked to the task), with a way to take the question back (it's answered "no"). */
@@ -123,7 +145,7 @@ export function launchGateway(host: GatewayHost): () => void {
     projectRoot: (name) => projects().find((p) => p.name === name)?.root,
     board: (project, friend, chat) => boardOf(session)?.forFriendIn(project, friend, chat),
     projects: () => (store.getState().prefs.friendWorktrees === 'ask' ? projects().map((p) => p.name) : []),
-    // From disk each time: your Always On taking your network, or this Mac standing in, writes it (BLG-848).
+    // From disk each time: a sign-in or another computer of yours (settings sync) may have written it.
     loadNote: () => (host.demo ? note : (loadSettings().askMeFor ?? '')),
     saveNote: (text) => {
       note = text;
@@ -135,6 +157,12 @@ export function launchGateway(host: GatewayHost): () => void {
       if (!host.demo) saveSettings({ askFreely: peers.length ? [...peers] : undefined });
     },
     notify: (e) => session.notifier.notify(e),
+    // Your own devices (BLG-1414): the demo has none to reach.
+    devices: () => {
+      const machines = host.demo ? undefined : machinesOf(session);
+      return machines ? ownDevicesPort(machines, { version: installedVersion() }) : undefined;
+    },
+    deviceName: () => computerName(),
     room: () => ({
       present: (id) => {
         const state = store.getState();
@@ -149,7 +177,25 @@ export function launchGateway(host: GatewayHost): () => void {
     decide: (facts, trust) => gateway.rules.decide(facts, trust),
     remember: (facts, name, decision) => void gateway.rules.remember(facts, name, decision),
   });
-  const offNetwork = watchNetwork(session, (service) => (service ? gateway.attachMesh(meshNode(service.mesh)) : gateway.detachMesh()));
+  // Your other computers (BLG-1486): a friend's ask runs on one of them, once (own-asks.ts).
+  let offOwn = (): void => undefined;
+  const offNetwork = watchNetwork(session, (service) => {
+    offOwn();
+    offOwn = () => undefined;
+    if (!service) {
+      gateway.attachOwn(undefined);
+      return gateway.detachMesh();
+    }
+    const mesh = service.mesh;
+    const own = host.demo ? undefined : ownAsks(session, mesh, gateway);
+    if (own) {
+      const heard = (e: { readonly from: string; readonly channel: string; readonly payload: unknown }): void => void own.heard(e.from, e.channel, e.payload);
+      mesh.on('own', heard);
+      offOwn = () => mesh.off('own', heard);
+    }
+    gateway.attachOwn(own);
+    gateway.attachMesh(meshNode(mesh, own));
+  });
   let peers = store.getState().peers;
   const offPeers = store.subscribe(() => {
     const now = store.getState().peers;
@@ -159,6 +205,7 @@ export function launchGateway(host: GatewayHost): () => void {
   });
   return () => {
     offNetwork();
+    offOwn();
     offPeers();
     session.peerRun.useAccess(undefined);
     detachGateway(session);

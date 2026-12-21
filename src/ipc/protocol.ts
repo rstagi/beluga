@@ -71,7 +71,8 @@ export const ClientFrame = z.discriminatedUnion('t', [
   z.object({ t: z.literal('phone_watch'), device: id, fps: z.number().int().min(1).max(30).optional(), max: z.number().int().min(240).max(2000).optional(), video: z.boolean().optional() }),
   z.object({ t: z.literal('phone_unwatch'), device: id }),
   z.object({ t: z.literal('resync') }),
-  z.object({ t: z.literal('ping') }),
+  // `id` (BLG-1467): its pong says it back, so a ping lost to a dropped link can't shift the ones after it.
+  z.object({ t: z.literal('ping'), id: id.optional() }),
 ]);
 export type ClientFrame = z.input<typeof ClientFrame>;
 
@@ -94,9 +95,15 @@ export type DaemonFrame =
   // How the mirror is doing: streaming (with its route, and whether video is asked for or flowing), or stopped with a reason.
   | { readonly t: 'phone_mirror'; readonly device: string; readonly on: boolean; readonly route?: string; readonly error?: string; readonly video?: 'asking' | 'on'; readonly note?: string }
   | { readonly t: 'clients'; readonly count: number }
-  | { readonly t: 'pong' }
+  | { readonly t: 'pong'; readonly id?: string }
   // `update` (BLG-775): which side to update when a computer and your app speak different versions.
   | { readonly t: 'bye'; readonly reason: string; readonly update?: 'computer' | 'app' };
+
+/**
+ * The `bye` reason when Beluga was stopped on purpose (`beluga stop`, a gated daemon_stop): the
+ * app quits too instead of reconnecting, which started the daemon again (#891).
+ */
+export const STOPPED_REASON = 'Beluga was stopped';
 
 /** A touch as the mirror draws it (src/companion/phone-control.ts PhoneTouch). */
 export interface PhoneTouchData {

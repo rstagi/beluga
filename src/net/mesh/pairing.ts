@@ -69,7 +69,19 @@ export class PairingHost {
   /** Recent wrong proofs per invitation (a burst pauses it rather than throwing it away, so nobody can kill your invite). */
   private readonly failures = new Map<string, number[]>();
 
-  constructor(private readonly opts: PairingHostOptions) {}
+  /** The DHT node invitations listen on (swapped by `renew`, BLG-1594). */
+  private node: DHT;
+
+  constructor(private readonly opts: PairingHostOptions) {
+    this.node = opts.node;
+  }
+
+  /** Listen for these open invitations again on a fresh DHT node (the old one kept a network that's gone). */
+  async renew(node: DHT, records: readonly InvitationRecord[]): Promise<void> {
+    await this.close();
+    this.node = node;
+    await Promise.all(records.map((r) => this.listen(r)));
+  }
 
   async listen(record: InvitationRecord): Promise<void> {
     const DHTClass = (await import('hyperdht')).default;
@@ -79,7 +91,7 @@ export class PairingHost {
     try {
       for (const ticket of tickets) {
         const secrets = await pairingSecrets(ticket);
-        const server = this.opts.node.createServer({}, (stream: NoiseSocket) => this.serve(record.id, ticket.via, secrets.auth, stream));
+        const server = this.node.createServer({}, (stream: NoiseSocket) => this.serve(record.id, ticket.via, secrets.auth, stream));
         servers.push(server);
         await server.listen(DHTClass.keyPair(secrets.seed));
       }

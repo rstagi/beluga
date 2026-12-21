@@ -174,6 +174,45 @@ describe('when the parent is busy', () => {
   });
 });
 
+describe('a result that missed its wake (the parent was never held)', () => {
+  /** The real case: a refresh put back an old copy of the child just as its round ended, so the wake found nothing. */
+  async function missed() {
+    const t = setup();
+    const a = await t.start('a');
+    t.finish(a.channel, a.request);
+    await waitFor(() => t.wakes.length === 1);
+    await t.tools().message({ id: a.id, text: 'round 2' });
+    const before = t.chats.get(a.id)!;
+    t.finish(a.channel, t.asks.at(-1)!.id, 'done', 'Round 2 answer');
+    const saved = t.chats.get(a.id)!;
+    t.chats.set(a.id, before);
+    await settle();
+    expect(t.wakes).toHaveLength(1);
+    // The next refresh lists the record as it was saved.
+    t.chats.set(a.id, saved);
+    return { t, a };
+  }
+
+  it('is delivered once at the next refresh of the projects', async () => {
+    const { t, a } = await missed();
+    t.store.dispatch({ type: 'projects', projects: [] });
+    await waitFor(() => t.wakes.length === 2);
+    expect(t.wakes[1]!.prompt).toContain('Round 2 answer');
+    expect(t.chats.get(a.id)!.thread!.outcome?.delivered).toBe(true);
+    t.store.dispatch({ type: 'projects', projects: [] });
+    await settle();
+    expect(t.wakes).toHaveLength(2);
+  });
+
+  it('is delivered once when a turn of the parent ends', async () => {
+    const { t } = await missed();
+    t.parentWorks('p-turn');
+    t.finish('ws:root', 'p-turn', 'done', 'Answered the person');
+    await waitFor(() => t.wakes.length === 2);
+    expect(t.wakes[1]!.prompt).toContain('Round 2 answer');
+  });
+});
+
 describe('what does not wake', () => {
   it('a person’s turn does not wake', async () => {
     const t = setup();
@@ -184,6 +223,20 @@ describe('what does not wake', () => {
     await settle();
     expect(t.wakes).toHaveLength(1);
     expect(t.chats.get(a.id)!.thread!.outcome).toMatchObject({ summary: 'For the person', delivered: true });
+  });
+
+  it('a person’s turn that ends after a round the parent waits on is reported, once', async () => {
+    const t = setup();
+    const a = await t.start('a');
+    t.finish(a.channel, a.request);
+    await waitFor(() => t.wakes.length === 1);
+    await t.tools().message({ id: a.id, text: 'round 2' });
+    t.finish(a.channel, t.asks.at(-1)!.id, 'done', 'Round 2 answer');
+    t.finish(a.channel, 'a-person-asked', 'done', 'Answer to the person');
+    await waitFor(() => t.wakes.length === 2);
+    await settle();
+    expect(t.wakes).toHaveLength(2);
+    expect(t.wakes[1]!.prompt).toContain('Answer to the person');
   });
 
   it('a stop that the parent asked for does not wake it', async () => {

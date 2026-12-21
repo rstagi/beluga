@@ -46,7 +46,7 @@ const readBytes = (file: string, max = 8 * MAX_BYTES): Uint8Array | undefined =>
 
 const run = (cmd: string, args: readonly string[], input?: string): Promise<string | undefined> =>
   new Promise((resolve) => {
-    const child = execFile(cmd, [...args], { timeout: 5000, maxBuffer: 32 * 1024 * 1024, encoding: 'utf8' }, (err, out) => resolve(err ? undefined : out));
+    const child = execFile(cmd, [...args], { windowsHide: true, timeout: 5000, maxBuffer: 32 * 1024 * 1024, encoding: 'utf8' }, (err, out) => resolve(err ? undefined : out));
     if (input !== undefined) child.stdin?.end(input);
   });
 

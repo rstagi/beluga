@@ -69,8 +69,19 @@ export interface RuntimeRef {
   readonly models: ReadonlyArray<{ readonly value: string; readonly label: string }>;
 }
 
+/**
+ * What beluga_watch compares: keys, ids and states only, never a brief or a message. A chat's state
+ * is the chat's own (any turn or thread working, a card waiting), not one message's run ending.
+ */
+export interface WatchState {
+  readonly tasks: ReadonlyArray<{ readonly key: string; readonly projectId: string; readonly status: string; readonly updatedAt: number }>;
+  readonly chats: ReadonlyArray<{ readonly id: string; readonly projectId: string; readonly startedById?: string; readonly state: 'idle' | 'working' | 'waiting' | 'archived'; readonly lastAt?: number }>;
+}
+
 export interface ChatRead {
   projects(): readonly ProjectRef[];
+  /** Every task (no private ones) and project chat, as beluga_watch compares them. */
+  watch(): WatchState;
   chats(): readonly ChatRef[];
   /** The chat's whole history, oldest first: a position is an index into it, from 1. */
   history(chatId: string): readonly ChatItem[];

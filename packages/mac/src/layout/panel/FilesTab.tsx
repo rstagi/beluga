@@ -32,7 +32,7 @@ import { type TreeRow, ancestorsOf, foundRows, treeRows } from './tree.js';
 import s from './panel.module.css';
 import k from './content-search.module.css';
 import { revealLabel } from '../../lib/os-words.js';
-import { showWorktreeFolder, useRevealFileLabel, useRevealLabel } from '../../lib/remote-open.js';
+import { copyPathThere, showWorktreeFolder, useRevealFileLabel, useRevealLabel } from '../../lib/remote-open.js';
 import { ReaderContent } from '../../views/reader/reader-lazy.js';
 
 /** The reader in its own chunk (views/reader/reader-lazy.tsx): fetched early, drawn at once once it's here (BLG-853), giving up on a stalled fetch instead of waiting (#370). */
@@ -417,7 +417,7 @@ export function FilesTab({ wsId, project = false }: { wsId: string; project?: bo
             <bdi>{onDisk}</bdi>
           </span>
           <IconButton size="small" icon="folder" label={pickedDir ? revealWords : revealFileWords} onClick={showOnDisk} />
-          <IconButton size="small" icon="copy" label="Copy Path" onClick={() => void copyText(onDisk).then(() => client.store.dispatch({ type: 'toast', text: 'Copied the path', level: 'success' }))} />
+          <IconButton size="small" icon="copy" label="Copy Path" onClick={() => void (pickedDir ? copyText(onDisk).then(() => client.store.dispatch({ type: 'toast', text: 'Copied the path', level: 'success' })) : copyPathThere(client, onDisk))} />
         </footer>
       ) : null}
     </div>

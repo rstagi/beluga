@@ -55,6 +55,15 @@ export interface CommandEstimate {
   readonly runs: number;
   readonly lowMs: number;
   readonly highMs: number;
+  /** Of the usual time, what plain `sleep N` steps wait (known exactly, not from runs). */
+  readonly sleepMs?: number;
+  /**
+   * From runs of the same kind of work ("e2e, 1 spec"), not of this command: only a range, as how
+   * busy the computer is changes these times a lot (BLG-1449).
+   */
+  readonly group?: string;
+  /** From the recent times of this many test files, added up (BLG-1481): only a range, like a group. */
+  readonly files?: number;
 }
 
 /** One step with what's worth opening it for. */

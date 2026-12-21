@@ -27,6 +27,18 @@ export interface RelayRoute {
   readonly accept: (stream: NoiseSocket) => void;
 }
 
+/**
+ * A gate on LAN sockets (the factory's tailnet door, BLG-1582): who the socket's address is, asked
+ * before its key is read, and whether the key that opened may come in as that login.
+ */
+export interface LanGate {
+  vet(address: string): Promise<{ readonly ok: true; readonly login: string } | { readonly ok: false; readonly why: string }>;
+  check(remotePublicKey: Buffer, login: string): string | undefined;
+}
+
+/** The login a gated stream came in as (the join's decide reads it). */
+export const gatedLogin = new WeakMap<object, string>();
+
 /** Close codes on the relay socket: nothing at that key, or turned away by the firewall. */
 export const RELAY_CLOSE = { notFound: 4404, refused: 4403 } as const;
 /** How long a socket has to finish its Noise handshake. */
@@ -76,7 +88,10 @@ export class RelayServer {
   private lan?: TcpServer;
   private readonly lanSockets = new Set<Socket>();
 
-  constructor(private readonly log?: (line: string) => void) {}
+  constructor(
+    private readonly log?: (line: string) => void,
+    private readonly gate?: LanGate,
+  ) {}
 
   get listening(): boolean {
     return this.http !== undefined;
@@ -123,12 +138,12 @@ export class RelayServer {
   }
 
   /** Take LAN sockets on every IPv4 interface (`host`: tests bind loopback). The port stays the same when the Mac changes networks. */
-  async listenLan(host = '0.0.0.0'): Promise<number> {
+  async listenLan(host = '0.0.0.0', port = 0): Promise<number> {
     if (this.lan) return this.lanPort!;
     const lan = createTcpServer((socket) => this.serveLan(socket));
     await new Promise<void>((resolve, reject) => {
       lan.once('error', reject);
-      lan.listen(0, host, () => resolve());
+      lan.listen(port, host, () => resolve());
     });
     lan.on('error', (err) => this.log?.(`relay: LAN: ${err.message}`));
     this.lan = lan;
@@ -172,9 +187,10 @@ export class RelayServer {
     const timer = setTimeout(() => socket.destroy(), HANDSHAKE_MS);
     timer.unref();
     let head = Buffer.alloc(0);
-    const onData = (data: Buffer): void => {
-      head = Buffer.concat([head, data]);
-      if (head.length < LAN_KEY_BYTES) return;
+    // Gated: nothing is read until the address checks out (`undefined`: still asking).
+    let login: string | undefined | null = this.gate ? undefined : null;
+    const go = (): void => {
+      if (login === undefined || head.length < LAN_KEY_BYTES) return;
       // The pipe takes the socket's data from here, in the same tick: nothing is lost in between.
       socket.off('data', onData);
       const route = this.routes.get(head.subarray(0, LAN_KEY_BYTES).toString('hex'));
@@ -182,18 +198,50 @@ export class RelayServer {
         clearTimeout(timer);
         return void socket.destroy();
       }
-      this.admit(noiseResponder(socketPipe(socket, head.subarray(LAN_KEY_BYTES)), route.keyPair), route, timer);
+      this.admit(noiseResponder(socketPipe(socket, head.subarray(LAN_KEY_BYTES)), route.keyPair), route, timer, login ?? undefined);
+    };
+    const onData = (data: Buffer): void => {
+      head = Buffer.concat([head, data]);
+      if (head.length > 64 * 1024) return void socket.destroy();
+      go();
     };
     socket.on('data', onData);
+    if (this.gate) {
+      void this.gate.vet(socket.remoteAddress ?? '').then(
+        (who) => {
+          if (!who.ok) {
+            this.log?.(`tailnet door: refused ${socket.remoteAddress ?? '?'}: ${who.why}`);
+            clearTimeout(timer);
+            return void socket.destroy();
+          }
+          login = who.login;
+          go();
+        },
+        () => {
+          clearTimeout(timer);
+          socket.destroy();
+        },
+      );
+    }
   }
 
   /** Once the Noise handshake opens: the firewall says yes, or the phone hears no inside the link. */
-  private admit(stream: NoiseStream & { readonly opened: Promise<boolean> }, route: RelayRoute, timer: NodeJS.Timeout): void {
+  private admit(stream: NoiseStream & { readonly opened: Promise<boolean> }, route: RelayRoute, timer: NodeJS.Timeout, login?: string): void {
     stream.on('error', () => undefined);
     void stream.opened.then((ok) => {
       clearTimeout(timer);
       if (!ok || !stream.remotePublicKey) return stream.destroy();
       const remote = Buffer.from(stream.remotePublicKey);
+      // The tailnet door: this key must come from its own login (BLG-1582).
+      if (this.gate && login !== undefined) {
+        const refused = this.gate.check(remote, login);
+        if (refused) {
+          this.log?.(`tailnet door: refused a link from ${login}: ${refused}`);
+          fromStream(stream as unknown as Duplex, { maxBytes: 1024, open: true }).close(4010, refused.slice(0, 120));
+          return;
+        }
+        gatedLogin.set(stream, login);
+      }
       if (route.firewall?.(remote)) {
         // Noise XX completes on the phone's side before this end knows its key, so say no inside
         // the link (as the host closes a removed phone: 4010) rather than just dropping it.

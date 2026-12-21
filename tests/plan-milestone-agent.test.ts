@@ -158,7 +158,7 @@ describe('one Claude per milestone (BLG-7)', () => {
     expect(t.made).toHaveLength(2);
   });
 
-  it('its turn ending with tasks left: it’s sent on once; stopping again with the same tasks left, it’s yours', async () => {
+  it('its turn ending with tasks left: it’s sent on; the task it takes up goes In Progress, and its stop is the watchdog’s', async () => {
     const t = await running();
     const w = `ws:${t.agent('safe')!.worktree}`;
     const run = t.tools('safe');
@@ -171,13 +171,16 @@ describe('one Claude per milestone (BLG-7)', () => {
     expect(sent).toHaveLength(2);
     expect(sent[1]!.prompt).toContain('Go on with the next one');
     expect(sent[1]!.prompt).toContain(`1. ${t.issue('Idempotent webhooks').key}`);
-    // Its run for that comes and goes without beginning it.
+    // Its run for that comes and goes: the task it took up showed In Progress (BLG-1511), so its stop is the watchdog's.
     t.run(w, 'started', 'm-2');
     await tick(10);
+    expect(t.board.need(t.issue('Idempotent webhooks').id).status).toBe('in_progress');
     t.run(w, 'done', 'm-2');
     await tick(10);
-    expect(t.toAgent('safe')).toHaveLength(2);
-    expect(t.plans.need(t.plan.id).activity.filter((a) => a.kind === 'problem').map((a) => a.text)).toEqual([expect.stringContaining('the agent doing “Safe payments” stopped again')]);
+    const key = t.issue('Idempotent webhooks').key;
+    expect(t.plans.need(t.plan.id).activity.map((a) => a.text)).toContain(`${key} picked up by the agent doing “Safe payments”`);
+    expect(t.toAgent('safe')).toHaveLength(3);
+    expect(t.toAgent('safe')[2]!.prompt).toContain(`You stopped before handing off ${key}`);
   });
 
   it('stopped on your usage limit: not sent on until it resets, never called stuck, then sent on afresh', async () => {
@@ -393,5 +396,57 @@ describe('Pass Anyway is instant (BLG-16)', () => {
     for (let n = 0; n < 100 && !t.plans.need(t.plan.id).runs.admin?.passedAt; n++) await tick(5);
     expect(g.merged).toHaveLength(2);
     expect(t.plans.need(t.plan.id).runs.admin?.passedAt).toBeDefined();
+  });
+});
+
+/** BLG-1511: the task, its milestone and plan_get follow what the milestone's Claude really does. */
+describe('the board follows a milestone’s Claude (BLG-1511)', () => {
+  async function onSecond() {
+    const t = await running();
+    const w = `ws:${t.agent('safe')!.worktree}`;
+    const run = t.tools('safe');
+    t.run(w, 'started', 'm-1');
+    run.tools!.editBrief(t.issue('Auth on payment routes').key, 'acceptance', '- [x] 401 without session');
+    run.tools!.update(t.issue('Auth on payment routes').key, { status: 'in_review' });
+    // Still in its turn, it goes on to the next task without moving it.
+    t.work.pilot.tick();
+    await tick(10);
+    return { t, w, run };
+  }
+
+  it('the task it goes on to becomes In Progress on the board, and plan_get says so', async () => {
+    const { t } = await onSecond();
+    const retries = t.issue('Idempotent webhooks');
+    expect(retries.status).toBe('in_progress');
+    expect(t.view().milestones[0]!.tasks.find((x) => x.task.id === 'retries')!.state).toBe('running');
+    expect(t.work.forRun('ws:main', 'p-me')!.tools!.get()).toMatch(/Idempotent webhooks \(agent working · BOB-\d/);
+  });
+
+  it('while it asks, the task and its milestone wait for your answer, with the question in plan_get and plan_start_task', async () => {
+    const { t, w } = await onSecond();
+    t.store.dispatch({ type: 'question_add', question: { qid: 'q-1', requestId: 'm-1', owner: 'p-me', channel: w, question: { kind: 'question', questions: [{ question: 'Keep the KafkaJS retry settings?', header: 'Retries', options: [], multiSelect: false }] }, picked: {} } } as never);
+    const m = t.view().milestones[0]!;
+    expect(m.tasks.find((x) => x.task.id === 'retries')).toMatchObject({ state: 'asking', question: 'Keep the KafkaJS retry settings?' });
+    expect(m.agentNow?.kind).toBe('waiting');
+    expect(t.view().next.kind).toBe('answer');
+    const head = t.work.forRun('ws:main', 'p-me')!.tools!;
+    expect(head.get()).toContain('waiting for an answer: “Keep the KafkaJS retry settings?”');
+    expect(head.get()).toMatch(/Safe payments \[id safe\] — in progress · its agent waits for the user's answer on BOB-\d/);
+    expect(await head.start('retries')).toMatch(/already started \(waiting for an answer: “Keep the KafkaJS retry settings\?”\)/);
+  });
+
+  it('a task it moved on from without handing it off goes to In Review, so the next one never looks blocked', async () => {
+    const t = await running();
+    const w = `ws:${t.agent('safe')!.worktree}`;
+    const run = t.tools('safe');
+    t.run(w, 'started', 'm-1');
+    // It starts the next task with the first still In Progress.
+    await tick(5);
+    run.tools!.update(t.issue('Idempotent webhooks').key, { status: 'in_progress' });
+    t.work.pilot.tick();
+    await tick(10);
+    expect(t.issue('Auth on payment routes').status).toBe('in_review');
+    expect(t.issue('Idempotent webhooks').status).toBe('in_progress');
+    expect(t.plans.need(t.plan.id).activity.map((a) => a.text)).toContain(`${t.issue('Auth on payment routes').key} moved to In Review: the agent doing “Safe payments” went on to ${t.issue('Idempotent webhooks').key}`);
   });
 });

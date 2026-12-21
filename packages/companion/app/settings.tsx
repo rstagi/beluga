@@ -166,7 +166,7 @@ export default function Settings() {
               Icon={Bell}
               tone="butter"
               label="Notifications"
-              sub={perm === 'denied' ? 'Off in Android settings: tap to turn them on' : undefined}
+              sub={perm === 'denied' ? `Off in ${Platform.OS === 'ios' ? 'iPhone' : 'Android'} settings: tap to turn them on` : undefined}
               right={toggle(all && perm !== 'denied', () => {})}
               // Off in Android: the switch takes you there (lib/notifications.ts), whatever the app's own choice.
               onPress={() => (perm === 'denied' ? void permission(true).then(setPerm) : save({ needsYou: !all, done: !all, mentions: !all }))}

@@ -38,6 +38,25 @@ describe('what the sidebar lists', () => {
     expect(snapshotOf(s).projects.flatMap((p) => p.workspaces.map((w) => w.id))).toEqual(['lead']);
   });
 
+  it('a row on another computer carries what it waits on, its git dot and its project’s origin (BLG-1434)', () => {
+    const list: Project[] = [
+      { id: 'chats', name: 'Chats', root: '', base: '', workspaces: [lead] },
+      { id: 'api', name: 'api', root: '/p', base: 'origin/main', origin: 'git@github.com:me/api.git', workspaces: [ws({ id: 'dirty', name: 'dirty', status: { ahead: 2 } as never })] },
+    ];
+    const s = apply(state(true, list), asks('ws:lead'));
+    const snap = snapshotOf(s, 10);
+    expect(snap.projects[1]!.origin).toBe('git@github.com:me/api.git');
+    expect(snap.projects[0]!.workspaces[0]!.signal).toMatchObject({ level: 'needs', need: 'question' });
+    expect(snap.projects[1]!.workspaces[0]).toMatchObject({ git: { tone: 'info', label: 'Ready to merge · 2 commits' } });
+    expect(snap.projects[1]!.workspaces[0]!.signal).toBeUndefined();
+  });
+
+  it('another computer lists only the plans that run there, not one that moved away (BLG-1447)', () => {
+    const plan = (id: string, over: object = {}) => ({ id, projectId: 'api', home: `ws:${id}`, status: 'active', runs: {}, activity: [], createdAt: 1, updatedAt: 1, paused: false, ...over });
+    const s = apply(state(), { type: 'plans_init', state: { plans: [plan('pl_here'), plan('pl_gone', { movedTo: { name: 'Gaming PC', at: 2 } })] } } as never);
+    expect(snapshotOf(s).plans.map((p) => p.id)).toEqual(['pl_here']);
+  });
+
   it('a thread kept on its own, or one with Agent threads off, has its row', () => {
     const kept = state(true, projects({ thread: thread('lead', { parentGone: true }) }));
     expect(names(kept)).toEqual(['kid', 'lead']);
@@ -45,11 +64,13 @@ describe('what the sidebar lists', () => {
     expect(names(state(false))).toEqual(['grand', 'kid', 'lead']);
   });
 
-  it('putting the chat off till later takes its threads along, until one of them asks', () => {
+  it('putting the chat off till later takes its threads along, also when one of them asks (BLG-74)', () => {
     const later: Action = { type: 'triage_set', channel: 'ws:lead', record: { snoozed: { at: 1, until: Date.now() + 3_600_000, seen: [] } } as ChatTriage };
     const s = apply(state(), later);
     expect(categoriesOf(s).snoozed.map((e) => e.name)).toEqual(['lead']);
-    expect(categoriesOf(apply(s, asks('ws:grand'))).active.map((e) => e.name)).toEqual(['lead']);
+    const asked = categoriesOf(apply(s, asks('ws:grand')));
+    expect(asked.snoozed.map((e) => e.name)).toEqual(['lead']);
+    expect(asked.active.map((e) => e.name)).toEqual([]);
   });
 });
 

@@ -54,7 +54,7 @@ export async function chooseCopy(link: ComputersLink, choice: 'make-mine' | 'sta
   try {
     if (choice === 'make-mine') {
       const done = await link.makeMine();
-      const where = done.network && done.network !== 'here' ? ` Your friends network stays on ${done.network.name}; this computer shows it through there.` : ' It is you on the network now.';
+      const where = done.next ? ` It reaches ${done.next.name} first, and your friends and chats come here too.` : ' Your friends and chats are here too.';
       io.out(`This computer is one of your devices now, with its own key and address.${where} \`beluga computers\` lists the others.\n`);
     } else {
       const done = await link.startFresh();

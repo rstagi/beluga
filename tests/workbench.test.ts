@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -300,7 +300,7 @@ describe('setup and run scripts', () => {
     await waitFor(() => projectOf(kay.workspaces).scripts?.setup?.source === 'yours', 4000);
     kay.bench.shareScripts(id);
     await waitFor(() => projectOf(kay.workspaces).scripts?.setup?.command === 'npm ci', 4000);
-    expect(JSON.parse(execFileSync('cat', [path.join(dir, 'beluga.json')]).toString())).toEqual({ scripts: { setup: 'npm ci', run: 'npm run dev' } });
+    expect(JSON.parse(readFileSync(path.join(dir, 'beluga.json'), 'utf8'))).toEqual({ scripts: { setup: 'npm ci', run: 'npm run dev' } });
   });
 });
 

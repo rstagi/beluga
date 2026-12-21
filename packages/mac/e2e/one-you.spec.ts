@@ -14,6 +14,13 @@ test.use({ demoScene: 'one-you' });
 
 const SHOTS = path.join(import.meta.dirname, '../../../.beluga/scratch/one-you');
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Sidebar' });
+
+/** The worktree the MacBook Air asked for, in bob-api: unfolded when the project is folded. */
+async function askedRow(page: Page) {
+  const row = sidebar(page).getByText('fix-login-redirect').first();
+  if (!(await row.isVisible())) await sidebar(page).getByRole('button', { name: 'bob-api' }).first().click({ position: { x: 60, y: 10 } });
+  return row;
+}
 const settings = (page: Page) => page.getByRole('dialog', { name: 'Settings' });
 const composer = (page: Page) => page.locator('main textarea:not(.xterm-helper-textarea)');
 
@@ -65,15 +72,14 @@ test('Your Computers lists your MacBook Air as a peer beside your computers', as
   await expect(pane.getByText('Run New Work On', { exact: true })).toBeVisible();
 });
 
-test('work your MacBook Air asked for is under For Your Other Devices, watch-only until Take Over Here', async ({ page }) => {
+test('work your MacBook Air asked for is in its project with a laptop mark, watch-only until Take Over Here', async ({ page }) => {
   test.setTimeout(90_000);
   await page.goto('/');
   await settleCopy(page);
-  const section = sidebar(page).getByRole('region', { name: 'For Your Other Devices' }).or(sidebar(page).locator('section', { hasText: 'For Your Other Devices' })).first();
-  await expect(section).toBeVisible({ timeout: 30_000 });
-  await expect(section.locator('[data-second*="For MacBook Air"]')).toHaveCount(1);
+  const row = await askedRow(page);
+  await expect(sidebar(page).getByLabel('For MacBook Air')).toBeVisible({ timeout: 30_000 });
   await both(page, 'for-other-devices');
-  await section.getByText('fix-login-redirect').first().click();
+  await row.click();
   const strip = page.getByRole('status', { name: 'Work for MacBook Air' });
   await expect(strip).toContainText('MacBook Air asked for this');
   await expect(composer(page)).toHaveCount(0);
@@ -101,4 +107,27 @@ test('a message for the build-box, offline now, waits above its box, and Cancel 
   await both(page, 'waiting-for-offline');
   await waiting.getByRole('button', { name: 'Cancel' }).click();
   await expect(waiting).toHaveCount(0);
+});
+
+test('Runs on in a started worktree lists the sleeping build-box; Send wakes it, and keeps the message when it does not answer (BLG-1431)', async ({ page }) => {
+  test.setTimeout(90_000);
+  writeFileSync(path.join(process.env.BELUGA_HOME!, 'demo-offline'), '');
+  await page.goto('/');
+  await settleCopy(page);
+  if (!(await sidebar(page).getByRole('button', { name: 'add-auth', exact: true }).isVisible())) await sidebar(page).getByRole('button', { name: 'bob-api' }).first().click({ position: { x: 60, y: 10 } });
+  await sidebar(page).getByRole('button', { name: 'add-auth', exact: true }).click();
+  await page.getByRole('button', { name: /^Runs on / }).first().click();
+  const menu = page.getByRole('menu', { name: 'Runs on' });
+  const box = menu.getByRole('menuitem', { name: 'build-box: Asleep · woken when you send' });
+  await expect(box).toBeVisible({ timeout: 20_000 });
+  await both(page, 'switch-asleep-listed');
+  await box.click();
+  await composer(page).last().fill('Carry on there.');
+  await composer(page).last().press('Enter');
+  await expect(page.getByRole('button', { name: /^Moving to build-box/ })).toBeVisible();
+  await both(page, 'switch-waking');
+  const stays = page.getByRole('button', { name: /^Stays on .*build-box/ });
+  await expect(stays).toBeVisible({ timeout: 45_000 });
+  await expect(composer(page).last()).toHaveValue('Carry on there.');
+  await both(page, 'switch-no-answer');
 });

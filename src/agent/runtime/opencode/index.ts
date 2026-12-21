@@ -18,9 +18,10 @@ export const OPENCODE_CAPABILITIES: RuntimeCapabilities = {
   canInterrupt: true,
   // Its own plan agent: looks, edits nothing, then the plan comes to you.
   hasPlanMode: true,
-  // Its task tool's sub-agents, each a row (no background agents: a run ends when it answers).
+  // Its task tool's sub-agents, each a row. The run stays open while background work its tools started
+  // (a script's job, a sub-agent) has not reported back, so OpenCode isn't stopped under it (BF-2).
   hasSubagents: true,
-  hasBackgroundAgents: false,
+  hasBackgroundAgents: true,
   // Tokens and cost per turn; no plan windows (it runs on your providers' keys or its free models).
   hasUsage: true,
   canResume: true,

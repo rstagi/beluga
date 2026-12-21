@@ -25,7 +25,7 @@ test('the sidebar search’s last row asks about the query, and the answer cites
   await ask.click();
 
   // A new chat of Your Mac, open now, titled by the question.
-  const tab = page.getByRole('tablist', { name: 'Your Mac’s chats' }).getByRole('tab', { selected: true });
+  const tab = page.getByRole('tablist', { name: /^Your (Mac|Windows|Linux)’s chats$/ }).getByRole('tab', { selected: true });
   await expect(tab).toContainText('how did we fix');
   const answer = page.locator('main [data-md]').filter({ hasText: 'about it' }).last();
   await expect(answer).toBeVisible({ timeout: 30_000 });
@@ -65,12 +65,12 @@ test('the Sources tab lists the cited chats in order, with excerpt, project, dat
 
 const overlay = (page: Page) => page.getByRole('dialog', { name: 'Find or do anything' });
 const findBox = (page: Page) => overlay(page).getByPlaceholder('Find a chat, or go to, do or start anything…');
-const askTab = (page: Page) => page.getByRole('tablist', { name: 'Your Mac’s chats' }).getByRole('tab', { selected: true });
+const askTab = (page: Page) => page.getByRole('tablist', { name: /^Your (Mac|Windows|Linux)’s chats$/ }).getByRole('tab', { selected: true });
 
 async function find(page: Page, words: string): Promise<void> {
   await page.goto('/');
   await sidebar(page).getByRole('button', { name: 'bob-api' }).first().waitFor();
-  await page.keyboard.press('Meta+K');
+  await page.keyboard.press('ControlOrMeta+K');
   await findBox(page).fill(words);
 }
 
@@ -93,7 +93,7 @@ test('⌘K: nothing found, the Ask button and Enter start an Ask chat (BLG-71)',
   await expect(askTab(page)).toContainText('zzqxv nobody');
   await expect(page.locator('main [data-md]').filter({ hasText: 'I found nothing' }).last()).toBeVisible({ timeout: 30_000 });
 
-  await page.keyboard.press('Meta+K');
+  await page.keyboard.press('ControlOrMeta+K');
   await findBox(page).fill('qqzzxwv');
   await expect(overlay(page).getByText('No chat says “qqzzxwv”')).toBeVisible();
   await findBox(page).press('Enter');

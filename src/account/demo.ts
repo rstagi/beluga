@@ -64,6 +64,11 @@ export class DemoAccounts implements AccountService {
     return this.status();
   }
 
+  /** The demo has no devices to join: it starts as Start a New Account does. */
+  startToJoin(): Promise<AccountStatus> {
+    return this.startNew();
+  }
+
   async startNew(): Promise<AccountStatus> {
     if (this.active) throw new Error('An account is signed in here. Sign out first.');
     const peerId = `nEwDemoPeerId${String(this.accounts.length).padStart(19, '0')}`;

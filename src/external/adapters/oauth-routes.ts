@@ -9,7 +9,7 @@ import { AuthCodes, type AuthCodeRecord, type PairingCodes, pkceMatches, validCh
 import type { GrantStore } from '../ports/grant-store.js';
 import { type ClientMetadata, clientIdUrl } from './client-metadata.js';
 import { MCP_PATH, readBody, RESOURCE_METADATA_PATH, type RequestContext, TOKEN_PATH } from './http.js';
-import { sendSignInError, sendSignInPage } from './signin-page.js';
+import { howToPair, sendSignInError, sendSignInPage } from './signin-page.js';
 
 /** What a client reads when its token is for an address this Beluga no longer has. */
 export const OTHER_ADDRESS = "This token is for another address of this Beluga. A public address changes when its tunnel restarts. Sign in again at this address.";
@@ -119,7 +119,7 @@ export function oauthRoutes(deps: OAuthDeps): (req: IncomingMessage, res: Server
     if (!spec) {
       limiter.failed(ctx.visitor);
       if (ctx.remote && limiter.locked() && lockoutNotices.take('lockout', 1)) deps.notifyLockout?.();
-      return showPage(res, id, held, 'That code is wrong, used or expired. Make a new one in Beluga.');
+      return showPage(res, id, held, `That code is wrong, used or expired. Make a new one: ${howToPair(routeOfPending(held).route)}.`);
     }
     const { route: arrived, host } = routeOfPending(held);
     const route = spec.remote ? 'remote' : arrived;

@@ -1,5 +1,6 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import type { NeedsYou, OutputView, Topic } from './link/protocol';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import type { HomeView, NeedsYou, OutputView, Topic } from './link/protocol';
+import { type RunningThere, runningOn, type WaitingHere, waitingAll } from './link/homes';
 import { kv } from './kv';
 import type { ComputerLinkState } from './link/computers';
 import { type ShownNeed, mergeNeeds } from './link/needs';
@@ -66,19 +67,40 @@ export function useComputer(id: string | undefined): ComputerLinkState | undefin
  * goes back to it.
  */
 export function useAllNeeds(mac: readonly NeedsYou[] | undefined): ShownNeed[] {
-  const computers = useComputers();
-  const ids = computers.map((c) => c.computer.id).join(',');
-  useEffect(() => {
-    const offs = ids ? ids.split(',').map((id) => store.watchOn(id, 'home')) : [];
-    return () => offs.forEach((off) => off());
-  }, [ids]);
+  useWatchHomes();
   const theirs = useSyncExternalStore(
     (fn) => store.subscribe('computer-needs', fn),
     () => store.computerNeeds(),
   );
-  // Each thing once: the Mac's copy while its link is open, else your Always On's, where an answer is taken now (BLG-857).
+  // Each thing once: the Mac's copy while its link is open, else another computer's of yours, where an answer is taken now (BLG-857).
   const macOpen = useLink().phase === 'open';
   return useVisibleNeeds(theirs.length ? mergeNeeds(mac, theirs, macOpen) : mac);
+}
+
+/** Each of your computers' home followed on its own link while the screen is shown. */
+function useWatchHomes(): void {
+  const ids = useComputers()
+    .map((c) => c.computer.id)
+    .join(',');
+  useEffect(() => {
+    const offs = ids ? ids.split(',').map((id) => store.watchOn(id, 'home')) : [];
+    return () => offs.forEach((off) => off());
+  }, [ids]);
+}
+
+/**
+ * Home's Running and Waiting to send on every computer of yours (BLG-1432), as useAllNeeds: what
+ * runs on each (a tap opens it there), and your Mac's waiting messages with each computer's own.
+ */
+export function useAllHomes(macWaiting: HomeView['waiting']): { readonly running: readonly RunningThere[]; readonly waiting: readonly WaitingHere[] } {
+  useWatchHomes();
+  const homes = useSyncExternalStore(
+    (fn) => store.subscribe('computer-homes', fn),
+    () => store.computerHomes(),
+  );
+  const running = useMemo(() => runningOn(homes), [homes]);
+  const waiting = useMemo(() => waitingAll(macWaiting, homes), [macWaiting, homes]);
+  return { running, waiting };
 }
 
 /** Needs-you items minus the ones you've just answered (until the Mac drops them). */

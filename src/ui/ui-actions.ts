@@ -24,7 +24,7 @@ export interface UiActionContext {
 
 /** Do what a clicked button, row or card means. */
 export function runUiActionWith(c: UiActionContext, action: UiAction): void {
-  const { client, patchUi, uiRef, toggle, typeInto, runMenu } = c;
+  const { client, patchUi, uiRef, toggle, typeInto } = c;
   const { api, store } = client;
   if (runCollabUiAction(c.menuCtx(), action)) return;
   switch (action.type) {
@@ -48,14 +48,6 @@ export function runUiActionWith(c: UiActionContext, action: UiAction): void {
     case 'model_menu':
       patchUi({ menu: { menu: { kind: 'model', ...(action.channel === 'room' ? {} : { channel: action.channel }) }, selected: 0 } });
       return;
-    case 'templates_menu':
-      patchUi({ menu: { menu: { kind: 'templates', manage: true }, selected: 0 } });
-      return;
-    case 'template': {
-      const t = store.getState().templates.find((x) => x.id === action.id);
-      if (t) runMenu({ kind: 'templates' }, store.getState().templates.indexOf(t));
-      return;
-    }
     case 'trust':
       void api.people.setTrust(action.peerId, action.level);
       return;
@@ -162,6 +154,10 @@ export function runUiActionWith(c: UiActionContext, action: UiAction): void {
         case 'fork':
           void w.open(ws.id);
           typeInto(`/fork ${ws.name}-2`);
+          return;
+        case 'move_project':
+          void w.open(ws.id);
+          typeInto('/move-to-project');
           return;
         case 'finder':
           void w.openInFinder(ws.id);

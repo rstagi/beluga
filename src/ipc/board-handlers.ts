@@ -2,6 +2,7 @@ import { isSecretPath } from '../core/shares.js';
 import { needBoard } from '../core/board/registry.js';
 import { syncOf } from '../core/board/sync/sync.js';
 import { asksPrivate } from '../core/board/model.js';
+import { PLAN_LABEL_ONLY, hasPlanLabel } from '../core/board/labels.js';
 import { canAssign } from '../core/team/model.js';
 import type { Session } from '../core/session.js';
 import type { Args, Method } from './api.js';
@@ -20,6 +21,7 @@ type BoardHandlers = { readonly [M in BoardMethod]: (s: Session, ...args: Args<M
 export const BOARD_HANDLERS = {
   'board.create': (s, input) => {
     const work = needBoard(s);
+    if (hasPlanLabel(input.labels ?? [])) throw new Error(PLAN_LABEL_ONLY);
     onTeam(s, input.projectId, input.assignee);
     const { goal, describe, title, private: only, start, ...given } = input;
     // Words asking for it to stay yours make it private, unless the sheet said otherwise (BLG-501).
@@ -33,6 +35,8 @@ export const BOARD_HANDLERS = {
   'board.update': (s, ref, patch) => {
     const work = needBoard(s);
     const issue = work.board.get(ref);
+    // In Plan is Beluga's: a change that would put it on or take it off is refused, not quietly dropped.
+    if (issue && patch.labels && hasPlanLabel(patch.labels) !== hasPlanLabel(issue.labels)) throw new Error(PLAN_LABEL_ONLY);
     // Keeping who it's already for is fine (a task given before BLG-299); a new someone must be on the team.
     if (issue && patch.assignee && patch.assignee.id !== issue.assignee?.id) onTeam(s, issue.projectId, patch.assignee);
     return work.board.update(ref, patch, work.me());
@@ -101,6 +105,7 @@ export const BOARD_HANDLERS = {
   'board.createLabel': (s, projectId, label) => needBoard(s).board.createLabel(projectId, label),
   'board.removeLabel': (s, projectId, name) => needBoard(s).board.removeLabel(projectId, name),
   'board.setPipeline': (s, boardId, stages) => needBoard(s).board.setPipeline(boardId, stages),
+  'board.setFinish': (s, projectId, finish) => needBoard(s).board.setFinish(projectId, finish),
   'board.setContext': (s, projectId, text) => {
     const work = needBoard(s);
     work.board.setContext(projectId, text, work.me().name);

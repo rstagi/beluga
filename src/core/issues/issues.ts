@@ -4,7 +4,7 @@ import type { Store } from '../store.js';
 import type { GitHubRepo } from '../../workspaces/github.js';
 import type { Workspace } from '../../workspaces/types.js';
 import type { IssueSource } from './gh.js';
-import { type GhIssueFull, type GhPull, type IssuesList, type IssuesQuery, type PullsList, boardLabels, repoSlug, taskForIssue } from './model.js';
+import { type GhIssueFull, type GhPull, type IssuesList, type IssuesQuery, type PullsList, boardLabels, readyFirst, repoSlug, taskForIssue } from './model.js';
 import { teammateOn } from '../team/model.js';
 import { fixAfterInvestigationPrompt, fixPrompt, investigatePrompt, issueAsRequest, issueBrief } from './prompts.js';
 
@@ -99,7 +99,7 @@ export class GitHubIssues {
     return list;
   }
 
-  /** A project's open pull requests (anyone's), newest activity first; `force` asks GitHub again. */
+  /** A project's open pull requests (anyone's): ready ones before drafts, newest activity first in each; `force` asks GitHub again. */
   async pulls(projectId: string, force = false): Promise<PullsList> {
     const kept = this.pullLists.get(projectId);
     if (kept && !force && this.now() - kept.at < LIST_TTL_MS) return kept.list;
@@ -110,7 +110,7 @@ export class GitHubIssues {
     let list: PullsList;
     try {
       const { pulls, total } = await this.deps.source.pulls(repo);
-      list = { kind: 'github', repo, pulls, total, fetchedAt: this.now() };
+      list = { kind: 'github', repo, pulls: readyFirst(pulls), total, fetchedAt: this.now() };
     } catch (err) {
       if (!(await this.deps.ghReady(repo.host).catch(() => false))) return { kind: 'no_gh', repo };
       return { kind: 'error', repo, message: ghWords(err, repo) };

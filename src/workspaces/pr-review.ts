@@ -2,6 +2,7 @@ import type { PrComment, PrConversation, PrReview, PrThread } from '../core/work
 import { runGh } from './pr.js';
 import { azureRepoOf } from './azure.js';
 import { azurePostOnPr, azurePrConversation } from './azure-review.js';
+import { promptText } from './prompts.js';
 
 /**
  * A pull request's conversation through the GitHub CLI: its comments, its reviews and its threads
@@ -130,36 +131,18 @@ export async function postOnPr(dir: string, number: number, post: PrPost): Promi
  * conversation itself, for a host gh can't read (Azure DevOps): it goes in the prompt instead.
  */
 export function addressCommentsPrompt(pr: { readonly number: number; readonly url: string }, thread?: PrThread, said?: PrConversation, host = 'GitHub'): string {
-  if (said && !thread) {
-    const where = (t: PrThread): string => `${t.path}${t.line ? `:${t.startLine ? `${t.startLine}-` : ''}${t.line}` : ''}`;
-    const open = said.threads.filter((t) => !t.resolved);
+  const at = (t: PrThread): string => `${t.path}${t.line ? `:${t.startLine ? `${t.startLine}-` : ''}${t.line}` : ''}`;
+  const base = { number: String(pr.number), url: pr.url, host };
+  if (thread) return promptText('address-comment', { ...base, where: at(thread), comments: thread.comments.map((c) => `@${c.author}: ${c.body.trim()}`).join('\n\n') });
+  if (said) {
     const parts = [
       ...said.comments.map((c) => `- @${c.author}: ${c.body.trim()}`),
-      ...open.map((t) => `- On ${where(t)}:\n${t.comments.map((c) => `  @${c.author}: ${c.body.trim()}`).join('\n')}`),
+      ...said.threads.filter((t) => !t.resolved).map((t) => `- On ${at(t)}:\n${t.comments.map((c) => `  @${c.author}: ${c.body.trim()}`).join('\n')}`),
     ];
-    return [
-      `Pull request #${pr.number} (${pr.url}) has review comments:`,
-      '',
-      parts.length ? parts.join('\n\n') : '(none open right now)',
-      '',
-      `Address each one that is still open: change the code where they are right, or say why not. Run the tests that cover what changed and commit. Don’t push or reply on ${host}.`,
-      'Then list each comment and what you did about it, showing the lines you changed in ```beluga-code blocks.',
-    ].join('\n');
+    return promptText('address-comments', { ...base, comments: `Here they are:\n\n${parts.length ? parts.join('\n\n') : '(none open right now)'}` });
   }
-  if (thread) {
-    const where = `${thread.path}${thread.line ? `:${thread.startLine ? `${thread.startLine}-` : ''}${thread.line}` : ''}`;
-    const said = thread.comments.map((c) => `@${c.author}: ${c.body.trim()}`).join('\n\n');
-    return [
-      `A reviewer commented on ${where} in pull request #${pr.number} (${pr.url}):`,
-      '',
-      said,
-      '',
-      `Read the code there and address it: change the code if they are right, or explain why not. Run the tests that cover it and commit. Don’t push or reply on ${host}; say in a few lines what you did, and show the lines you changed in a \`\`\`beluga-code block.`,
-    ].join('\n');
-  }
-  return [
-    `Pull request #${pr.number} (${pr.url}) has review comments. Read them all with \`gh pr view ${pr.number} --comments\` and the open threads on lines with \`gh api repos/{owner}/{repo}/pulls/${pr.number}/comments\`.`,
-    'Address each one that is still open: change the code where they are right, or say why not. Run the tests that cover what changed and commit. Don’t push or reply on GitHub.',
-    'Then list each comment and what you did about it, showing the lines you changed in ```beluga-code blocks.',
-  ].join('\n');
+  return promptText('address-comments', {
+    ...base,
+    comments: `Read them all with \`gh pr view ${pr.number} --comments\` and the open threads on lines with \`gh api repos/{owner}/{repo}/pulls/${pr.number}/comments\`.`,
+  });
 }

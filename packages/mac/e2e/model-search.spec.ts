@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './fixtures.js';
+import { newWorktreeNoChat } from './helpers.js';
 
 /**
  * A long list of models (BLG-945, GitHub #504): the demo's OpenCode has DeepSeek, Kimi and
@@ -15,7 +16,7 @@ test('OpenCode’s many models: under their providers, a page at a time, and sea
   await page.goto('/');
   await expect(sidebar(page)).toBeVisible();
   await sidebar(page).getByRole('button', { name: 'bob-api' }).first().hover();
-  await sidebar(page).getByRole('button', { name: 'New worktree in bob-api', exact: true }).click();
+  await newWorktreeNoChat(page, 'bob-api');
   await chip(page).click();
   await page.getByRole('tab', { name: 'OpenCode' }).click();
 

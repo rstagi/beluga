@@ -71,7 +71,7 @@ interface TaskMessage {
   readonly task_type?: string;
   readonly status?: string;
   readonly patch?: { status?: string };
-  readonly tasks?: ReadonlyArray<{ task_id: string; task_type: string; ambient?: boolean; parent_task_id?: string }>;
+  readonly tasks?: ReadonlyArray<{ task_id: string; task_type: string; description?: string; ambient?: boolean; parent_task_id?: string }>;
 }
 
 /**
@@ -85,14 +85,15 @@ interface TaskMessage {
  */
 export class BackgroundAgents {
   private live = new Set<string>();
-  private shellIds = new Set<string>();
+  /** The main conversation's shells and watches still running → what each is for. */
+  private shellIds = new Map<string, string>();
 
   observe(msg: TaskMessage): void {
     if (msg.type !== 'system') return;
     if (msg.subtype === 'background_tasks_changed' && msg.tasks) {
       const active = msg.tasks.filter((t) => !t.ambient);
       this.live = new Set(active.filter((t) => AGENT_TASKS.has(t.task_type) || t.parent_task_id).map((t) => t.task_id));
-      this.shellIds = new Set(active.filter((t) => !AGENT_TASKS.has(t.task_type) && !t.parent_task_id).map((t) => t.task_id));
+      this.shellIds = new Map(active.filter((t) => !AGENT_TASKS.has(t.task_type) && !t.parent_task_id).map((t) => [t.task_id, t.description || 'a background command']));
       return;
     }
     const id = msg.task_id;
@@ -113,6 +114,11 @@ export class BackgroundAgents {
   /** Agents (or what they started) are working: worth the long wait. */
   get agents(): boolean {
     return this.live.size > 0;
+  }
+
+  /** What the main conversation's shells still running are for (B2-161: said when the run ends without them). */
+  get shells(): string[] {
+    return [...this.shellIds.values()];
   }
 }
 

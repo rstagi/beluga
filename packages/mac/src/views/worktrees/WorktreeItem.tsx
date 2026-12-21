@@ -1,3 +1,4 @@
+import { aheadWord, unsavedWord } from '@beluga/shared/copy-choice.js';
 import type { KeyboardEvent, MouseEvent } from 'react';
 import type { ArchivePreview } from '@beluga/workspaces/archive.js';
 import { formatBytes } from '@beluga/shared/format.js';
@@ -68,16 +69,16 @@ function Left({ row }: { row: WorktreeRow }) {
   return (
     <span className={s.work}>
       {left.files ? (
-        <Tip label={plural(left.files, 'uncommitted file')}>
-          <span className={s.count} aria-label={plural(left.files, 'uncommitted file')}>
+        <Tip label={plural(left.files, unsavedWord(row.ws.plasticTask))}>
+          <span className={s.count} aria-label={plural(left.files, unsavedWord(row.ws.plasticTask))}>
             <Icon name="pencil" size={11} />
             {left.files}
           </span>
         </Tip>
       ) : null}
       {left.commits ? (
-        <Tip label={`${plural(left.commits, 'commit')} not in main`}>
-          <span className={s.count} aria-label={`${plural(left.commits, 'commit')} not in main`}>
+        <Tip label={row.work.done ? plural(left.commits, aheadWord(row.ws.plasticTask)) : row.ws.plasticTask ? `${plural(left.commits, 'changeset')} not in ${row.ws.base ?? 'its branch'}` : `${plural(left.commits, 'commit')} not in main`}>
+          <span className={s.count} aria-label={row.ws.plasticTask ? `${plural(left.commits, 'changeset')} not in ${row.ws.base ?? 'its branch'}` : `${plural(left.commits, 'commit')} not in main`}>
             <Icon name="commit" size={12} />
             {left.commits}
           </span>

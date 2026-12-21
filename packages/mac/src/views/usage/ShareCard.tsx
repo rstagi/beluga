@@ -74,6 +74,7 @@ export function Share({ rows, m, by, why }: { rows: readonly GroupRow[]; m: Metr
             </span>
             <span className={s.rankValue}>
               {m.format(r.value)}
+              {r.unit ? ` ${r.unit}` : ''}
               <span className={s.rankShare}>{Math.round((r.value / sum) * 100)}%</span>
             </span>
           </li>

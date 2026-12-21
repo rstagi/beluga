@@ -1,5 +1,6 @@
 import type { LogItem, View } from '../../../../src/core/store.js';
 import { isRunning } from '../../../../src/ui/format.js';
+import type { AppUpdateReport } from '../../../../src/machines/app-update.js';
 
 /**
  * Beluga's own updates, as the window shows them: what the app shell (src-tauri/src/updater.rs)
@@ -174,5 +175,29 @@ export function placeAction(saved: SavedPlace | undefined, st: PlaceSource, now:
       return { type: 'view', view: v };
     default:
       return undefined;
+  }
+}
+
+/**
+ * Update It from your other device (BLG-1433): what this window reports for the updater's state,
+ * and whether to install now. `started`: the updater did something since the ask (a phase from
+ * before it, such as an earlier "current", says nothing yet).
+ */
+export function remoteUpdateStep(state: UpdateState, started: boolean): { readonly report?: AppUpdateReport; readonly install?: true; readonly done?: true } {
+  const version = state.available?.version ? { version: state.available.version } : {};
+  switch (state.phase) {
+    case 'idle':
+    case 'checking':
+      return { report: { phase: 'checking' } };
+    case 'downloading':
+      return { report: { phase: 'downloading', ...version, ...(typeof state.progress === 'number' ? { progress: Math.min(1, Math.max(0, state.progress)) } : {}) } };
+    case 'ready':
+      return { report: { phase: 'installing', ...version }, install: true };
+    case 'installing':
+      return { report: { phase: 'installing', ...version } };
+    case 'current':
+      return started ? { report: { phase: 'current' }, done: true } : {};
+    case 'error':
+      return started ? { report: { phase: 'error', error: (state.error ?? 'its updater stopped').slice(0, 300) }, done: true } : {};
   }
 }

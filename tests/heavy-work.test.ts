@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HEAVY_WORK_DEFAULT, heavyBudget } from '../src/shared/heavy-work.js';
-import { GATE_SCRIPT, GAVE_UP, type Gate, gatedBashInput, isHeavyCommand, maxWaitSec, runningHeavy } from '../src/workspaces/heavy-work.js';
+import { GATE_SCRIPT, GAVE_UP, type Gate, describeHeavy, gatedBashInput, isHeavyCommand, isTargetedRun, maxWaitSec, runHeavyNow, runningHeavy, waitingHeavy } from '../src/workspaces/heavy-work.js';
+import { spawn } from 'node:child_process';
 
 describe('which commands are heavy work', () => {
   it.each([
@@ -71,6 +72,27 @@ describe('which commands are heavy work', () => {
     'bundle install',
     '',
   ])('%s is not', (command) => expect(isHeavyCommand(command)).toBe(false));
+});
+
+describe('a heavy command in words (BLG-1427)', () => {
+  it.each([
+    ['npm run e2e -- e2e/zz-blg1423-shots.spec.ts --project=chromium 2>&1 | tail -30', 'e2e', ['zz-blg1423-shots.spec.ts'], true],
+    ['cd packages/mac && npx vitest run tests/foo.test.ts tests/bar.test.ts', 'tests', ['foo.test.ts', 'bar.test.ts'], true],
+    ['go test ./pkg/x_test.go', 'tests', ['x_test.go'], true],
+    ['uv run pytest tests/test_api.py::test_login', 'tests', ['test_api.py'], true],
+    ['npm test', 'tests', [], false],
+    ['npm run e2e -- e2e/machines', 'e2e', [], false],
+    ['npx tsc --noEmit', 'typecheck', [], false],
+    ['pnpm build', 'build', [], false],
+    ['npm run lint', 'lint', [], false],
+    ['npx vitest run a.test.ts b.test.ts c.test.ts d.test.ts', 'tests', ['a.test.ts', 'b.test.ts', 'c.test.ts', 'd.test.ts'], false],
+  ] as const)('%s', (command, kind, targets, targeted) => {
+    const what = describeHeavy(command, '/w/blg-1426-two-your-dev');
+    expect(what).toEqual({ kind, targets, where: 'blg-1426-two-your-dev' });
+    expect(isTargetedRun(what)).toBe(targeted);
+  });
+
+  it('says nothing about a light command', () => expect(describeHeavy('git status', '/w')).toBeUndefined());
 });
 
 describe('what heavy work gets', () => {
@@ -163,6 +185,32 @@ describe.skipIf(process.platform === 'win32')('the gate script', () => {
     // Given back: the next one gets it at once.
     expect(g.gate('give', g.slots, 'one').status).toBe(0);
     expect(take(g, 'three', process.pid, 1).status).toBe(0);
+  });
+
+  it('lets a short targeted run go ahead past the limit, still counted as running', () => {
+    const g = setup();
+    expect(take(g, 'one', process.pid).status).toBe(0);
+    const meta = JSON.stringify({ what: { kind: 'tests', targets: ['a.test.ts'], where: 'w' }, light: true });
+    const light = g.gate('take', g.slots, 'two', String(process.pid), '1', '3', '0', '1', 'label two', meta);
+    expect(light.status).toBe(0);
+    expect(runningHeavy(g.slots)).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'two', extra: true, what: { kind: 'tests', targets: ['a.test.ts'], where: 'w' } })]));
+    // The next full run still waits: the targeted one holds a turn too.
+    expect(take(g, 'three', process.pid, 1).status).toBe(GAVE_UP);
+  });
+
+  it('shows a waiting command and starts it on Run now', async () => {
+    const g = setup();
+    expect(take(g, 'one', process.pid).status).toBe(0);
+    const what = { kind: 'e2e', targets: [], where: 'w' };
+    const child = spawn(process.execPath, [g.script, 'take', g.slots, 'two', String(process.pid), '1', '3', '0', '20', 'label two', JSON.stringify({ what })], { stdio: 'pipe' });
+    const done = new Promise<number | null>((resolve) => child.on('exit', resolve));
+    for (let i = 0; i < 50 && !waitingHeavy(g.slots).length; i++) await new Promise((r) => setTimeout(r, 100));
+    expect(waitingHeavy(g.slots)).toEqual([expect.objectContaining({ id: 'two', reason: 'turns', what })]);
+    expect(runHeavyNow('two', g.slots)).toBe(true);
+    expect(await done).toBe(0);
+    expect(waitingHeavy(g.slots)).toEqual([]);
+    expect(runningHeavy(g.slots)).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'two', extra: true })]));
+    expect(runHeavyNow('two', g.slots)).toBe(false);
   });
 
   it('frees a turn whose shell is gone', () => {

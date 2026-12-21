@@ -33,6 +33,8 @@ export interface ComputerOffer {
   readonly sshChecked?: boolean;
   /** It runs the app (a Mac or PC you sit at, BLG-1336): it's added as a peer, not a computer. */
   readonly peer?: true;
+  /** Found nearby (BLG-1398): the real pictures among made-up ones; you pick the set the new device shows. */
+  readonly choices?: readonly string[];
 }
 
 export interface JoinComputerOptions {

@@ -12,11 +12,13 @@ import { gatewayOf } from '../gateway/registry.js';
 import { isFinal } from '../gateway/model.js';
 import { agentLabel } from '../../shared/agent-label.js';
 import { defaultAgentOf } from '../../protocol.js';
-import { networkOf } from '../network.js';
+import { networkOf, watchNetwork } from '../network.js';
+import { SentinelSync } from './account-sync.js';
 import { git, status } from '../../workspaces/git.js';
 import { findPr, mergePr } from '../../workspaces/pr.js';
 import type { PullRequest } from '../work-store.js';
 import { runGhCli } from '../issues/gh.js';
+import { runCm } from '../../workspaces/plastic.js';
 import { loadStripeFile } from '../stripe-earnings.js';
 import { openTunnel, waitUntilReachable } from '../../net/tunnel.js';
 import { demoGitHub, demoServices, demoTriggers, seedDemoSentinel } from './demo.js';
@@ -24,7 +26,9 @@ import type { FetchLike, TriggerDeps, WebhookTunnel } from './triggers/types.js'
 import { attachSentinel, detachSentinel } from './registry.js';
 import type { PrLook, PrPlace, SentinelChat, SentinelClaude, SentinelFriends, SentinelGitHub, SentinelPlaces, SentinelWake } from './runner.js';
 import { wakeRefusal } from './wake.js';
+import { plasticDeps, plasticPort } from './plastic-port.js';
 import { Sentinels } from './sentinels.js';
+import { ownWorkOf } from '../../machines/own-work.js';
 import { keepWidgetSnapshot } from './widgets.js';
 import path from 'node:path';
 
@@ -51,6 +55,8 @@ export function launchSentinel(host: SentinelHost): () => void {
     dir: host.demo ? null : belugaHome(),
     now: () => Date.now() - back,
     selfId: () => session.selfId,
+    // Kept on more than one computer of yours: one of them runs each slot (BLG-1486).
+    scheduledHere: (id) => ownWorkOf(session)?.scheduledHere(id) ?? true,
     claude,
     places: sentinelPlaces(session),
     // A script step's gh works on origin's repository (a fork's own, not the original), as Beluga does.
@@ -74,16 +80,42 @@ export function launchSentinel(host: SentinelHost): () => void {
     },
   });
   attachSentinel(session, sentinels);
+  // The same sentinels on every computer of yours (BLG-1499): never the demo's.
+  const stopSync = host.demo ? () => undefined : keepInStep(session, sentinels);
   const stopSeed = host.demo && !sentinels.list().length ? seedDemoSentinel(store, sentinels, (ms) => (back = ms)) : () => undefined;
   // The boards' tiles for the Mac's desktop widgets (BLG-309): never the demo's.
   const stopWidgets = !host.demo && process.platform === 'darwin' ? keepWidgetSnapshot(store, path.join(belugaHome(), 'widgets'), (id) => store.getState().projects.find((p) => p.id === id)?.root) : () => undefined;
   return () => {
+    stopSync();
     stopWidgets();
     stopSeed();
     claude.close();
     detachSentinel(session);
     sentinels.stopAll();
     store.dispatch({ type: 'sentinel_off' });
+  };
+}
+
+/** Your sentinels kept in step with your other computers while the network runs (account-sync.ts). → stop. */
+function keepInStep(session: Session, sentinels: Sentinels): () => void {
+  const store = new SentinelSync(sentinels.syncPort(), belugaHome());
+  let account: { changed(name: string, keys?: readonly string[]): void } | undefined;
+  let offStore: (() => void) | undefined;
+  const offChange = sentinels.onChange((c) => {
+    if (c.removed && !c.remote) for (const id of c.ids) store.removed(id);
+    // Ours go to your other computers at once; one taken from them is compared again with the rest.
+    account?.changed(store.name, c.remote ? undefined : c.ids);
+  });
+  const offWatch = watchNetwork(session, (service) => {
+    offStore?.();
+    offStore = undefined;
+    account = service?.mesh.account;
+    if (service) offStore = service.mesh.account.add(store);
+  });
+  return () => {
+    offWatch();
+    offStore?.();
+    offChange();
   };
 }
 
@@ -108,6 +140,11 @@ function triggers(session: Session, store: Store): Omit<TriggerDeps, 'store' | '
   return {
     gh: runGhCli,
     repoOf: async (id) => session.workspaces?.mainSync.githubRepo(id),
+    cm: runCm,
+    plasticOf: (id) => {
+      const p = store.getState().projects.find((x) => x.id === id);
+      return p?.root && p.plastic ? { root: p.root, ...(p.plastic.branch ? { branch: p.plastic.branch } : {}) } : undefined;
+    },
     fetch: globalThis.fetch as unknown as FetchLike,
     stripeKey: (id) => {
       const root = rootOf(id);
@@ -264,7 +301,11 @@ function github(session: Session, store: Store): SentinelGitHub {
   };
   /** Where gh runs for a pull request: its worktree, else the project's main folder. */
   const dirOf = (where: PrPlace): string | undefined => live(where.workspaceId)?.path ?? store.getState().projects.find((p) => p.id === where.projectId)?.root;
-  return {
+  // A Plastic task's run: a Plastic review, its branch's changesets, a merge on the server.
+  const plastic = plasticDeps(session);
+  const onPlastic = plastic ? plasticPort(plastic) : undefined;
+  const isPlastic = (id: string | undefined): boolean => Boolean(id && plastic?.task(id));
+  const gh: SentinelGitHub = {
     openPr: async (workspaceId, opts) => {
       if (!bench) return 'pull requests need the Beluga app';
       const out = await bench.quickPr(workspaceId, opts.draft ? { draft: true } : {});
@@ -300,6 +341,13 @@ function github(session: Session, store: Store): SentinelGitHub {
       await mergePr(dir, pr.number, { method, matchHead: head });
       return true;
     },
+  };
+  if (!onPlastic) return gh;
+  return {
+    openPr: (id, opts) => (isPlastic(id) ? onPlastic.openPr(id, opts) : gh.openPr(id, opts)),
+    look: (where, n) => (isPlastic(where.workspaceId) ? onPlastic.look(where, n) : gh.look(where, n)),
+    review: (where, pr) => (isPlastic(where.workspaceId) ? onPlastic.review(where, pr) : gh.review(where, pr)),
+    merge: (where, pr, method, head) => (isPlastic(where.workspaceId) ? onPlastic.merge(where, pr, method, head) : gh.merge(where, pr, method, head)),
   };
 }
 

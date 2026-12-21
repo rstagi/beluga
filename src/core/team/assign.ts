@@ -47,8 +47,9 @@ export class TeamAssign implements TeamPart {
     private readonly deps: AssignDeps,
   ) {
     this.load();
+    this.dropOwn();
     deps.sync.onChange((c) => {
-      if (c.won.assignee) this.theirs(c.issue, c.won.assignee, c.link.peerId);
+      if (c.won.assignee) this.theirs(c.issue, c.won.assignee);
     });
   }
 
@@ -84,12 +85,15 @@ export class TeamAssign implements TeamPart {
   }
 
   /** A teammate gave it to you (an older teammate's "your Claude" is you too). */
-  private theirs(issue: Issue, f: Field, by: string): void {
+  private theirs(issue: Issue, f: Field): void {
     const self = this.team.self;
     const a = f.v ? personOf(f.v as AnyAssignee) : null;
     if (a?.id !== self) return;
+    // You set it yourself (here, on another computer of yours, or your Claude did): a teammate only
+    // passed your own change back, so nobody gave you anything.
+    if (f.a === self) return;
     // Only who set it counts (a teammate passing it on isn't who gave it).
-    const giver = f.a === self ? by : f.a;
+    const giver = f.a;
     const name = this.team.nameOf(giver);
     this.inbox = [...this.inbox.filter((x) => x.issueId !== issue.id), { issueId: issue.id, key: issue.key, title: issue.title, projectId: issue.projectId, byId: giver, by: name, at: this.team.now() }].slice(-50);
     this.save();
@@ -119,6 +123,15 @@ export class TeamAssign implements TeamPart {
     const saved = readJson(path.join(this.deps.dir, 'team-asks.json')) as { inbox?: unknown; asked?: unknown } | undefined;
     if (Array.isArray(saved?.inbox)) this.inbox = (saved.inbox as TeamAssignment[]).filter((a) => a && typeof a.issueId === 'string');
     if (Array.isArray(saved?.asked)) this.asked = (saved.asked as Asked[]).filter((a) => a && typeof a.task === 'string');
+  }
+
+  /** Cards saved before the fix for tasks you gave yourself (credited to whoever passed them back): gone. */
+  private dropOwn(): void {
+    const self = this.team.self;
+    const kept = this.inbox.filter((a) => this.deps.sync.shared(a.issueId)?.fields.assignee?.a !== self);
+    if (kept.length === this.inbox.length) return;
+    this.inbox = kept;
+    this.save();
   }
 
   private save(): void {

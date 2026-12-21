@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +14,8 @@ import { grantFilePath } from '../src/external/adapters/grant-file.js';
 import type { ExternalToolDef } from '../src/external/adapters/mcp-tools.js';
 import { needExternal } from '../src/external/registry.js';
 import { ExternalService } from '../src/external/service.js';
+import { bridgeError } from '../src/external/adapters/stdio.js';
+import { StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { waitFor } from './helpers.js';
 
 const tool: ExternalToolDef = { name: 'beluga_capabilities', description: 'test', inputSchema: {}, resolve: () => ({ target: '', inScope: true }), run: (_args, grant) => ({ level: grant.level }) };
@@ -71,6 +73,32 @@ describe('beluga mcp stdio', () => {
     answer = 'no';
     await expect(service.localToken('Local model', { level: 'ask', projects: [] })).rejects.toThrow(/Declined/);
     expect(service.grants.list()).toEqual([]);
+  });
+
+  it('answers a script that writes its requests and closes stdin, and says what to do with a wrong token (B2-87)', async () => {
+    const { token } = await service.localToken('Script', { level: 'trusted', projects: [] });
+    const lines = [
+      { jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'script', version: '1' } } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    ].map((m) => JSON.stringify(m)).join('\n');
+    // Not execFileSync: the service answers from this process.
+    const run = (withToken: string): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const child = execFile(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp', 'stdio'], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', BELUGA_MCP_TOKEN: withToken, BELUGA_MCP_URL: service.status().url! } }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
+        child.stdin?.end(`${lines}\n`);
+      });
+    const answers = (await run(token)).trim().split('\n').map((l) => JSON.parse(l) as { id: number; result?: { tools?: unknown[] } });
+    expect(answers.map((a) => a.id)).toEqual([0, 1]);
+    expect(answers[1], JSON.stringify(answers[1])).toHaveProperty('result.tools');
+    expect(await run('wrong')).toContain('Make a new one with beluga mcp token --name <agent>');
+  }, 30_000);
+
+  it('turns an HTTP refusal into what to do', () => {
+    const url = 'http://127.0.0.1:1/mcp';
+    expect(bridgeError(new StreamableHTTPError(401, 'Error POSTing to endpoint: '), url)).toMatch(/refused the token \(401\).*beluga mcp token --name/);
+    expect(bridgeError(new StreamableHTTPError(403, 'Error POSTing to endpoint: {"error":"paused","message":"Its owner paused all external agents in Beluga."}'), url)).toBe('Beluga refused this call (403 paused): Its owner paused all external agents in Beluga.');
+    expect(bridgeError(new TypeError('fetch failed'), url)).toMatch(/can't be reached at http:\/\/127\.0\.0\.1:1\/mcp\. Start Beluga/);
   });
 
   it('refuses to start with no token in the environment', async () => {

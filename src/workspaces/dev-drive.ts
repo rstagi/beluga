@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, renameSy
 import { readdir, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { DECLINED, DEV_DRIVE_MARGIN, type DevDriveMade, type DevDriveMoved, type DevDrivePlan, type Volume } from '../shared/dev-drive.js';
+import { DECLINED, DEV_DRIVE_MARGIN, type DevDriveMade, type DevDriveMoved, type DevDrivePlan, type DevDriveUser, type Volume } from '../shared/dev-drive.js';
 import { formatBytes } from '../shared/format.js';
 import { moveToTrash } from './trash.js';
 import type { Project } from './types.js';
@@ -133,10 +133,10 @@ async function filesOf(dir: string, rel = '', into = new Map<string, number>()):
   return into;
 }
 
-/** Windows' own copy, which keeps each file's times (exit codes below 8: it worked). */
+/** Windows' own copy, which keeps each file's times (exit codes below 8: it worked). Run again, it takes only what changed and drops what's gone (the copy is Beluga's own, just made). */
 const robocopy = (from: string, to: string): Promise<void> =>
   new Promise((resolve, reject) => {
-    const child = spawn('robocopy', [from, to, '/E', '/COPY:DAT', '/DCOPY:DAT', '/R:1', '/W:1', '/XJ', '/MT:16', '/NFL', '/NDL', '/NJH', '/NJS', '/NP'], { stdio: 'ignore', windowsHide: true });
+    const child = spawn('robocopy', [from, to, '/E', '/COPY:DAT', '/DCOPY:DAT', '/R:1', '/W:1', '/XJ', '/PURGE', '/MT:16', '/NFL', '/NDL', '/NJH', '/NJS', '/NP'], { stdio: 'ignore', windowsHide: true });
     child.on('error', reject);
     child.on('exit', (code) => (code !== null && code < 8 ? resolve() : reject(new Error(`Windows couldn’t copy every file (robocopy ${code})`))));
   });
@@ -153,7 +153,27 @@ export interface MoveDeps {
   readonly free?: (drive: string) => number;
   /** Whether the Recycle Bin on `dir`'s drive takes `bytes` (Windows deletes a bigger folder for good). */
   readonly binTakes?: (dir: string, bytes: number) => boolean;
+  /** Rename a folder (tests give their own: one that is held). */
+  readonly rename?: (from: string, to: string) => Promise<void>;
 }
+
+/** The folder couldn't be renamed: something has it open. Nothing was changed. */
+export class FolderInUse extends Error {}
+
+/** A rename tried again for a few seconds: a git command passing through holds the folder for an instant only. */
+async function renameHeld(from: string, to: string): Promise<void> {
+  for (let tries = 6; ; tries--) {
+    try {
+      return renameSync(from, to);
+    } catch (err) {
+      if (tries <= 1) throw err;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+}
+
+/** How many times the copy is brought up to date before the move gives up: the project's worktrees write to it while it copies. */
+const COPY_PASSES = 3;
 
 // shortcut: Windows' default Recycle Bin size (5% of the drive) is assumed; a bin set bigger by hand isn't read, so a big old copy is kept rather than deleted.
 const binTakes = (dir: string, bytes: number): boolean => {
@@ -164,16 +184,69 @@ const binTakes = (dir: string, bytes: number): boolean => {
 /** The same files, each the same size. */
 const same = (a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean => a.size === b.size && [...a].every(([rel, size]) => b.get(rel) === size);
 
-/** What has a run going in the project's main folder (by its channel, "ws:<id>"): a move waits for it. → its name. */
-export const runningIn = (project: Pick<Project, 'root' | 'workspaces'>, busy: ReadonlySet<string>): string | undefined =>
-  project.workspaces.find((w) => w.path === project.root && busy.has(`ws:${w.id}`))?.name;
+/**
+ * The workspaces with a run going (by its channel, "ws:<id>") that writes in the project's folder:
+ * its main folder, and a git project's worktrees too (their commits land in its .git). A move waits for them, or stops them.
+ */
+export const runningIn = (project: Pick<Project, 'root' | 'workspaces' | 'plastic'>, busy: ReadonlySet<string>): Project['workspaces'] =>
+  project.workspaces.filter((w) => busy.has(`ws:${w.id}`) && (w.path === project.root || !project.plastic?.native));
+
+/** A running program, as Windows lists it. */
+export interface Proc {
+  readonly pid: number;
+  readonly parent: number;
+  readonly name: string;
+  /** Its program's path and its command line. */
+  readonly text: string;
+}
+
+/**
+ * The programs that name the folder (in their own path or their command line): an editor or an engine
+ * opened on it, a dev server started in it. Never Beluga itself or what started it.
+ */
+// shortcut: a program that only stands in the folder (a shell after `cd`) isn't found: Windows doesn't list where a program stands. The move still says the folder is open; read each program's current folder if that comes up.
+export function usersOf(root: string, procs: readonly Proc[], self: number): DevDriveUser[] {
+  const own = new Set<number>();
+  for (let pid: number | undefined = self; pid !== undefined && !own.has(pid); pid = procs.find((p) => p.pid === pid)?.parent) own.add(pid);
+  const flat = (s: string): string => s.replace(/\//g, '\\').toLowerCase();
+  const folder = flat(root).replace(/\\+$/, '');
+  // The folder itself, not one whose name only starts the same ("game" and "game-2").
+  const named = (text: string): boolean => {
+    const t = flat(text);
+    for (let at = t.indexOf(folder); at >= 0; at = t.indexOf(folder, at + 1)) if (/^(?:[\\"'\s,;]|$)/.test(t.slice(at + folder.length, at + folder.length + 1))) return true;
+    return false;
+  };
+  return procs.filter((p) => !own.has(p.pid) && named(p.text)).map((p) => ({ kind: 'program' as const, name: p.name, pid: p.pid }));
+}
+
+/** The programs that have the project's folder in use (Windows only). */
+export async function usingFolder(root: string, ps: Ps = powershell): Promise<DevDriveUser[]> {
+  if (process.platform !== 'win32') return [];
+  const out = await ps("ConvertTo-Json -Compress @{ procs = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID } | ForEach-Object { @{ pid = [int]$_.ProcessId; parent = [int]$_.ParentProcessId; name = [string]$_.Name; text = ([string]$_.ExecutablePath + ' ' + [string]$_.CommandLine) } }) }");
+  return usersOf(root, (JSON.parse(out) as { procs?: Proc[] }).procs ?? [], process.pid);
+}
+
+/** Close programs: one with a window is asked to close (it can still ask to save), one without is ended. */
+export async function endPrograms(pids: readonly number[], ps: Ps = powershell): Promise<void> {
+  if (!pids.length) return;
+  await ps(`foreach ($id in @(${pids.map((n) => Math.trunc(n)).join(', ')})) { $p = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($p) { if ($p.MainWindowHandle -ne 0) { [void]$p.CloseMainWindow() } else { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } } }; Start-Sleep -Seconds 2`);
+}
+
+/**
+ * The refusal when a program holds the folder and Windows names none (usingFolder finds those that
+ * name the folder on their command line; a terminal or an editor that only stands in it is not
+ * listed anywhere a quick call can read). It says where the user can look (B2-107).
+ */
+export const inUseWords = (name: string): string =>
+  `A program has ${name} open: often its editor, the game engine, or a terminal standing in the folder. To see which one, open Resource Monitor (Start, type resmon), go to CPU, and type ${name} in Associated Handles. Close that program and try again. Nothing was changed.`;
 
 /** Where a project's old folder waits until the move has worked. */
 export const movedAside = (root: string): string => `${root}.beluga-moved`;
 
 /**
  * Move a project's folder onto `drive` ("E:\\"), keeping its path: copied, checked file by file,
- * then swapped for a junction to the copy. Nothing in the project is touched before the copy is
+ * then swapped for a junction to the copy. A folder something has open is found before the long copy
+ * (FolderInUse). Nothing in the project is touched before the copy is
  * checked, and the original is only renamed, then sent to the Recycle Bin. It stays, named as
  * `leftover`, when the bin can't take it or it changed after the copy. Any failure puts it back as
  * it was and removes the copy.
@@ -185,24 +258,32 @@ export async function moveOnto(root: string, drive: string, deps: MoveDeps = {})
   if (existsSync(to)) throw new Error(`${to} is already there. Move or rename it, then try again.`);
   if (existsSync(aside)) throw new Error(`${aside} is left from an earlier move. Delete it, then try again.`);
   const undoCopy = (): void => rmSync(to, { recursive: true, force: true });
-  const files = await filesOf(root);
+  const rename = deps.rename ?? renameHeld;
+  const inUse = (): FolderInUse => new FolderInUse(inUseWords(path.basename(root)));
+  // Asked first, before minutes of copying: a folder that can be renamed (and is, straight back) has nothing open in it.
+  await rename(root, aside).catch(() => Promise.reject(inUse()));
+  await rename(aside, root).catch(() => Promise.reject(new Error(`${path.basename(root)} couldn’t be put back at its place. It is at ${aside}: close what has it open, then rename it back.`)));
+  let files = await filesOf(root);
   const bytes = [...files.values()].reduce((n, size) => n + size, 0);
   const free = (deps.free ?? freeOn)(drive);
   if (bytes + DEV_DRIVE_MARGIN > free) throw new Error(`${drive} has ${formatBytes(free)} free. ${path.basename(root)} needs ${formatBytes(bytes + DEV_DRIVE_MARGIN)}. Nothing was changed.`);
   try {
-    await (deps.copy ?? robocopy)(root, to);
-    // Every file, each the same size.
-    const copied = await filesOf(to);
-    if (!same(files, copied)) throw new Error('The copy isn’t the same as the project');
+    // Every file, each the same size. Brought up to date when the project changed while it copied (its worktrees' agents commit into it).
+    for (let pass = 1; ; pass++) {
+      await (deps.copy ?? robocopy)(root, to);
+      files = await filesOf(root);
+      if (same(files, await filesOf(to))) break;
+      if (pass === COPY_PASSES) throw new Error('The copy isn’t the same as the project');
+    }
   } catch (err) {
     undoCopy();
     throw new Error(`${err instanceof Error ? err.message : String(err)}. Nothing was changed.`);
   }
   try {
-    renameSync(root, aside);
+    await rename(root, aside);
   } catch {
     undoCopy();
-    throw new Error(`Something has ${path.basename(root)} open (its editor, the engine, a terminal or an agent). Close it and try again. Nothing was changed.`);
+    throw inUse();
   }
   try {
     // A junction: no administrator needed, and everything that knows the old path still finds the project.

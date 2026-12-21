@@ -163,6 +163,9 @@ export function MainSyncBar({ project, line }: { project: Project; line: MainLin
   const original = fork ? `${fork.owner}/${fork.repo}` : '';
   // Only when there's something to bring in (unknown counts too: GitHub didn't say).
   const showFork = Boolean(fork) && (fork?.behind ?? 1) > 0;
+  // A Plastic workspace with no git remote: Update and Push main go to Plastic.
+  const plastic = project.plastic && !sync.upstream ? project.plastic : undefined;
+  const plasticName = `Plastic ${plastic?.branch ?? ''}`.trim();
   const fetchedLabel = sync.fetching ? 'Fetching…' : sync.fetchedAt ? `fetched ${agoText(sync.fetchedAt, now)}` : 'never fetched';
 
   return (
@@ -192,6 +195,39 @@ export function MainSyncBar({ project, line }: { project: Project; line: MainLin
         </div>
       ) : null}
       <div className={s.bar}>
+        {plastic ? (
+          <>
+            {plastic.toCheckIn > 0 && !sync.operation ? (
+              <Tip label={`Check in what the ${plural(plastic.toCheckIn, 'commit')} on ${branch} changed to ${plasticName}`}>
+                <Button size="small" variant="primary" icon="up" disabled={busy === 'push' || Boolean(claude)} onClick={push}>
+                  {busy === 'push' ? 'Checking In…' : `Check In ${branch} to Plastic`}
+                </Button>
+              </Tip>
+            ) : null}
+            <Tip label={`Bring ${plasticName}’s newest changesets into ${branch}`}>
+              <Button size="small" variant={plastic.atHead === false && !plastic.toCheckIn ? 'primary' : 'quiet'} icon="download" disabled={busy === 'update' || Boolean(claude)} onClick={update}>
+                {busy === 'update' ? 'Updating…' : 'Update from Plastic'}
+              </Button>
+            </Tip>
+            <Tip label={`Ask ${plasticName} for its newest changeset`}>
+              <Button size="small" variant="quiet" icon="refresh" onClick={fetchNow}>
+                Check
+              </Button>
+            </Tip>
+            {plastic.error ? (
+              <Tip label={plastic.error}>
+                <span className={cx(s.status, s.statusWarn)}>
+                  <Icon name="alert" size={12} />
+                  Couldn’t reach Plastic
+                </span>
+              </Tip>
+            ) : (
+              <span className={s.status} title={plastic.checkedAt ? new Date(plastic.checkedAt).toLocaleString() : undefined}>
+                {[plastic.changeset !== undefined ? `${plasticName} cs:${plastic.changeset}` : plasticName, plastic.atHead === false ? 'newer changesets there' : '', plastic.checkedAt ? `checked ${agoText(plastic.checkedAt, now)}` : ''].filter(Boolean).join(' · ')}
+              </span>
+            )}
+          </>
+        ) : null}
         {showPush ? (
           <Tip label={`Send ${plural(sync.ahead, 'commit')} on ${branch} to ${upstream}${sync.behind ? `, on top of its ${plural(sync.behind, 'new commit')}` : ''}. Never forced`}>
             <Button size="small" variant="primary" icon="up" disabled={busy === 'push' || Boolean(claude)} onClick={push}>
@@ -258,7 +294,9 @@ export function MainSyncBar({ project, line }: { project: Project; line: MainLin
             <>
               {dialog.message}
               <span className={s.alertNote}>
-                {dialog.inMain
+                {plastic
+                  ? ' Your agent works in the main folder, your Plastic workspace: it brings Plastic’s new changesets in, checks in only what main’s commits changed, keeps your changes, and explains what it did.'
+                  : dialog.inMain
                   ? ' Your agent can do it in the main folder: it may only sync git there (fetch, merge or rebase, stash, resolve conflicts), keeps your changes, never pushes, and explains what it did.'
                   : ' Your agent works it out in a worktree of its own, leaves the main folder and your changes alone, never pushes, and tells you the step left, if any.'}
               </span>

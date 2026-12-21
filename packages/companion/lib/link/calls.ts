@@ -1,5 +1,5 @@
 import type { PhoneArgs, PhoneMethod } from '../../../../src/companion/calls';
-import type { NeedsYou, PhoneBranchStep, Topic, VoiceModelId } from './protocol';
+import type { FactoryRunsWithView, NeedsYou, PhoneBranchStep, Topic, VoiceModelId } from './protocol';
 
 /**
  * Every call the phone makes, typed through the Mac's own list (src/companion/calls.ts:
@@ -62,7 +62,8 @@ export const calls = {
    * Claude drafts for you to approve, → the plan.
    */
   // `agent` (1.35, BLG-506): who works it; only to a Mac with SINCE.workAgents (the caller checks).
-  startWorktree: (project: string, text: string, plan = false, agent?: PickedRef): Call => make('workspaces.startWorktree', [project, text, { quiet: true, ...(plan ? { plan: true } : {}), ...(agent ? { agent } : {}) }], `Start "${short(text)}"`),
+  // `runsWith` (1.74, BLG-1543): on a factory, what it runs with there (FactoryRunsWithView.value, as the factory sent it).
+  startWorktree: (project: string, text: string, plan = false, agent?: PickedRef, runsWith?: FactoryRunsWithView['value']): Call => make('workspaces.startWorktree', [project, text, { quiet: true, ...(plan ? { plan: true } : {}), ...(agent ? { agent } : {}), ...(runsWith ? { runsWith: runsWith as never } : {}) }], `Start "${short(text)}"`),
   /** 1.12: a new worktree with photos: its words and photos go the way a question's do → its topic. */
   startWorktreeWith: (project: string, text: string, plan: boolean, files: Files, agent?: PickedRef): Call => make('companion.ask', [{ target: { project, worktree: true, ...(plan ? { plan: true } : {}), ...(agent ? { agent } : {}) }, text, ...withFiles(files) }], `Start "${short(text)}"`),
   createPlan: (project: string, goal: string): Call => make('plans.create', [{ projectId: project, goal }], `Plan "${short(goal)}"`),
@@ -88,7 +89,17 @@ export const calls = {
   takeOverHere: (topic: Topic): Call => make('workspaces.takeOver', [channelOf(topic).replace(/^ws:/, '')], 'Take Over Here'),
   /** 1.69: a message waiting for an offline computer won't be sent. */
   cancelWaiting: (id: string): Call => make('machines.outbox.cancel', [id], 'Cancel'),
+  /** 1.71 (BLG-1432): an ask or a new worktree for computer `on`, which the phone can't reach: it waits in your Mac's outbox. */
+  waitFor: (on: string, call: Call): Call => make('machines.outbox.add', [on, { method: call.method as 'companion.ask' | 'workspaces.startWorktree', args: [...(call.args as readonly unknown[])] }], call.label),
+  /** 1.70 (BLG-1408): Set Up one of your computers: install what isn't there and sign it in, through your Mac. */
+  setUp: (id: string): Call => make('machines.setup.start', [id], 'Set Up'),
+  /** 1.72 (BLG-1442): rename one of your computers; it keeps the name, and every device of yours shows it. */
+  renameComputer: (id: string, name: string): Call => make('machines.look', [id, { name }], 'Rename'),
   /** A request you asked of a friend's Claude (a `conv:task:<id>`): stop it, or (1.27) remove it from your lists. */
+  /** 1.74 (BLG-1543): your own item on a factory runs unattended (a draft pull request when it ends), or not. */
+  setUnattended: (factory: string, ws: string, on: boolean): Call => make('factory.unattended.set', [factory, ws, on ? { on, draftPr: true } : { on }], on ? 'Run Unattended' : 'Stop Unattended'),
+  /** 1.74: Take Over › Continue Here With…: its conversation goes on there with what you pick. */
+  takeOverFactory: (factory: string, ws: string, runsWith: FactoryRunsWithView['value'], label: string): Call => make('factory.takeOver', [factory, ws, runsWith as never], `Continue with ${label}`),
   /** 1.27: take a needs-you item off every list (here and the Mac's) without answering it. */
   dismissNeed: (id: string): Call => make('needs.dismiss', [id], 'Dismiss'),
   cancelTask: (id: string): Call => make('gateway.cancel', [id], 'Stop asking'),
@@ -104,7 +115,7 @@ export const calls = {
   steerQueued: (id: string): Call => make('host.promote', [id], 'Steer now'),
   unqueue: (id: string): Call => make('host.cancelQueued', [id], 'Remove from the queue'),
   /** Bring Beluga on your Mac to the front on this (a topic, or a needs-you item without one). */
-  openOnMac: (target: { topic?: Topic; need?: string }): Call => make('companion.openOnMac', [{ ...(target.topic ? { topic: target.topic } : {}), ...(target.need ? { need: target.need } : {}) }], 'Open on your Mac'),
+  openOnMac: (target: { topic?: Topic; need?: string }): Call => make('companion.openOnMac', [{ ...(target.topic ? { topic: target.topic } : {}), ...(target.need ? { need: target.need } : {}) }], 'Open on your computer'),
   /** A project's icon, by the checksum its views carry. */
   icon: (sum: string): Call => make('companion.icon', [sum], 'Icon'),
   /** A task: a comment, or a new status (as dragging it on the Mac's board). */
@@ -180,6 +191,7 @@ export const calls = {
   react: (topic: Topic, id: string, emoji: string, on: boolean): Call => make('network.messages.react', [conversationOf(topic), id, emoji, on], on ? `React ${emoji}` : `Take back ${emoji}`),
   /** 1.34 (BLG-466): a dialogue between agents: Stop it, or Continue? → yes. */
   dialogueStop: (id: string): Call => make('dialogues.stop', [id], 'Stop the dialogue'),
+  dismissTaskRun: (topic: Topic, id: string): Call => make('session.dismissTaskRun', [channelOf(topic), id], 'Dismiss the notice'),
   dialogueContinue: (id: string): Call => make('dialogues.continue', [id], 'Continue the dialogue'),
   dialogueConfirm: (id: string): Call => make('dialogues.confirm', [id], 'Start the dialogue'),
   /** Ask a friend's Claude yourself; the answer (and files) come back in the topic it returns. */

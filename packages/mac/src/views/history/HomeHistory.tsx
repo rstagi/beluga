@@ -43,7 +43,7 @@ export function HomeHistory({ projectId }: { projectId: string }) {
       </div>
       {log.commits.length ? (
         <div className={cx(s.homeList, late && a.arrive)}>
-          <HistoryList commits={log.commits} variant="full" onSelect={(hash) => open(hash)} refs={refs} label="Latest commits" />
+          <HistoryList commits={log.commits} variant="full" onSelect={(hash) => open(hash)} refs={refs} label="Latest commits" {...(log.upstream ? { upstream: log.upstream } : {})} />
         </div>
       ) : (
         <p className={h.none}>Reading the history…</p>

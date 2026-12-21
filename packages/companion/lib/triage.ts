@@ -53,3 +53,38 @@ export function whenWords(at: number, now = Date.now()): string {
   const time = when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   return when.toDateString() === new Date(now).toDateString() ? time : `${when.toLocaleDateString([], { weekday: 'short' })} ${time}`;
 }
+
+/** The four lists of Chats, in order (Later is the daemon's `snoozed`). */
+export const CATEGORY_TABS = [
+  { key: 'active', label: 'Inbox' },
+  { key: 'working', label: 'Working' },
+  { key: 'snoozed', label: 'Later' },
+  { key: 'settled', label: 'Settled' },
+] as const;
+export type CategoryKey = (typeof CATEGORY_TABS)[number]['key'];
+
+/**
+ * The Inbox split by what it asks of you (BLG-1446): what needs you, then what's new since you
+ * looked (unread, back from Later or Settled, new outputs), then the rest, each newest first.
+ */
+export function inboxSections(chats: readonly ConvSummary[]): { readonly needs: readonly ConvSummary[]; readonly fresh: readonly ConvSummary[]; readonly rest: readonly ConvSummary[] } {
+  const newest = (l: readonly ConvSummary[]) => [...l].sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
+  const needs = chats.filter((c) => c.needsYou);
+  const fresh = chats.filter((c) => !c.needsYou && (c.unread || c.back || c.fresh));
+  const rest = chats.filter((c) => !needs.includes(c) && !fresh.includes(c));
+  return { needs: newest(needs), fresh: newest(fresh), rest: newest(rest) };
+}
+
+/** A swipe on a row: to the left (its trailing action) and to the right (its leading one), by category. */
+export const SWIPES: Record<CategoryKey, { readonly left?: TriageOption; readonly right?: TriageOption }> = {
+  active: { left: 'settle', right: 'snooze' },
+  working: { right: 'snooze' },
+  snoozed: { left: 'wake' },
+  settled: { left: 'unsettle' },
+};
+
+/** A chat's category with what you just did applied, until the Mac's view says the same (a swipe moves the row at once). */
+export function movedCategory(c: Pick<ConvSummary, 'topic' | 'category'>, moves: ReadonlyMap<string, { readonly to: CategoryKey; readonly at: number }>, now = Date.now()): ConvSummary['category'] {
+  const m = moves.get(c.topic);
+  return m && now - m.at < 8000 && m.to !== c.category ? m.to : c.category;
+}

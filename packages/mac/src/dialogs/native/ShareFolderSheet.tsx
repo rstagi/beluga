@@ -98,7 +98,7 @@ export function ShareFolderSheet({ menu, close }: { readonly menu: Extract<MenuK
   return (
     <Sheet
       title="Share a Folder"
-      subtitle="Friends find it in their Files. Shared to sync, it stays the same on both Macs. Secrets like .env files and keys are never shared."
+      subtitle="Friends find it in their Files. Shared to sync, it stays the same on both computers. Secrets like .env files and keys are never shared."
       icon="share"
       wide
       close={close}
@@ -194,7 +194,7 @@ export function ShareFolderSheet({ menu, close }: { readonly menu: Extract<MenuK
         />
         <span className={s.hint}>
           {can === 'sync'
-            ? 'A synced folder: they can link it to a folder on their Mac, and adds, changes and deletes go both ways while both Macs are online. What they remove goes to your Trash.'
+            ? 'A synced folder: they can link it to a folder on their computer, and adds, changes and deletes go both ways while you’re both online. What they remove goes to your Trash.'
             : 'Read-only: nothing in it changes. They can open its files in Beluga and save copies.'}
         </span>
       </Field>

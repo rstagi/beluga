@@ -150,6 +150,8 @@ describe('the pairing code decides what the agent gets', () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('wrong, used or expired');
+    // It says where to make a new one (B2-87).
+    expect(html).toContain('`beluga mcp pair`');
     expect(html).not.toContain('WRONG-CODE-123');
     expect(service.grants.list()).toEqual([]);
   });
@@ -166,7 +168,9 @@ describe('the pairing code decides what the agent gets', () => {
     clock += PAIRING_CODE_MS + 1;
     const page2 = await fetch(authorizeUrl(clientId));
     const expired = await fetch(`${origin}/authorize`, form({ pending: pendingOf(await page2.text()), code: late, action: 'approve' }));
-    expect(await expired.text()).toContain('wrong, used or expired');
+    const expiredText = await expired.text();
+    expect(expiredText).toContain('wrong, used or expired');
+    expect(expiredText).toContain('Settings › External agents › Make a Code');
     expect(service.grants.list()).toHaveLength(1);
   });
 

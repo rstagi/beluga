@@ -164,14 +164,16 @@ describe('a change follows you', () => {
     const mini = device('cccc000000000003', 'mini', 'computer');
     exchange(mac, box);
     exchange(mac, mini);
-    box.set({ notify: { ...box.prefs.notify, done: false }, runOn: 'best' });
+    box.set({ notify: { ...box.prefs.notify, done: false }, effort: 'low', runOn: 'best' });
     // The computer dials its app.
     exchange(box, mac);
-    expect(mac.prefs.runOn).toBe('best');
+    expect(mac.prefs.effort).toBe('low');
+    // Where new work starts stays each device's own (BLG-1426).
+    expect(mac.prefs.runOn).not.toBe('best');
     expect(mac.prefs.notify.done).toBe(false);
     // The app passes it on to its other computers.
     exchange(mac, mini);
-    expect(mini.prefs.runOn).toBe('best');
+    expect(mini.prefs.effort).toBe('low');
     expect(mini.prefs.notify.done).toBe(false);
   });
 

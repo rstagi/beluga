@@ -1,5 +1,6 @@
 import { SocketClient } from '../../../src/ipc/socket-client.js';
 import { expect, test, type Page } from './fixtures.js';
+import { newWorktreeNoChat } from './helpers.js';
 
 /**
  * A child thread that hits your usage limit (BLG-344): the parent's Threads panel says it waits and
@@ -28,7 +29,7 @@ test('a thread on the usage limit waits, says when it goes on, and its chat has 
   await page.goto('/');
   await expect(sidebar(page)).toBeVisible();
   await sidebar(page).getByRole('button', { name: 'bob-api' }).first().hover();
-  await sidebar(page).getByRole('button', { name: 'New worktree in bob-api', exact: true }).click();
+  await newWorktreeNoChat(page, 'bob-api');
   await page.getByLabel('Worktree name').fill('e2e-limit');
   await composer(page).fill('start threads: capped=claude:usage limit');
   await page.getByRole('button', { name: /Create Worktree/ }).click();

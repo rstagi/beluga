@@ -1,0 +1,39 @@
+/* Settings › Working at once › Now (BLG-1427): what runs and waits, one plain row each. */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.item {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 24px;
+  min-width: 0;
+  color: var(--text-2);
+}
+.title {
+  flex: none;
+  color: var(--text);
+  white-space: nowrap;
+}
+.where {
+  overflow: hidden;
+  color: var(--text-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.state {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.waiting .state {
+  color: var(--info);
+}

@@ -53,6 +53,8 @@ export interface XtermProps {
    * full-screen program like Claude Code draws itself again at each new size.
    */
   readonly settleMs?: number;
+  /** Why you can't type here (another member's item on a factory, BLG-1572): it shows, keys go nowhere. */
+  readonly readOnly?: string;
   /**
    * Keep what's shown against the bottom, the way a chat sits: while the program's lines don't fill
    * the terminal (a fresh start, after it clears), they're drawn at its foot, the prompt last.
@@ -61,9 +63,9 @@ export interface XtermProps {
 }
 
 /** One terminal program, drawn by xterm.js from its raw bytes (the program runs in Beluga). */
-export function Xterm({ termKey, start, focus = true, gpu = true, extend, onKey, settleMs = 0, fromBottom = false }: XtermProps) {
-  const own = useRef({ extend, onKey });
-  own.current = { extend, onKey };
+export function Xterm({ termKey, start, focus = true, gpu = true, extend, onKey, settleMs = 0, fromBottom = false, readOnly }: XtermProps) {
+  const own = useRef({ extend, onKey, readOnly });
+  own.current = { extend, onKey, readOnly };
   const { client } = useBeluga();
   const box = useRef<HTMLDivElement>(null);
   const live = useRef<{ term: Terminal; refit: () => void } | undefined>(undefined);
@@ -161,7 +163,7 @@ export function Xterm({ termKey, start, focus = true, gpu = true, extend, onKey,
       ackNow();
     };
     document.addEventListener('visibilitychange', hidden);
-    const send = (d: string): void => (link ? link.write(d) : void waiting.push(d));
+    const send = (d: string): void => (own.current.readOnly ? undefined : link ? link.write(d) : void waiting.push(d));
     const attach = (): void => {
       if (gone) return;
       const l = client.attachTerminal(termKey, { flow: true });
@@ -306,6 +308,6 @@ export function Xterm({ termKey, start, focus = true, gpu = true, extend, onKey,
     if (box.current) box.current.style.background = themeNow().background;
     t.refit();
   }, [look.fontFamily, look.fontSize, look.lineHeight, look.cursorStyle, look.cursorBlink, look.scrollback, look.macOptionIsMeta, prefs.termTheme]);
-  return <div ref={box} className={s.xterm} />;
+  return <div ref={box} className={s.xterm} title={readOnly} data-read-only={readOnly ? '' : undefined} />;
 }
 

@@ -1,5 +1,6 @@
 import { SocketClient } from '../../../src/ipc/socket-client.js';
 import { expect, test, type Page } from './fixtures.js';
+import { newWorktreeNoChat } from './helpers.js';
 
 /**
  * Harness marks (BLG-345): they show only when the chats listed run two or more harnesses, and they
@@ -25,7 +26,7 @@ async function unfold(page: Page): Promise<void> {
 
 async function startParent(page: Page, name: string, threads: string): Promise<void> {
   await sidebar(page).getByRole('button', { name: 'bob-api' }).first().hover();
-  await sidebar(page).getByRole('button', { name: 'New worktree in bob-api', exact: true }).click();
+  await newWorktreeNoChat(page, 'bob-api');
   await page.getByLabel('Worktree name').fill(name);
   await composer(page).fill(`start threads: ${threads}`);
   await page.getByRole('button', { name: /Create Worktree/ }).click();

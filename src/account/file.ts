@@ -1,15 +1,14 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, createPublicKey, hkdfSync, randomBytes, scryptSync, sign, timingSafeEqual, verify } from 'node:crypto';
 import { z } from 'zod';
 import { DeviceRoster } from '../companion/protocol.js';
-import { CarriedSettings, IDENTITY_FILE, MAX_FILES, MAX_TOTAL_BYTES } from '../machines/always-on-bundle.js';
+import { CarriedSettings, IDENTITY_FILE, MAX_FILES, MAX_TOTAL_BYTES } from '../machines/network-files.js';
 import { type Identity, identityFromPem } from '../net/crypto.js';
 import { portableKey, unportableReason } from './portable-path.js';
 
 /**
  * The .beluga-account file (BLG-1343): your identity and what is you on the network, in one file you
- * can save, carry to another device or system, and sign in with. It holds what the Always On
- * handover moves (identity.json, the network's files and folders, the carried settings) and the
- * device set's roster.
+ * can save, carry to another device or system, and sign in with. It holds identity.json, the
+ * network's files and folders, the carried settings and the device set's roster.
  *
  * Layout, in order:
  *   prelude   "BELUGA-ACCOUNT\n", one byte of format version, the header's length (u32 BE)
@@ -309,7 +308,7 @@ function unpackBody(body: Buffer): AccountContents {
   return { files, settings: meta.settings as CarriedSettings, ...(meta.roster ? { roster: meta.roster as DeviceRoster } : {}), savedAt: meta.savedAt };
 }
 
-/** The same caps as the Always On bundle, and paths every system can make, each once. */
+/** The caps of network-files.ts, and paths every system can make, each once. */
 function checkFiles(files: ReadonlyArray<{ path: string; size: number }>): void {
   if (files.length > MAX_FILES) throw new AccountFileError('too-big');
   let total = 0;

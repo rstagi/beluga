@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import type { PresenceState } from '@beluga/net/mesh/views.js';
 import type { SocketClient } from '@beluga/ipc/socket-client.js';
 import { inApp } from '../lib/boot.js';
-import { IDLE_AWAY_MS, findInvitation, idleStep, presenceFor, rememberIdleAway, selfLine, wasIdleAway } from './net-model.js';
+import { IDLE_REPORT_MS, findInvitation, presenceFor, selfShown } from './net-model.js';
 import { openNet } from './net-sheets.js';
 import { t } from '../i18n/index.js';
 
@@ -21,7 +21,6 @@ export function runNetworkMenuItem(id: string, client: SocketClient): boolean {
   if (id === 'status-set') return openNet({ kind: 'status' }), true;
   const note = client.store.getState().network.self?.presence.note;
   const set = (state: PresenceState, duration?: 'hour' | 'tomorrow'): true => {
-    rememberIdleAway(false);
     void client.api.network['presence.set'](presenceFor(state, { ...(note ? { note } : {}), ...(duration ? { duration } : {}) }));
     return true;
   };
@@ -46,7 +45,8 @@ export function useTrayPresence(client: SocketClient): void {
     let last = '';
     const update = (): void => {
       const self = client.store.getState().network.self;
-      const presence = self ? { state: self.presence.state, line: t(selfLine(self.presence)) } : null;
+      // The chosen status stays ticked; the line says when this Mac reaches nobody (BLG-1594).
+      const presence = self ? { state: self.presence.state, line: t(selfShown(self).line) } : null;
       const key = JSON.stringify(presence);
       if (key === last) return;
       last = key;
@@ -57,7 +57,6 @@ export function useTrayPresence(client: SocketClient): void {
   }, [client]);
 }
 
-const CHECK_MS = 30_000;
 const ACTIVITY = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart', 'focus'] as const;
 
 /** How long since you last used the Mac (the system's idle time in the app; this window's input in a browser). */
@@ -75,52 +74,41 @@ async function idleMs(lastInput: number): Promise<number> {
 }
 
 /**
- * Away when you haven't used the Mac for a while (only if you chose Online), back to Online
- * when you return (only if it was this that made you Away). Which Away it was is kept in
- * storage, not memory: the core keeps your status across reloads, so this must too.
+ * Tell the core how long this Mac was idle, every half minute. The core decides Away for all your
+ * computers at once (src/net/mesh/idle-away.ts, BLG-1501): Away only when none of them is used, and
+ * back to Online when one is. Coming back while Away by idle: said at once, not at the next report.
  */
-export function useIdleAway(client: SocketClient, threshold = IDLE_AWAY_MS): void {
+export function useIdleAway(client: SocketClient, every = IDLE_REPORT_MS): void {
   useEffect(() => {
     let lastInput = Date.now();
-    let checking = false;
-    const check = async (): Promise<void> => {
-      const self = client.store.getState().network.self;
-      if (!self || checking) return;
-      const { state, note } = self.presence;
-      // You chose Do Not Disturb or Appear Offline since: it's yours again.
-      if (state === 'dnd' || state === 'offline') rememberIdleAway(false);
-      checking = true;
+    let reporting = false;
+    const report = async (): Promise<void> => {
+      if (!client.store.getState().network.self || reporting) return;
+      reporting = true;
       try {
-        const step = idleStep({ presence: self.presence, idleMs: await idleMs(lastInput), autoAway: wasIdleAway(), threshold });
-        if (!step) return;
-        // Marked before sending: if the answer is lost, a stale mark on Online is harmless,
-        // but a missing one on Away would leave you Away for good.
-        if (step === 'away') rememberIdleAway(true);
-        await client.api.network['presence.set']({ state: step, ...(note ? { note } : {}) });
-        if (step === 'online') rememberIdleAway(false);
+        await client.api.network['presence.used']({ idleMs: Math.max(0, Math.round(await idleMs(lastInput))) });
       } catch {
-        // The core wasn't reachable (waking from sleep, reconnecting): the next check tries again.
+        // The core wasn't reachable (waking from sleep, reconnecting): the next report tries again.
       } finally {
-        checking = false;
+        reporting = false;
       }
     };
     let pending: ReturnType<typeof setTimeout> | undefined;
     const active = (): void => {
       lastInput = Date.now();
-      // Coming back: say so soon, not at the next check.
-      if (wasIdleAway() && !pending) pending = setTimeout(() => ((pending = undefined), void check()), 300);
+      if (client.store.getState().network.self?.presence.auto && !pending) pending = setTimeout(() => ((pending = undefined), void report()), 300);
     };
     const shown = (): void => {
       if (document.visibilityState === 'visible') active();
     };
     for (const e of ACTIVITY) window.addEventListener(e, active, { passive: true });
     document.addEventListener('visibilitychange', shown);
-    const timer = setInterval(() => void check(), CHECK_MS);
+    const timer = setInterval(() => void report(), every);
     return () => {
       for (const e of ACTIVITY) window.removeEventListener(e, active);
       document.removeEventListener('visibilitychange', shown);
       clearInterval(timer);
       if (pending) clearTimeout(pending);
     };
-  }, [client, threshold]);
+  }, [client, every]);
 }

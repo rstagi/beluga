@@ -188,8 +188,10 @@ describe('Steer on a queued message', () => {
     // Out of the queue at once, into the chat.
     expect(t.card('r2')?.status).not.toBe('queued');
     await waitFor(() => t.card('r2')?.status === 'done');
-    expect(t.card('r2')?.text).toBe('read later');
+    expect(t.card('r2')?.text).toMatch(/\n\nlater$/);
     expect(b.interrupts.map((i) => i.note)).toEqual(['Interrupted: npx playwright test (12m) to read your message']);
+    // The agent reads why its running tool call was stopped, before the message.
+    expect(b.interrupts[0]!.followUp.prompt).toMatch(/^\[Beluga: your last tool call was stopped .*Why: Interrupted: npx playwright test \(12m\) to read your message/);
     expect(t.card('r1')?.text).toContain('Interrupted: npx playwright test (12m) to read your message');
     expect(b.steered).toEqual([]);
     b.live.finish!();
@@ -328,7 +330,7 @@ describe('two steers in a row', () => {
     expect(t.h.promote('r2', { interrupt: true })).toBe(true);
     expect(t.h.promote('r3', { interrupt: true })).toBe(true);
     // Only the first interrupts; the second hasn't hard-stopped the run.
-    expect(b.interrupts.map((i) => i.followUp.prompt)).toEqual(['later']);
+    expect(b.interrupts.map((i) => i.followUp.prompt.endsWith('\n\nlater'))).toEqual([true]);
     // The run is in the first message's turn now: the second goes into it.
     b.live.status = { lastEventAt: Date.now(), between: false };
     release();
@@ -521,7 +523,7 @@ describe('the watchdog taking over a run (KLD-37 on KLD-43’s stop)', () => {
     release();
     const waited = await taking;
     // r2 was answered by its interrupt before the run stopped: nothing of it waits.
-    expect(t.card('r2')?.text).toBe('read later');
+    expect(t.card('r2')?.text).toMatch(/^read \[Beluga: [\s\S]*\n\nlater$/);
     expect(waited).toEqual([]);
     await waitFor(() => t.card('r3')?.status === 'done');
     expect(b.prompts).toEqual(['slow', 'theirs']);

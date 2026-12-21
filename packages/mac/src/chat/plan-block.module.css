@@ -3,7 +3,7 @@
   --tone: var(--claude);
   max-width: var(--chat-max);
   margin: 10px auto;
-  padding: 0 24px 0 68px;
+  padding: 0 var(--chat-side, 24px) 0 calc(var(--chat-side, 24px) + 44px);
 }
 .card {
   overflow: hidden;

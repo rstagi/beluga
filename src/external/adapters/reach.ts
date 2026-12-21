@@ -4,6 +4,9 @@ import { belugaEnv } from '../../core/beluga-env.js';
 import { openTunnel, type Tunnel, waitUntilReachable } from '../../net/tunnel.js';
 import type { RemoteRoute } from '../domain/reach.js';
 
+/** How to log in to Tailscale here: Windows has no sudo, and its app logs in too. */
+export const TAILSCALE_UP = process.platform === 'win32' ? '`tailscale up`' : '`sudo tailscale up`';
+
 /**
  * The HTTPS roads to the external agents' listener, apart from the web port. Tailscale Serve on 8443
  * (never Funnel: only your tailnet reaches it), or a Cloudflare quick tunnel. A quick tunnel's name
@@ -123,7 +126,7 @@ export class ExternalReach {
     } catch {
       throw new Error('Tailscale said something this Beluga cannot read. Is it up to date?');
     }
-    if (self.BackendState !== 'Running') throw new Error(`Tailscale isn't connected here (${self.BackendState ?? 'not running'}). Log in with \`sudo tailscale up\` or the Tailscale app, then try again.`);
+    if (self.BackendState !== 'Running') throw new Error(`Tailscale isn't connected here (${self.BackendState ?? 'not running'}). Log in with ${TAILSCALE_UP} or the Tailscale app, then try again.`);
     const name = (self.Self?.DNSName ?? '').replace(/\.$/, '').toLowerCase();
     if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(name)) throw new Error('Tailscale gave this machine no name. Turn on MagicDNS in the admin console, then try again.');
     return name;
@@ -208,7 +211,7 @@ const defaultRetry = (attempt: number): number => Math.min(60_000, 2000 * 2 ** M
 
 const runProgram: TailscaleRun = (bin, args) =>
   new Promise((resolve, reject) => {
-    execFile(bin, [...args], { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, (err, out, errOut) => {
+    execFile(bin, [...args], { windowsHide: true, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, (err, out, errOut) => {
       if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return reject(Object.assign(new Error('not found'), { code: 'ENOENT' }));
       const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as unknown as { code: number }).code : 1) : 0;
       resolve({ code, out: String(out), err: String(errOut) });

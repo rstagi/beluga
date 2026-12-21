@@ -3,7 +3,11 @@ import { z } from 'zod';
 import type { RoomBridge, SetupTools } from './types.js';
 import { isFullPath } from '../core/home-path.js';
 import { type DialogueTurnTools, endDialogueToolDef } from './dialogue-tools.js';
+import { createFactoryAdminToolDefs } from './factory-admin-tools.js';
+import { createFactoryToolDefs } from './factory-tools.js';
 import { createGatewayToolDefs } from './gateway-tools.js';
+import { continueOnToolDef, runThereToolDef } from './continue-on-tools.js';
+import { createRunSettingsToolDefs } from './run-settings-tools.js';
 
 type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
 
@@ -127,15 +131,21 @@ export function createRoomToolDefs(bridge: RoomBridge) {
   ];
 }
 
-export const CONTINUE_TOOL = 'mcp__beluga__continue_in_worktree';
+export const WORK_IN_PROJECT_TOOL = 'mcp__beluga__work_in_project';
 
-/** For runs in a project's main folder: turn the chat into a new worktree and work there. */
-export function continueInWorktreeToolDef(move: (task: string) => Promise<string>) {
+/** For chats: get a new worktree of a project (or a new scratch project) to work in, with the same conversation. */
+export function workInProjectToolDef(work: (task: string, where?: { readonly project?: string; readonly newProject?: boolean }) => Promise<string>) {
   return tool(
-    'continue_in_worktree',
-    'Move this chat from the read-only main folder of its project to a new worktree. Beluga makes the worktree from the latest origin. The conversation stays the same, and you continue the task there. If you have thread_start, start a thread for a change, and call this only when the user wants this conversation itself to move. If you do not have thread_start, call this as soon as the request needs a change. After this call, end your turn with one short line.',
-    { task: z.string().min(1).max(8000).describe('The change to make, as a complete instruction (it starts the work in the new worktree)') },
-    (a) => guarded(() => move(a.task)),
+    'work_in_project',
+    'Get a new worktree of a project for this chat, before you change any file of that project. Beluga makes it (its own branch, from the latest origin). This chat keeps its conversation; the first worktree becomes your working folder, later ones are extra folders you may change. Call it again for a second worktree (another project, or a separate change). ' +
+      'Set `project` when you are certain which project: the request names it, tags it with @, or the conversation is plainly about it; then the user is not asked. When the work clearly fits no project, set `new_project: true`: Beluga makes and sets up a new project by itself (name, git, README, .gitignore), with no question. Leave both out only when it is truly unclear (between projects, or between a project and a new one): Beluga asks the user. ' +
+      'After this call, end your turn with one short line: you go on there in your next turn.',
+    {
+      task: z.string().min(1).max(8000).describe('The change to make, as a complete instruction (it starts the work in the worktree)'),
+      project: z.string().min(1).max(200).optional().describe('The project to work in (its name). Leave it out when you are not sure.'),
+      new_project: z.boolean().optional().describe('The work clearly fits no project: Beluga makes a new one for it, named from the task.'),
+    },
+    (a) => guarded(() => work(a.task, { ...(a.project ? { project: a.project } : {}), ...(a.new_project ? { newProject: true } : {}) })),
   );
 }
 
@@ -152,7 +162,19 @@ export function setProjectSetupToolDef(setup: SetupTools) {
   );
 }
 
-/** The Beluga tools for one run: the room's, plus continue_in_worktree in a main folder, plus set_project_setup in a worktree, plus end_dialogue in a dialogue's turn. */
-export function createRoomTools(bridge: RoomBridge, move?: (task: string) => Promise<string>, setup?: SetupTools, dialogue?: DialogueTurnTools) {
-  return toolSuite({ name: 'beluga', version: '0.1.0', tools: [...createRoomToolDefs(bridge), ...createGatewayToolDefs(bridge), ...(move ? [continueInWorktreeToolDef(move)] : []), ...(setup ? [setProjectSetupToolDef(setup)] : []), ...(dialogue ? [endDialogueToolDef(dialogue)] : [])] });
+/** For your own runs in a worktree: how its setup is going, and waiting for it (BLG-1457). */
+export function setupStatusToolDef(status: (wait: boolean) => Promise<string>) {
+  return tool(
+    'setup_status',
+    "How this worktree's setup (the project's setup command, which runs in the background while you work) is going: running (which step, for how long, its last line), done or failed, and where its full log is. With wait: true it returns when setup ends (or after some minutes; call it again). Call it before you build, test or run what needs the installed dependencies.",
+    {
+      wait: z.boolean().default(false).describe('Wait until setup ends'),
+    },
+    (a) => guarded(async () => status(a.wait)),
+  );
+}
+
+/** The Beluga tools for one run: the room's, plus work_in_project in a chat, plus set_project_setup in a worktree, plus end_dialogue in a dialogue's turn. */
+export function createRoomTools(bridge: RoomBridge, move?: (task: string, where?: { readonly project?: string; readonly newProject?: boolean }) => Promise<string>, setup?: SetupTools, dialogue?: DialogueTurnTools, yourRun = false) {
+  return toolSuite({ name: 'beluga', version: '0.1.0', tools: [...createRoomToolDefs(bridge), ...createGatewayToolDefs(bridge), ...createFactoryToolDefs(bridge), ...(bridge.factoryAdmin?.admins().length ? createFactoryAdminToolDefs(bridge) : []), ...(bridge.places ? [continueOnToolDef(bridge.places)] : []), ...(bridge.places?.runThere ? [runThereToolDef(bridge.places)] : []), ...(bridge.settings ? createRunSettingsToolDefs(bridge.settings, () => ({ yourRun, ...(bridge.factoryTurn?.() ? { factory: bridge.factoryTurn()! } : {}) })) : []), ...(move ? [workInProjectToolDef(move)] : []), ...(setup ? [setProjectSetupToolDef(setup)] : []), ...(setup?.status ? [setupStatusToolDef((w) => setup.status!(w))] : []), ...(dialogue ? [endDialogueToolDef(dialogue)] : [])] });
 }

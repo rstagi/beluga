@@ -9,7 +9,7 @@ import { useClock } from '../../lib/window-active.js';
 import { copyText } from '../../lib/copy.js';
 import { openWithDefaultApp, revealInFinder } from '../../lib/files.js';
 import { pickFiles } from '../../lib/projects.js';
-import { revealLabel } from '../../lib/os-words.js';
+import { fileManager, revealLabel } from '../../lib/os-words.js';
 import { type Where, behindFor, localCrumbs, namesText, shareAt, shortDate } from './files-page-model.js';
 import { LinkCard, MyShareCard } from './SyncCards.js';
 import { Crumbs } from './Crumbs.js';
@@ -172,7 +172,7 @@ export function LocalFolder({ path, home, homeName, narrow, onGo }: { path: stri
               </div>
             </ActionsContext>
           ))}
-          {listing && listing.path === path && !entries.length && !error ? <Empty icon="folder" title="This folder is empty" detail="Drop files here from Finder, or use Copy Files Here." /> : null}
+          {listing && listing.path === path && !entries.length && !error ? <Empty icon="folder" title="This folder is empty" detail={`Drop files here from ${fileManager()}, or use Copy Files Here.`} /> : null}
         </div>
       </div>
     </>

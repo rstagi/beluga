@@ -17,7 +17,11 @@ export const current = (p: Presence, now = Date.now()): Presence => (p.until !==
 /** What others are told. */
 export const shown = (p: Presence, now = Date.now()): Presence => {
   const c = current(p, now);
-  return c.state === 'offline' ? HIDDEN : c;
+  if (c.state === 'offline') return HIDDEN;
+  // Friends see an Away the idle rule made as Away; only your own computers need to know it was that.
+  if (!c.auto) return c;
+  const { auto: _auto, ...told } = c;
+  return told;
 };
 
 export function loadPresence(file: string): Presence {
@@ -32,6 +36,7 @@ export function savePresence(file: string, p: Presence): Presence {
     ...(valid.note?.trim() ? { note: valid.note.trim() } : {}),
     ...(valid.emoji?.trim() ? { emoji: valid.emoji.trim() } : {}),
     ...(valid.until ? { until: valid.until } : {}),
+    ...(valid.auto && valid.state === 'away' ? { auto: true as const } : {}),
   };
   writeJson(file, clean);
   return clean;

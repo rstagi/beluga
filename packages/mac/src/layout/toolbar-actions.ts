@@ -1,4 +1,5 @@
-import { type BranchState, branchState, notOnPr, notOnPrLabel, onGitHub, prBlocker } from '@beluga/core/branch-state.js';
+import { shortBranch } from '@beluga/shared/branch-label.js';
+import { type BranchState, boardOptions, branchState, notOnPr, notOnPrLabel, onGitHub, prBlocker, worktreeTasks } from '@beluga/core/branch-state.js';
 import type { AppState } from '@beluga/core/store.js';
 import { type PlanOwner, planOwnerOf } from '@beluga/core/plans/owner.js';
 import { planTitle } from '@beluga/core/plans/model.js';
@@ -67,6 +68,7 @@ const ICON: Record<WorkspaceAction, IconName> = {
   merge_claude: 'merge',
   finder: 'folder',
   fork: 'branch',
+  move_project: 'branch',
   archive: 'archive',
   restore: 'archive',
   delete: 'x',
@@ -105,15 +107,17 @@ function labelOf(b: WorkspaceButton, pr: boolean): string {
     case 'review_claude':
       return 'Ask Your Agent to Review…';
     case 'commit':
-      return 'Commit…';
+      return `${b.label}…`;
     case 'merge':
-      return 'Merge Locally…';
+      return `${b.label}…`;
     case 'compact':
       return 'Compact…';
     case 'finder':
       return revealLabel();
     case 'fork':
       return 'Fork…';
+    case 'move_project':
+      return 'Work in a Project…';
     case 'archive':
       return 'Archive…';
     case 'delete':
@@ -188,6 +192,8 @@ export function pickPrimary(state: AppState, ws: Workspace, all: readonly ToolAc
   const merge = by('merge');
   if (merge) {
     const into = mergeTargetOf(state, ws);
+    // A Plastic task merges on the server, into the branch it began from, named by its own name (B2-110).
+    if (ws.plasticTask) return { ...merge, label: `Merge into ${shortBranch(into)}`, hint: `Shows what would merge into ${into} on Plastic and checks it first; nothing changes until you confirm` };
     return { ...merge, label: `Merge Locally into ${into}`, hint: `Its commits become one commit on ${into} on ${thisComputer()}: shows what would merge and checks it first; nothing changes until you confirm` };
   }
   const run = all.find((x) => x.action === 'run' || x.action === 'stop_run');
@@ -203,7 +209,7 @@ const SECTIONS: ReadonlyArray<readonly ToolAction['action'][]> = [
   ['run'],
   ['commit', 'pr', 'resolve_pr', 'fix_checks', 'review_claude', 'merge', 'merge_anyway', 'merge_claude'],
   ['compact', 'share'],
-  ['finder', 'fork', 'setup'],
+  ['finder', 'fork', 'move_project', 'setup'],
   ['continue_after_merge', 'restore', 'archive', 'delete'],
 ];
 
@@ -226,7 +232,7 @@ export function toolbarActions(state: AppState, ws: Workspace): ToolbarActions {
   }), ...(withDelete ? [ws.kind === 'worktree' ? DELETE : { ...DELETE, hint: 'Remove it from Beluga and delete the conversation' }] : [])];
   const owner = ws.archived ? undefined : planOwnerOf(state.plans, state.board, ws.id);
   const all = owner ? asPlanTask(own, owner, pr) : own;
-  const branch = branchState(state, ws, { planned: Boolean(owner), pins: state.prefs.branchPins });
+  const branch = branchState(state, ws, { planned: Boolean(owner), task: worktreeTasks(state.board.issues, ws.id).length > 0, ...boardOptions(state.board, ws), pins: state.prefs.branchPins });
   // The branch's own steps lead (Squash and Merge, Resolve with Claude, Continue After Merge…); a plan's task keeps Open Plan.
   const primary = branch?.steps.length ? undefined : pickPrimary(state, ws, all);
   const shown = (a: ToolAction): boolean => a.action !== primary?.action || isPrStep(primary.action);

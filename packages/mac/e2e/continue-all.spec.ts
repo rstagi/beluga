@@ -2,7 +2,7 @@ import { expect, test, type Page } from './fixtures.js';
 
 /**
  * The connection to Anthropic dropped in several chats at once (BLG-1273): the failed card offers
- * Continue All N Chats and Continue This Chat, and a toast names the chats it went to. The demo's
+ * Continue All N Chats and Continue This Chat. The demo's
  * Claude fails this way when told "connection lost" (src/agent/mock.ts).
  */
 
@@ -43,6 +43,5 @@ test('an outage in several chats continues them all in one click', async ({ page
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/continue-all.png` });
 
   await all.click();
-  await expect(page.getByText(/Continued 3 chats: This chat, /)).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/continue-all-sent.png` });
 });

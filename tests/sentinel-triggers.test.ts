@@ -10,6 +10,7 @@ import { Board } from '../src/core/board/board.js';
 import { belugaCursor, belugaEvent, remembered } from '../src/core/sentinel/triggers/beluga.js';
 import { ghTrouble, lookGitHub, startGitHub, type GitHubCursor } from '../src/core/sentinel/triggers/github.js';
 import { Triggers } from '../src/core/sentinel/triggers/index.js';
+import { type PlasticCursor, branchChangesets, parseChangesets, plasticStep, startPlastic } from '../src/core/sentinel/triggers/plastic.js';
 import { NO_SENTRY_TOKEN, type SentryCursor, fetchSentry, parseSentryIssues, sentryStep, startSentry } from '../src/core/sentinel/triggers/sentry.js';
 import { NO_STRIPE, type StripeCursor, lookStripe, moneyText, startStripe } from '../src/core/sentinel/triggers/stripe.js';
 import { type FetchLike, MAX_BACKOFF_MS, TROUBLE_MS, type TriggerDeps, type TriggerEvent, startPolling } from '../src/core/sentinel/triggers/types.js';
@@ -346,6 +347,53 @@ describe('Sentry', () => {
       const stop = startSentry(t, k.ctx, { store: new Store(initialState('room')), selfId: () => 'me', fetch: jsonFetch(() => ({ body: [] })), env: () => ({}) });
       await vi.advanceTimersByTimeAsync(1);
       expect(k.troubles).toEqual([NO_SENTRY_TOKEN]);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('Plastic', () => {
+  const out = (...cs: Array<[number, string, string]>): string => cs.map(([id, owner, comment]) => `${id}|#|${owner}|#|2026-11-30 10:00|#|${comment}#~#`).join('\n');
+
+  it('reads cm find’s changesets, a comment of several lines included', () => {
+    expect(parseChangesets(`${out([58, 'ada', 'Fix the login\nand the logout'], [57, 'bo', ''])}\nTotal: 2`)).toEqual([
+      { id: 58, owner: 'ada', date: '2026-11-30 10:00', comment: 'Fix the login\nand the logout' },
+      { id: 57, owner: 'bo', date: '2026-11-30 10:00', comment: '' },
+    ]);
+  });
+
+  it('notes the head first, then fires each newer changeset once, oldest first', async () => {
+    const a = plasticStep('/main', parseChangesets(out([57, 'bo', 'old'])), undefined);
+    expect(a).toEqual({ events: [], cursor: { changeset: 57 } });
+    const b = plasticStep('/main', parseChangesets(out([59, 'ada', 'second'], [58, 'bo', 'first'], [57, 'bo', 'old'])), a.cursor);
+    expect(b.events.map((e) => (e.payload as { changeset: number }).changeset)).toEqual([58, 59]);
+    expect(b.events[0]!.summary).toBe('Plastic: cs:58 on /main by bo: first');
+    expect(plasticStep('/main', parseChangesets(out([59, 'ada', 'second'])), b.cursor).events).toEqual([]);
+    // cm is asked about the branch in the project's Plastic workspace.
+    const asked: Array<{ cwd: string; args: readonly string[] }> = [];
+    await branchChangesets(async (cwd, args) => (asked.push({ cwd, args }), out([60, 'ada', 'x'])), path.join('p', 'game'), 'main/task-1');
+    expect(asked[0]!.cwd).toBe(path.join('p', 'game'));
+    expect(asked[0]!.args.slice(0, 3)).toEqual(['find', 'changeset', "where branch='/main/task-1' order by changesetid desc limit 20"]);
+  });
+
+  it('watches the project’s own branch, and says so when the project isn’t on Plastic', async () => {
+    const t = { kind: 'plastic' as const };
+    vi.useFakeTimers();
+    try {
+      const asked: string[] = [];
+      const deps = (on: boolean): TriggerDeps => ({ store: new Store(initialState('room')), selfId: () => 'me', cm: async (_cwd, args) => (asked.push(String(args[2])), out([57, 'bo', 'x'])), plasticOf: () => (on ? { root: 'game', branch: '/dev' } : undefined) });
+      const off = context<PlasticCursor>(sentinel(t));
+      const stopOff = startPlastic(t, off.ctx, deps(false));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(off.troubles[0]).toMatch(/isn’t on Plastic/);
+      stopOff();
+      const on = context<PlasticCursor>(sentinel(t));
+      const stop = startPlastic(t, on.ctx, deps(true));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(asked).toEqual(["where branch='/dev' order by changesetid desc limit 20"]);
+      expect(on.ctx.cursor()).toEqual({ changeset: 57 });
       stop();
     } finally {
       vi.useRealTimers();

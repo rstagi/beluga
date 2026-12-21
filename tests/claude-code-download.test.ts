@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { claudeCodeBinary, claudeCodePin, installClaudeCode } from '../src/agent/claude-code.js';
+import { tarCommand } from '../src/shared/tar.js';
 
 /** A tarball shaped like npm's platform package (package/claude, package/claude.exe on Windows), and its npm integrity. */
 function fakePackage(dir: string, body: string): { tgz: string; integrity: string } {
@@ -13,7 +14,7 @@ function fakePackage(dir: string, body: string): { tgz: string; integrity: strin
   writeFileSync(path.join(src, 'package', process.platform === 'win32' ? 'claude.exe' : 'claude'), body);
   writeFileSync(path.join(src, 'package', 'README.md'), 'readme');
   const tgz = path.join(dir, `pkg-${body.length}.tgz`);
-  execFileSync('tar', ['-czf', tgz, '-C', src, 'package']);
+  execFileSync(tarCommand(), ['-czf', tgz, '-C', src, 'package']);
   return { tgz, integrity: `sha512-${createHash('sha512').update(readFileSync(tgz)).digest('base64')}` };
 }
 

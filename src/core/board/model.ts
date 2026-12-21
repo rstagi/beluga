@@ -47,6 +47,9 @@ export const MAX_STAGE_NAME = 32;
 /** An added stage's id (a built-in stage's is its status). */
 export const STAGE_ID = /^st_[A-Za-z0-9_-]{1,30}$/;
 
+/** Why a start failed, as a code (B2-159): the start code tells only these apart. */
+export type StartFailure = 'interrupted' | 'error';
+
 /** Statuses Beluga moves tasks into by itself (starting, review, merging, canceling): a pipeline keeps a stage for each. */
 export const NEEDED_STATUSES: readonly IssueStatus[] = ['todo', 'in_progress', 'in_review', 'done', 'canceled'];
 
@@ -143,7 +146,7 @@ export type Actor =
       readonly agent?: AgentRef;
       /** An external agent did it, through its grant. It stays kind `claude`, so every rule that holds an agent back applies to it. */
       readonly external?: ExternalActor;
-      /** Working for a friend who asked it (BLG-701): "Kayra's Claude, for Bran". */
+      /** Working for a friend who asked it (BLG-701): "Kayra's Claude, for Theo". */
       readonly for?: { readonly id: string; readonly name: string };
     }
   | { readonly kind: 'beluga' };
@@ -256,6 +259,24 @@ export interface IssuePr {
   readonly review?: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED';
 }
 
+/**
+ * How a task's own land went (Issue.land, B2-160). reason: held for open `blockers` or `criteria`;
+ * solving or stopped on a `conflict`, the main folder's own changes (`dirty`), a main folder on
+ * another branch (`wrong_branch`), a Plastic folder behind its branch (`moved`), conflict markers
+ * still there (`unsolved`), another task's turn in the main folder (`turn`), or an `error`.
+ */
+export interface LandState {
+  readonly state: 'held' | 'solving' | 'stopped' | 'landed';
+  readonly reason?: 'blockers' | 'criteria' | 'conflict' | 'dirty' | 'wrong_branch' | 'moved' | 'unsolved' | 'turn' | 'error';
+  /** In words. */
+  readonly why?: string;
+  readonly files?: readonly string[];
+  /** How many times in a row its agent was asked to solve it (a conflict, or the main folder's own changes). The limit is one ask per kind in a row: a second conflict, or a second refusal for the main folder's own changes, stops. */
+  readonly tries?: number;
+  /** landed, a Plastic task: what the main folder did after the merge on the server, as merge_worktree's mainFolder. */
+  readonly mainFolder?: { readonly kind: 'updated' | 'up_to_date' | 'skipped' | 'failed'; readonly message: string };
+}
+
 export interface Issue {
   readonly id: string;
   /** "BOB-12": its board's prefix and the task's number on it. */
@@ -302,6 +323,11 @@ export interface Issue {
   readonly pr?: IssuePr;
   /** Its worktree went away (archived or deleted) before it was done: screens ask what's next. */
   readonly worktreeGone?: boolean;
+  /**
+   * An external start in flight (B2-155): preparing while its worktree is made, until its agent
+   * starts; failed (and why) when that went wrong. Gone once its agent started.
+   */
+  readonly starting?: { readonly state: 'preparing' | 'failed'; readonly at: number; readonly why?: string; /** A failed one: a Beluga restart cut it short, or an error (its text in why). */ readonly reason?: StartFailure };
   /** It was kept out of review: an acceptance criterion is neither ticked nor explained (see criteria.ts). */
   readonly needsChecks?: boolean;
   /**
@@ -309,6 +335,17 @@ export interface Issue {
    * nor explained (BLG-952): kept In Review, held, instead of Done; settling them makes it Done.
    */
   readonly mergedHeld?: boolean;
+  /**
+   * How its worktree's own land (Straight to main) last went (B2-160): held while a blocker or an
+   * acceptance criterion is open (B2-156), its agent solving a conflict or the main folder's own
+   * changes, stopped, or landed. Undefined: it never tried.
+   */
+  readonly land?: LandState;
+  /**
+   * Its worktree merged into main on this computer and main isn't pushed (BLG-1391): In Review, not
+   * Done, until `upstream` ("origin/main") has commit `tip`'s work (see BoardWork.checkOrigin).
+   */
+  readonly unpushed?: { readonly tip: string; readonly upstream: string };
   readonly proof: readonly Proof[];
   readonly activity: readonly Activity[];
   readonly createdAt: number;
@@ -322,6 +359,8 @@ export interface Issue {
   readonly origin: 'manual' | 'worktree' | 'claude' | 'plan' | 'sync' | 'github';
   /** The plan it's part of: the plan, its milestone and its task there (ids). */
   readonly plan?: IssuePlan;
+  /** Opened by an agent working a plan's task (B2-127): that plan, milestone and task. Outside the plan until it's added; this computer's own. */
+  readonly proposedBy?: IssuePlan;
   /** The same task in another tracker (Linear), kept in step by sync (core/board/sync). */
   readonly link?: IssueLink;
   /** The GitHub issue it's for (made from it in Issues): its pull request says "Fixes #n", so merging closes the issue. */
@@ -445,6 +484,8 @@ export interface BoardProject {
   readonly repos?: readonly string[];
   /** Its own pipeline; left out: the built-in one. Ignored while the board syncs with a tracker. */
   readonly pipeline?: readonly Stage[];
+  /** A Plastic project's finished tasks go to a Plastic code review instead of merging (left out: they merge). */
+  readonly plasticFinish?: 'review';
 }
 
 /** A board of its own (made in Tasks, covering the repos it names), not one repo's. */

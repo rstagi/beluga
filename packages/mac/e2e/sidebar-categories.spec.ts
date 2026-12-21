@@ -15,7 +15,7 @@ const unfold = async (page: Page, title: string): Promise<void> => {
 };
 
 async function setCategories(page: Page, on: boolean): Promise<void> {
-  await page.keyboard.press('Meta+,');
+  await page.keyboard.press('ControlOrMeta+,');
   await page.getByRole('button', { name: 'Appearance' }).click();
   const toggle = page.getByRole('switch', { name: 'Sidebar categories' });
   if ((await toggle.getAttribute('aria-checked')) !== String(on)) await toggle.click();
@@ -36,7 +36,7 @@ test.beforeEach(async ({ page }) => {
 
 test('the setting swaps Unread and Chats for the categories, folds Projects, and gives your folds back', async ({ page }) => {
   await setCategories(page, false);
-  const chatsHead = sidebar(page).getByRole('button', { name: 'Chats', exact: true });
+  const chatsHead = sidebar(page).locator('section').getByRole('button', { name: 'Chats', exact: true });
   await chatsHead.click();
   await expect(chatsHead).toHaveAttribute('aria-expanded', 'false');
   const projects = sidebar(page).getByRole('button', { name: 'Projects', exact: true });
@@ -96,7 +96,7 @@ test.describe('with the setting on', () => {
     await expect(inList(page, 'Inbox', 'add-auth')).toBeVisible();
   });
 
-  test("a question moves a chat to Inbox with 'Input', from Working and from Later", async ({ page }) => {
+  test("a question moves a chat to Inbox with 'Input' from Working; in Later it waits for the reminder (BLG-74)", async ({ page }) => {
     test.setTimeout(120_000);
     await openFromInbox(page, 'new-hero');
     const asked = inList(page, 'Inbox', 'new-hero');
@@ -122,8 +122,44 @@ test.describe('with the setting on', () => {
     await inList(page, 'Working', 'new-hero').hover();
     await page.getByRole('button', { name: 'Remind me later about new-hero' }).click();
     await page.getByRole('menuitem', { name: /^In 3 Hours/ }).click();
-    await expect(inList(page, 'Later', 'new-hero')).toBeVisible();
+    const later = inList(page, 'Later', 'new-hero');
+    await unfold(page, 'Later');
+    await expect(later).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('01-later-before-ask.png') });
+    // It asks while put off, in another chat's view: the bell keeps its notice already read, and
+    // nothing waits there for you (no pop-up, no count) till its time (BLG-74).
+    await page.getByRole('button', { name: /^Notifications/ }).first().click();
+    const centre = page.getByRole('dialog', { name: 'Notifications' });
+    const notice = centre.getByRole('region', { name: /^(Today|Earlier)$/ }).getByRole('listitem').filter({ hasText: /session store/ });
+    await expect(notice.first()).toBeVisible({ timeout: 60_000 });
+    await expect(centre.getByRole('region', { name: 'Waiting for you' }).filter({ hasText: /session store/ })).toHaveCount(0);
+    // Nor in the side panel's Needs you.
+    await expect(page.getByRole('button', { name: /A question in new-hero/ })).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath('02-bell-quiet-during-later.png') });
+    await page.keyboard.press('Escape');
+    // Later wins: it stays there with no Input (open it to see the ask).
+    await later.click();
+    await expect(page.getByRole('button', { name: /Signed cookies/ })).toBeVisible({ timeout: 60_000 });
+    await expect(later).toBeVisible();
+    await expect(later.locator('[data-status="need"]')).toHaveCount(0);
+    await expect(inList(page, 'Inbox', 'new-hero')).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath('03-asked-stays-in-later.png') });
+    // Its time ends (Show Again Now): it comes back to the Inbox, still asking.
+    await later.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: /Show Again Now/ }).click();
+    await expect(asked.locator('[data-status="need"]')).toHaveText('Input', { timeout: 15_000 });
+    await page.screenshot({ path: test.info().outputPath('04-back-in-inbox-with-input.png') });
     await answer();
+  });
+
+  test('Settings › Notifications › Mute chats in Later is on by default (BLG-74)', async ({ page }) => {
+    await page.keyboard.press('ControlOrMeta+,');
+    await page.getByRole('button', { name: 'Notifications', exact: true }).click();
+    const mute = page.getByRole('switch', { name: 'Mute chats in Later' });
+    await mute.scrollIntoViewIfNeeded();
+    await expect(mute).toHaveAttribute('aria-checked', 'true');
+    await page.screenshot({ path: test.info().outputPath('05-setting-mute-later.png') });
+    await page.keyboard.press('Escape');
   });
 
   test('settles a chat from its row, sends a message there and sees it in Working', async ({ page }) => {
@@ -288,4 +324,23 @@ test('a chat put off with the setting off is in Later once it is on, Remind Me L
   await page.getByRole('menuitem', { name: /^Archive/ }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: /^Archive/ }).click();
   await expect(list(page, 'Inbox').getByRole('button', { name: 'Chats Options' })).toBeVisible();
+});
+
+test('"Start a new chat" ends Chats and the Inbox, always shown, and starts a chat as the hover "+" does', async ({ page }) => {
+  const start = (title: string): Locator => list(page, title).getByRole('button', { name: 'Start a new chat', exact: true });
+  // Off: the one list of chats, Chats, ends with it.
+  await setCategories(page, false);
+  const inChats = sidebar(page).getByRole('button', { name: 'Start a new chat', exact: true });
+  await expect(inChats).toHaveCount(1);
+  if (process.env.E2E_SHOTS) await sidebar(page).screenshot({ path: `${process.env.E2E_SHOTS}/sidebar-chats.png` });
+  await inChats.click();
+  await expect(page.getByText('Nothing is created until you send the first message')).toBeVisible();
+
+  await setCategories(page, true);
+  await expect(start('Inbox')).toBeVisible();
+  if (process.env.E2E_SHOTS) await sidebar(page).screenshot({ path: `${process.env.E2E_SHOTS}/sidebar-inbox.png` });
+  // A real button you reach with the keyboard.
+  await start('Inbox').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Nothing is created until you send the first message')).toBeVisible();
 });

@@ -8,16 +8,18 @@ const ownApi = (at: string): boolean => Boolean(cnbRepoOf(at) || azureRepoOf(at)
 import { originRepo } from '../../workspaces/github.js';
 import { createPr, explainMergeError, findPr, hasGh, mergePr, prStep, pushForPr } from '../../workspaces/pr.js';
 import type { PlanPr } from './model.js';
+import { plasticPlanGit } from './plan-plastic.js';
 import type { WorkspaceController } from '../workspace-controller.js';
 
 /**
  * What a plan does in git: its branch (plan/<slug>, from main), passed milestones merged into it,
  * merged worktrees cleared away, and the branch reaching main as one pull request (or merged here).
- * The pilot only sees this (tests give it a fake).
+ * The pilot only sees this (tests give it a fake). A Plastic-mode project's plans do it on Plastic
+ * (plan-plastic.ts).
  */
 export interface PlanGit {
-  /** The plan's branch, made from main unless it's there → whether it was made. */
-  ensureBranch(projectId: string, branch: string): Promise<{ readonly made: boolean }>;
+  /** The plan's branch, made from main unless it's there → whether it was made, and its name when it isn't `branch` (Plastic's). */
+  ensureBranch(projectId: string, branch: string): Promise<{ readonly made: boolean; readonly branch?: string }>;
   /** Merge task branches into the plan's branch (--no-ff; those already in it skipped). */
   mergeInto(projectId: string, into: string, branches: readonly string[]): Promise<CombineResult>;
   /** Main as GitHub has it now (fetched): what the plan's branch catches up with when its PR conflicts. */
@@ -44,8 +46,12 @@ export interface PlanGit {
   mergeLocal(projectId: string, branch: string): Promise<MergeResult>;
   /** Of `branches`, those that are there and not in `into`: work a milestone would pass without. */
   notIn?(projectId: string, into: string, branches: readonly string[]): Promise<string[]>;
+  /** A Plastic code review on the plan's branch instead of merging it (the board's "Finished tasks: Request a Plastic review"); findPr follows it. Undefined: the project has none (git). */
+  review?(projectId: string, branch: string, title: string): Promise<PlanPr | undefined>;
   /** Of `branches`, those with no branch of that name here (deleted outside Beluga): nothing of them to merge. */
   gone?(projectId: string, branches: readonly string[]): Promise<string[]>;
+  /** The commit a branch is at (a milestone's check names it). Undefined: no such branch, or not git. */
+  headOf?(projectId: string, branch: string): Promise<string | undefined>;
   /**
    * Where origin isn't GitHub (cnb.cool, GitLab, Gitee, a company server): the plan's branch pushed to
    * it, with where to open its merge request. Undefined: nothing to push to (no origin, or GitHub,
@@ -56,7 +62,36 @@ export interface PlanGit {
   pushMain?(projectId: string): Promise<string | undefined>;
 }
 
+export const NOT_ON_GITHUB = 'This project isn’t on GitHub: merge the plan into main here instead';
+
+/** Git's, or Plastic's for a Plastic-mode project, per call. */
 export function planGitOf(controller: WorkspaceController): PlanGit {
+  const git = gitPlanGit(controller);
+  const plastic = plasticPlanGit(controller, git);
+  const on = (projectId: string): PlanGit => (controller.manager.repoProject(projectId).plastic?.native ? plastic : git);
+  return {
+    ensureBranch: (p, branch) => on(p).ensureBranch(p, branch),
+    mergeInto: (p, into, branches) => on(p).mergeInto(p, into, branches),
+    mainRef: (p) => on(p).mainRef(p),
+    inMain: (p, branch) => on(p).inMain(p, branch),
+    retire: (p, ws, branch, into) => on(p).retire(p, ws, branch, into),
+    findPr: (p, branch) => on(p).findPr(p, branch),
+    openPr: (p, branch, title, body) => on(p).openPr(p, branch, title, body),
+    push: (p, branch) => on(p).push(p, branch),
+    mergePr: (p, number, opts) => on(p).mergePr(p, number, opts),
+    mergeLocal: (p, branch) => on(p).mergeLocal(p, branch),
+    notIn: async (p, into, branches) => (await on(p).notIn?.(p, into, branches)) ?? [],
+    review: async (p, branch, title) => on(p).review?.(p, branch, title),
+    gone: async (p, branches) => (await on(p).gone?.(p, branches)) ?? [],
+    headOf: async (p, branch) => on(p).headOf?.(p, branch),
+    publish: async (p, branch) => on(p).publish?.(p, branch),
+    pushMain: async (p) => on(p).pushMain?.(p),
+    landed: async (p, branch) => on(p).landed?.(p, branch),
+    markReady: async (p, number) => on(p).markReady?.(p, number),
+  };
+}
+
+function gitPlanGit(controller: WorkspaceController): PlanGit {
   const m = controller.manager;
   const root = (projectId: string): string => m.repoProject(projectId).root;
   /** origin's address where it isn't GitHub (undefined: none, or GitHub). */
@@ -75,6 +110,7 @@ export function planGitOf(controller: WorkspaceController): PlanGit {
       for (const b of branches) if (!(await tryGit(at, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`]))) out.push(b);
       return out;
     },
+    headOf: async (projectId, branch) => (await tryGit(root(projectId), ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]))?.trim() || undefined,
     publish: async (projectId, branch) => {
       const at = root(projectId);
       const origin = await otherOrigin(at);
@@ -114,7 +150,7 @@ export function planGitOf(controller: WorkspaceController): PlanGit {
     findPr: (projectId, branch) => findPr(root(projectId), branch),
     openPr: async (projectId, branch, title, body) => {
       // No GitHub origin (none, or Plastic): the plan merges into main here.
-      if (!originRepo(root(projectId)) && !ownApi(root(projectId))) throw new Error('This project isn’t on GitHub: merge the plan into main here instead');
+      if (!originRepo(root(projectId)) && !ownApi(root(projectId))) throw new Error(NOT_ON_GITHUB);
       return createPr(root(projectId), { base: await m.defaultBranchName(projectId), head: branch, title, body });
     },
     // A merge commit, keeping each milestone's merges.

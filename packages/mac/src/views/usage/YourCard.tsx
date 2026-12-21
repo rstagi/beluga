@@ -4,6 +4,7 @@ import { type StatsSnapshot, dailySeries, streaks, totalsBy, totalsOf } from '@b
 import { Icon } from '../../components/Icon.js';
 import { Button, cx, personColor } from '../../components/ui.js';
 import { useAvatarUrl } from '../../lib/avatars.js';
+import { ownNameOf } from '../../lib/own-name.js';
 import { drawBack, drawFront, drawStrap, loadPicture } from './card-face.js';
 import { FlatPass, type PassFaces } from './FlatPass.js';
 import { calendar, duration } from './stats-model.js';
@@ -121,7 +122,7 @@ export function serialOf(id: string): string {
 function useYou(state: AppState): { name: string; id: string; picture?: string } {
   const self = state.network.self;
   const id = self?.peerId ?? state.selfId;
-  const name = self?.name || state.self?.name || 'You';
+  const name = ownNameOf(state) || 'You';
   const picture = useAvatarUrl(id);
   return { name, id, ...(picture ? { picture } : {}) };
 }

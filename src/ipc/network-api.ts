@@ -32,6 +32,12 @@ export const NETWORK_API = {
   'network.friends.accept': { args: z.tuple([invitation]) },
   'network.friends.cancelInvite': { args: z.tuple([z.string().regex(/^[0-9a-f]{16}$/)]) },
   'network.friends.remove': { args: z.tuple([peerId]) },
+  // Chats kept under ids that are no longer friends (BLG-1480): → OlderChatView[], newest first.
+  'network.friends.olderChats': { args: z.tuple([]) },
+  // Fold an older chat (first id) into a friend (second): its messages, unread count, trust and team links, on this Mac only.
+  'network.friends.mergeChat': { args: z.tuple([peerId, peerId]) },
+  // Keep sealed updates for this friend's computers while one of them is off (BLG-1482, opt-in), or stop.
+  'network.friends.holdUpdates': { args: z.tuple([peerId, z.boolean()]) },
   // Ask someone in your room to be friends: a one-time invitation only they may use, sent to them over the room: → { name }.
   'network.friends.addFromRoom': { args: z.tuple([peerId]) },
   // Answer a friend request someone in your room sent you (true: accept it, pairing your Macs): → who you're now friends with.
@@ -64,6 +70,8 @@ export const NETWORK_API = {
   // `offline` means appear offline (you keep receiving).
   'network.presence.set': { args: z.tuple([Presence]) },
   'network.presence.get': { args: z.tuple([]) },
+  // How long since this computer was last used (the app, every half minute): Away when none of yours is (BLG-1501). → your status.
+  'network.presence.used': { args: z.tuple([z.object({ idleMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) })]) },
   // Your profile picture (base64 of a PNG, JPEG, WebP or GIF up to 96 KB; null takes it away): friends and people
   // in your groups get it once and keep it. → its checksum.
   'network.avatar.set': { args: z.tuple([z.string().max(140_000).nullable()]) },

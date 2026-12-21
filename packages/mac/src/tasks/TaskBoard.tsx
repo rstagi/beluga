@@ -93,7 +93,7 @@ function sideScroller(el: HTMLElement): HTMLElement {
  * `stages`: the columns this scope shows, of the board's `pipeline`; `projectId`: the board shown; `repo`: the one repo you're looking at on a board of several (new tasks run there);
  * `sort`: the order inside a column ('default' is the drag order).
  */
-export function TaskBoard({ issues, stages, pipeline, projectId, repo, sort = 'default' }: { issues: readonly Issue[]; stages: readonly Stage[]; pipeline: readonly Stage[]; projectId?: string; repo?: string; sort?: TaskSort }) {
+export function TaskBoard({ issues, entering = NO_IDS, leaving = NO_IDS, stages, pipeline, projectId, repo, sort = 'default' }: { issues: readonly Issue[]; /** A filter just changed: the tasks it brings and the ones it hides (filter-motion.ts). */ entering?: ReadonlySet<string>; leaving?: ReadonlySet<string>; stages: readonly Stage[]; pipeline: readonly Stage[]; projectId?: string; repo?: string; sort?: TaskSort }) {
   const statuses = useMemo(() => stages.map((s) => s.id), [stages]);
   const byId = useMemo(() => new Map(pipeline.map((s) => [s.id, s])), [pipeline]);
   const columnOf = useCallback((i: Issue): string => stageOf(i, pipeline).id, [pipeline]);
@@ -415,6 +415,8 @@ export function TaskBoard({ issues, stages, pipeline, projectId, repo, sort = 'd
             {...(target ? { gapAt: over.index, gapHeight: lift.height } : {})}
             reduce={reduce}
             popFrom={popFrom}
+            entering={entering}
+            leaving={leaving}
             {...(outs ? { outs } : {})}
             {...(projectId ? { projectId } : {})}
             {...(repo ? { repo } : {})}
@@ -486,6 +488,14 @@ function Fold({ side, count, reduce, board, scroller, onMove, children }: { side
   );
 }
 
+const NO_IDS: ReadonlySet<string> = new Set();
+
+/** A card's slot, folding open or away as a filter changes (its turn down the column), else still. */
+function filterSlot(id: string, entering: ReadonlySet<string>, leaving: ReadonlySet<string>, nextTurn: () => number): { className: string; style?: CSSProperties } {
+  const how = leaving.has(id) ? t.filterCardOut : entering.has(id) ? t.filterCardIn : undefined;
+  return how ? { className: cx(t.cardSlot, how), style: { '--turn': nextTurn() } as CSSProperties } : { className: t.cardSlot! };
+}
+
 /**
  * One stage's column. Memoized: while a card is dragged only the columns it leaves and enters
  * render again, and only their cards are measured (and slid, by SlideStack).
@@ -499,6 +509,8 @@ const Column = memo(function Column({
   gapHeight,
   reduce,
   popFrom,
+  entering = NO_IDS,
+  leaving = NO_IDS,
   outs,
   projectId,
   repo,
@@ -522,6 +534,9 @@ const Column = memo(function Column({
   reduce: boolean;
   /** How many cards popping in come before this column's (the stagger carries on across). */
   popFrom: number;
+  /** A filter just changed: the cards it brings fold open and the ones it hides fold away, down the column. */
+  entering?: ReadonlySet<string>;
+  leaving?: ReadonlySet<string>;
   /** Each card tucking back under its epic, and its turn. */
   outs?: ReadonlyMap<string, number>;
   projectId?: string;
@@ -541,6 +556,7 @@ const Column = memo(function Column({
   const stackRef = useCallback((el: HTMLDivElement | null) => register('stacks', id, el), [register, id]);
   let index = 0;
   let pop = popFrom;
+  let turn = 0;
   return (
     <section ref={(el) => register('sections', id, el)} className={cx(t.column, folded && t.columnFolded, gapAt !== undefined && t.columnOver)} role="listitem" aria-label={folded ? label : `${label}, ${items.length}`}>
       <header className={t.columnHead}>
@@ -565,7 +581,7 @@ const Column = memo(function Column({
               <motion.div className={t.cardGap} initial={reduce ? false : { opacity: 0, scaleY: 0.4 }} animate={{ opacity: 1, scaleY: 1 }} transition={SPRING} />
             </div>
           ) : (
-            <div key={item.id} data-card={item.id} className={t.cardSlot}>
+            <div key={item.id} data-card={item.id} {...filterSlot(item.id, entering, leaving, () => turn++)}>
               <Card issue={item} index={index++} {...(revealing(item.parent) ? { pop: pop++ } : {})} {...(outs?.has(item.id) ? { out: outs.get(item.id)! } : {})} onPress={onPress} onNudge={onNudge} suppressClick={suppressClick} menu={menu} selfId={selfId} solo={solo.includes(item.projectId)} />
             </div>
           ),

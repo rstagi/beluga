@@ -1,6 +1,8 @@
-/* Inline elements: small enough to sit in a line of text without moving it. */
+/* Inline elements: small enough to sit in a line of text without moving it. Each keeps its
+   words on one line, so a narrow table column can't squeeze a pill below its text. */
 
 .color {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -30,6 +32,7 @@
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
 }
 .strip {
+  white-space: nowrap;
   display: inline-flex;
   vertical-align: -0.2em;
   border-radius: 5px;
@@ -47,6 +50,7 @@
   transform: scaleY(1.12);
 }
 .badge {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -90,6 +94,7 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--info) 22%, transparent);
 }
 .keys {
+  white-space: nowrap;
   display: inline-flex;
   gap: 3px;
   vertical-align: 0.05em;
@@ -111,6 +116,7 @@
     inset 0 -1.5px 0 var(--hairline-strong);
 }
 .progress {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -139,6 +145,7 @@
   font-variant-numeric: tabular-nums;
 }
 .delta {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   height: 1.45em;
@@ -176,6 +183,7 @@
   fill: var(--spark);
 }
 .time {
+  white-space: nowrap;
   text-decoration: underline dotted var(--text-3);
   text-underline-offset: 3px;
   cursor: default;

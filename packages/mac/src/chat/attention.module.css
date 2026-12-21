@@ -5,7 +5,7 @@
   max-width: var(--chat-max);
   width: 100%;
   margin: 0 auto;
-  padding: 0 24px 8px;
+  padding: 0 var(--chat-side, 24px) 8px;
 }
 .stack:empty {
   display: none;
@@ -224,32 +224,7 @@
   box-shadow: 0 0 0 0.5px var(--hairline-strong), var(--rim);
 }
 
-/* Another chat waits for you: one quiet line that takes you there (you answer it in that chat). */
-.elsewhere {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 6px 5px 12px;
-  border-radius: var(--radius-l);
-  background: var(--bg-raised);
-  box-shadow: 0 0 0 0.5px var(--hairline-strong);
-  font-size: 0.9rem;
-  animation: rise var(--dur) var(--ease-out);
-}
-.elsewhereText {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-2);
-}
-.elsewhereText strong {
-  color: var(--text);
-  font-weight: 600;
-}
-
-/* Beluga's own question (core/thread-offer.ts): a solid card with a tinted header, so it never reads as an agent's. */
+/* Beluga's own question (core/move-question.ts): a solid card with a tinted header, so it never reads as an agent's. */
 .beluga {
   padding: 0 0 10px;
   overflow: hidden;

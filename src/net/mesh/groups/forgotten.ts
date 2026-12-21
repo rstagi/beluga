@@ -10,7 +10,8 @@ import { readJson, writeJson } from '../files.js';
 
 const MAX_FORGOTTEN = 1000;
 
-const Forgot = z.object({ groupId: z.string(), removal: z.string(), at: z.number() });
+/** `entry`: the removal itself (BLG-1483), for another computer of yours whose log hasn't heard it yet. */
+const Forgot = z.object({ groupId: z.string(), removal: z.string(), at: z.number(), entry: z.unknown().optional() });
 export type Forgot = z.infer<typeof Forgot>;
 const ForgottenFile = z.object({ forgotten: z.array(Forgot) });
 
@@ -23,6 +24,7 @@ export class Forgotten {
   }
 
   get = (groupId: string): Forgot | undefined => this.list.find((f) => f.groupId === groupId);
+  all = (): readonly Forgot[] => this.list;
 
   add(entry: Forgot): void {
     const others = this.list.filter((f) => f.groupId !== entry.groupId);

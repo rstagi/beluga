@@ -41,6 +41,24 @@ describe('a plan’s branches between two clones (BLG-806)', () => {
     expect(await localBranches(b, ['plan/parser', 'beluga/lexer'])).toEqual(['plan/parser']);
   });
 
+  it('a worktree moving back brings its branch here up to the one sent, even after a rebase there (BLG-1426)', async () => {
+    const a = repo();
+    git(a, 'checkout', '-q', '-b', 'beluga/fix');
+    git(a, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'rewritten');
+    const sent = await sendBranches(a, ['beluga/fix']);
+    const b = repo();
+    // The branch its earlier move left here, from before the rebase.
+    git(b, 'checkout', '-q', '-b', 'beluga/fix');
+    git(b, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'old');
+    git(b, 'checkout', '-q', 'main');
+    expect(await takeBranches(b, sent!, { force: true })).toEqual([]);
+    expect(git(b, 'log', '-1', '--format=%s', 'beluga/fix')).toBe('rewritten');
+    // Checked out in a worktree here: said, never kept as it was.
+    git(b, 'checkout', '-q', 'beluga/fix');
+    git(b, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'busy');
+    await expect(takeBranches(b, sent!, { force: true })).rejects.toThrow(/couldn’t be brought up to date/);
+  });
+
   it('nothing to send when none of them is there', async () => {
     expect(await sendBranches(repo(), ['beluga/nope'])).toBeUndefined();
   });

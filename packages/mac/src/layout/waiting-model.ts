@@ -1,7 +1,7 @@
 import type { DomainState, View } from '../../../../src/core/store.js';
 import type { Notice } from '../../../../src/core/work-store.js';
 import type { NeedsYou } from '../../../../src/companion/protocol.js';
-import { allNeeds, needMatches } from '../../../../src/companion/needs-you.js';
+import { allNeeds, needMatches, neededNow } from '../../../../src/companion/needs-you.js';
 import { macViewFor, needView } from '../../../../src/companion/open-on-mac.js';
 import { planTitle } from '../../../../src/core/plans/model.js';
 import { ASSISTANT_TITLE } from '../../../../src/shared/assistant.js';
@@ -118,10 +118,10 @@ export function waitingSheet(id: string): NativeSheet | undefined {
   return env ? { kind: 'team_env_pick', mode: env[1] ? 'offer' : 'ask', id: env[2]! } : undefined;
 }
 
-/** Everything waiting for you, newest first (what has no time, Claude's questions, counts as just asked). */
+/** Everything waiting for you, newest first (what has no time, Claude's questions, counts as just asked). What's in Later waits for its time, as on the phone (BLG-74). */
 export function waitingList(state: DomainState): readonly Waiting[] {
   const at = (n: NeedsYou): number => n.askedAt ?? Number.MAX_SAFE_INTEGER;
-  return allNeeds(state)
+  return neededNow(state)
     .sort((a, b) => at(b) - at(a))
     .map((item) => {
       const view = waitingView(state, item);

@@ -171,12 +171,14 @@ export function ArchivedRow(props: RowBase & { act: ArchivedActions }) {
   const busy = act.restoring === w.id;
   // Archived smartly: everything of yours is kept, and it says what it freed.
   const smart = w.archive;
-  const kept = smart ? (smart.freedBytes ? `Freed ${formatBytes(smart.freedBytes)}` : 'Everything kept') : worktree && w.branch ? 'Branch kept' : 'Conversation kept';
-  const keptLong = smart
+  const kept = smart ? (smart.freedBytes ? `Freed ${formatBytes(smart.freedBytes)}` : 'Everything kept') : worktree && w.branch && !w.branchRemoved ? 'Branch kept' : 'Conversation kept';
+  // Nothing was on its branch (B2-58): it went with the folder, and Restore makes it again.
+  const noBranch = worktree && w.branch && w.branchRemoved ? ` Its empty branch ${w.branch} was removed. Restoring makes it again.` : '';
+  const keptLong = (smart
     ? `Everything of yours is kept: uncommitted work, new files and ignored files (${formatBytes(smart.keptBytes)} compressed). ${smart.freedBytes ? `Dependencies, builds and caches (${formatBytes(smart.freedBytes)}) were cleared; restoring makes them again${smart.remake.length ? ` (${smart.remake.join(', ')})` : ''}.` : ''}`
     : worktree && w.branch
-      ? `The folder was removed. Branch ${w.branch} and the conversation are kept.`
-      : 'The conversation is kept.';
+      ? noBranch ? 'The folder was removed. The conversation is kept.' : `The folder was removed. Branch ${w.branch} and the conversation are kept.`
+      : 'The conversation is kept.') + noBranch;
   const items = archivedItems(item, act);
   return (
     <ActionsContext items={() => (props.picked ? props.pickedItems() : items)}>

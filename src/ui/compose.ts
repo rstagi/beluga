@@ -8,7 +8,8 @@ import type { ComposeState } from './actions.js';
 /** Is your Claude busy in this conversation, would the draft go to it, and what of yours is waiting? */
 export function composeState(state: AppState, ui: UiState, selfId: string, channel: string, shared: boolean): ComposeState & { ids: string[] } {
   const mine = state.log.filter((l): l is Extract<AppState['log'][number], { type: 'agent' }> => l.type === 'agent' && l.channel === channel && l.owner === selfId);
-  const ids = mine.filter((l) => l.status === 'queued').map((l) => l.requestId);
+  // A task-run notice's turn waits too, but it's Beluga's, not yours (BLG-1422): it isn't counted.
+  const ids = mine.filter((l) => l.status === 'queued' && !l.fromBeluga).map((l) => l.requestId);
   const busy = !shared && mine.some((l) => isRunning(l.status) && l.status !== 'queued' && l.status !== 'awaiting_approval');
   const draft = ui.buffer.trim();
   // In a group room plain chat goes to people; only a mention reaches your Claude.
@@ -36,7 +37,8 @@ export interface QueuedMessage {
 /** What waits in this conversation for your Claude, and what you asked others' Claudes, in run order. */
 export function queueIn(state: Pick<AppState, 'log'>, channel: string, selfId: string): QueuedMessage[] {
   return state.log.flatMap((l) => {
-    if (l.type !== 'agent' || l.channel !== channel || l.status !== 'queued' || !inYourQueue(l, selfId)) return [];
+    // A task-run notice's turn (BLG-1422) shows as Beluga's row in the chat, never here.
+    if (l.type !== 'agent' || l.channel !== channel || l.status !== 'queued' || l.fromBeluga || !inYourQueue(l, selfId)) return [];
     return [{ requestId: l.requestId, prompt: l.prompt ?? '', by: l.requesterName, claude: l.ownerName, yours: l.owner === selfId && askedBy(l, selfId), ...(l.slotWait ? { slotWait: l.slotWait } : {}), ...(l.origin ? { origin: l.origin } : {}) }];
   });
 }

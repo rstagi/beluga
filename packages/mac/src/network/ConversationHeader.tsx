@@ -70,7 +70,17 @@ export function useConversationHeader(id: string): HeaderParts {
     const items: ActionItem[] = [
       { label: `New Channel with ${f.name}…`, icon: 'people', onSelect: () => openNet({ kind: 'new_group', with: [f.peerId] }) },
       { label: 'Copy Name', icon: 'copy', onSelect: () => void copyText(f.name).then(() => say(`Copied “${f.name}”`)) },
-      { label: 'Clear Chat…', icon: 'x', separate: true, disabled: !net.messages[id]?.length, onSelect: () => openNet({ kind: 'clear_dm', peerId: f.peerId }) },
+      { label: 'Merge an Older Chat…', icon: 'people', separate: true, onSelect: () => openNet({ kind: 'merge_chat', peerId: f.peerId }) },
+      { label: 'Clear Chat…', icon: 'x', disabled: !net.messages[id]?.length, onSelect: () => openNet({ kind: 'clear_dm', peerId: f.peerId }) },
+      // BLG-1482: this Mac keeps sealed updates for their computers while one is off (it can't read them).
+      {
+        label: 'Keep Updates for Their Computers',
+        icon: 'inbox',
+        separate: true,
+        toggle: true,
+        checked: f.holdsUpdates === true,
+        onSelect: () => void client.api.network['friends.holdUpdates'](f.peerId, f.holdsUpdates !== true).catch((err: unknown) => say(`Couldn’t change that: ${err instanceof Error ? err.message : String(err)}`)),
+      },
       { label: `Remove ${f.name}…`, danger: true, separate: true, onSelect: () => openNet({ kind: 'remove_friend', peerId: f.peerId }) },
     ];
     return {

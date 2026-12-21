@@ -16,6 +16,10 @@
 :global(:root:has([data-panel='closed'])) .controls {
   height: var(--titlebar-h);
 }
+/* The recap (views/usage/Recap.tsx) fills the window and has its own close: nothing over it. */
+:global(:root:has([data-recap])) .controls {
+  display: none;
+}
 .button {
   flex: 1;
   display: grid;

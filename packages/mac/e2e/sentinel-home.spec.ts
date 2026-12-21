@@ -74,7 +74,7 @@ test('Ask Sentinel is docked beside the page; × closes it until you ask again',
   await panel.getByRole('button', { name: 'Close' }).click();
   await expect(panel).toHaveCount(0);
   // Closed, it stays closed when you come back.
-  await sidebar(page).getByRole('button', { name: /^Overview/ }).click();
+  await sidebar(page).getByRole('group', { name: 'Places' }).getByRole('button', { name: /^Chats/ }).click();
   await sidebar(page).getByRole('button', { name: /^Sentinel/ }).click();
   await expect(main(page).getByRole('region', { name: 'Watching' })).toBeVisible();
   await expect(panel).toHaveCount(0);

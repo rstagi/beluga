@@ -11,6 +11,10 @@ export function slugify(text: string): string {
   // An image's link is not words of the task (#687).
   const words = withoutImageLinks(text)
     .toLowerCase()
+    // Marks off the letters, so "ağaç" is "agac" and not "a" (B2-102).
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(/ı/g, 'i')
     .replace(/[^a-z0-9\s-]/g, ' ')
     .split(/\s+/)
     .filter((w) => w && !STOP_WORDS.has(w));

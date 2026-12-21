@@ -1,11 +1,13 @@
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from './fixtures.js';
+import { pick } from './helpers.js';
 
 /**
- * Import from Claude Code… (BLG-321): conversations had with Claude Code outside
+ * Import Conversations… (BLG-321, BLG-1597): conversations had with Claude Code outside
  * Beluga, written where the demo daemon looks (BELUGA_CLAUDE_HOME), in the demo's "landing"
- * project and a folder inside it. The project's ••• opens the sheet; one goes on in a new worktree.
+ * project and a folder inside it. Settings › General › Other AI apps › Import… opens the sheet; one
+ * comes in as a chat.
  */
 
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Sidebar' });
@@ -25,7 +27,7 @@ function writeSession(cwd: string, id: string, title: string, turns: Array<[stri
   utimesSync(file, new Date(t0), new Date(t0));
 }
 
-test('a conversation from outside Beluga goes on in a new worktree', async ({ page }) => {
+test('a conversation from outside Beluga comes in as a chat', async ({ page }) => {
   await page.goto('/');
   await expect(sidebar(page)).toBeVisible();
   const row = sidebar(page).locator('[title$="/landing"]').first();
@@ -35,30 +37,33 @@ test('a conversation from outside Beluga goes on in a new worktree', async ({ pa
   writeSession(path.join(root, 'styles'), '22222222-2222-4222-8222-222222222222', 'Dark mode colors for the pricing table', [['Pick dark mode colors for the pricing table', 'Here are three pastel options that keep contrast above 4.5:1.']], 26 * 3600_000);
   writeSession(root, '33333333-3333-4333-8333-333333333333', 'Why does the signup form submit twice?', [['Signup submits twice', 'The button is type=submit and also calls submit() on click.']], 4 * 86_400_000);
 
-  await row.hover();
-  await page.getByRole('button', { name: 'More for landing' }).click();
-  await page.getByRole('menuitem', { name: 'Import from Claude Code…' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Import from Claude Code' });
-  const list = sheet.getByRole('radiogroup', { name: 'Claude Code conversations' });
+  const sheet = page.getByRole('dialog', { name: 'Import Conversations' });
+  const openSheet = async (): Promise<void> => {
+    await page.keyboard.press('Meta+,');
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    await settings.getByRole('button', { name: 'Import…' }).click();
+    await expect(sheet).toBeVisible();
+    await pick(sheet, 'Project', 'landing');
+  };
+  await openSheet();
+  const list = sheet.getByRole('radiogroup', { name: 'Conversations' });
   await expect(list.getByRole('radio')).toHaveCount(3);
   await expect(list.getByRole('radio').nth(0)).toContainText('Hero section feels cramped on mobile');
   await expect(list.getByRole('radio').nth(1)).toContainText('styles');
   await expect(sheet.getByLabel('Name')).toHaveValue('Hero section feels cramped on mobile');
   if (shots) await sheet.screenshot({ path: path.join(shots, '01-import-sheet.png') });
 
-  await sheet.getByRole('button', { name: 'Continue in a Worktree' }).click();
+  await expect(sheet.getByRole('button', { name: 'Bring In All (3)' })).toBeVisible();
+  await sheet.getByRole('button', { name: 'Bring In as a Chat' }).click();
   await expect(sheet).toBeHidden();
   await expect(page.getByText('The hero feels cramped on phones. Why?')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('A clamp() for the headline and padding that follows the viewport. Want me to do it?')).toBeVisible();
-  await expect(page.getByText(/^On a new branch from where landing is/)).toBeVisible();
-  if (shots) await page.screenshot({ path: path.join(shots, '02-imported-worktree.png') });
+  if (shots) await page.screenshot({ path: path.join(shots, '02-imported-chat.png') });
 
-  // Opened again: it's marked, and the button opens its worktree.
-  await row.hover();
-  await page.getByRole('button', { name: 'More for landing' }).click();
-  await page.getByRole('menuitem', { name: 'Import from Claude Code…' }).click();
+  // Opened again: it's marked, and the button opens its chat.
+  await openSheet();
   await expect(list.getByRole('radio').nth(0)).toContainText('Brought in already');
   await list.getByRole('radio').nth(0).click();
-  await expect(sheet.getByRole('button', { name: 'Open Its Worktree' })).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Open Its Chat' })).toBeVisible();
   if (shots) await sheet.screenshot({ path: path.join(shots, '03-already-brought-in.png') });
 });

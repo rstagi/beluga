@@ -147,4 +147,14 @@ writeFileSync(path.join(out, 'NODE_VERSION'), NODE_VERSION);
   pkg.version = `${String(pkg.version).split('+')[0]}+mac.${appVersion}`;
   writeFileSync(pkgFile, JSON.stringify(pkg, null, 2) + '\n');
 }
+
+// 4. Windows: the engine as one archive (resources/daemon.tar, tauri.windows.conf.json). NSIS copies
+// 14,000 small files one by one, slowly; its installer hook (windows/installer-hooks.nsh) unpacks this
+// with Windows' own tar instead. Only for the app's own copy: --out's bundle stays a folder.
+if (platform === 'win32' && !process.argv.includes('--out')) {
+  const archive = path.join(path.dirname(out), 'daemon.tar');
+  rmSync(archive, { force: true });
+  // COPYFILE_DISABLE: a Mac's tar would add ._ files for extended attributes.
+  run(tar, ['-cf', archive, '-C', path.dirname(out), path.basename(out)], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+}
 console.log(`\nBeluga sidecar ready for ${triple} (Node ${NODE_VERSION})`);

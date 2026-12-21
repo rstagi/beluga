@@ -4,6 +4,7 @@ import { boardOf } from '../../core/board/registry.js';
 import { plansOf } from '../../core/plans/registry.js';
 import type { Session } from '../../core/session.js';
 import { HANDLERS } from '../../ipc/handlers.js';
+import { LOCK_REFUSED, isLockMethod } from '../../shared/factory.js';
 import { post } from '../../ipc/network-handlers.js';
 import type { ChatFile } from '../../net/mesh/views.js';
 import type { MethodCalls } from '../ports/methods.js';
@@ -27,6 +28,8 @@ export function sessionMethods(session: Session): MethodCalls {
     ...familyReads(() => session.store.getState()),
     chatsOf: (kind, id) => (kind === 'plan' ? planChats(session.store.getState(), id) : runChats(session.store.getState(), id)),
     call: (method, args) => {
+      // The device lock (BLG-1581): no outside agent reaches a method about it, whatever a grant says.
+      if (isLockMethod(method)) return Promise.reject(new Error(LOCK_REFUSED));
       const out = handlers[method]!(session, ...args);
       const read = ANSWER_IN_STATE[method];
       if (read) return Promise.resolve(out).then(() => read(session.store.getState()));

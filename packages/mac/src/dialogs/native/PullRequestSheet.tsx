@@ -13,6 +13,9 @@ import { toast, useApi, useApp, useBeluga } from '../../lib/beluga.js';
 import { MERGE_METHODS, canAutoMerge, canSkipChecks, checkDuration, checkTone, checksSummary, sortChecks } from '../../lib/pr-checks.js';
 import { openExternal } from '../../lib/system.js';
 import { showGitTrouble } from '../../lib/git-trouble.js';
+import { openSheet } from '../../lib/sheets.js';
+import { errorWords } from '@beluga/shared/step-failure.js';
+import { reasonOf } from '../../lib/step-attempt.js';
 import { askBeforeWork } from '../../lib/work-confirm.js';
 import { useClock } from '../../lib/window-active.js';
 import type { NativeMenuProps } from './index.js';
@@ -91,7 +94,7 @@ export function CheckList({ checks, summary = true }: { checks: readonly PrCheck
  * another way, "Merge When Checks Pass" while something is still to come, or "Merge Now,
  * Skipping Checks" (an admin's override) when checks or a review are in the way.
  */
-export function MergeButton({ wsId, pr, onError, size }: { wsId: string; pr: PullRequest; onError: (message: string | undefined) => void; size?: 'small' }) {
+export function MergeButton({ wsId, pr, size }: { wsId: string; pr: PullRequest; size?: 'small' }) {
   const api = useApi();
   const [method, setMethod] = useState<MergeMethod>(lastMethod);
   const [busy, setBusy] = useState(false);
@@ -104,13 +107,14 @@ export function MergeButton({ wsId, pr, onError, size }: { wsId: string; pr: Pul
     setMethod(how);
     rememberMethod(how);
     setBusy(true);
-    onError(undefined);
+    // A merge that didn't go is never a dead end (BLG-1428): the step-failed alert, with its fix.
+    const failed = (error: string, reason?: string): void => openSheet({ kind: 'step_failed', wsId, step: 'merge_pr', label: 'Merge on GitHub', error, ...(reason ? { reason } : {}) });
     try {
       const out = await api.workbench.mergePr(wsId, { method: how, ...(mode ? { [mode]: true } : {}) });
-      // Couldn't reach GitHub: its card (why, and the fix) instead of the line.
-      if (out && !out.ok && !showGitTrouble(wsId, out, 'none')) onError(out.message);
+      // Couldn't reach GitHub: its card (why, and the fix) instead.
+      if (out && !out.ok && !showGitTrouble(wsId, out, 'none')) failed(out.message, reasonOf(out));
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      failed(errorWords(err));
     } finally {
       setBusy(false);
     }
@@ -185,7 +189,6 @@ export function AfterMergeButton({ wsId, size }: { wsId: string; size?: 'small' 
 /** The PR you have: its state and checks at a glance, and what to do next. */
 function PrCard({ wsId, pr, pick, refresh, close }: { wsId: string; pr: PullRequest; pick: (id: string) => boolean; refresh: () => void; close: () => void }) {
   const actions = useActions();
-  const [error, setError] = useState<string>();
   const checks = CHECKS[pr.checks];
   const review = pr.review ? REVIEW[pr.review] : undefined;
   const open = pr.state === 'OPEN';
@@ -231,7 +234,7 @@ function PrCard({ wsId, pr, pick, refresh, close }: { wsId: string; pr: PullRequ
       </div>
       {pr.checkRuns?.length && pr.state !== 'CLOSED' ? <CheckList checks={pr.checkRuns} /> : null}
       <div className={s.prActions}>
-        {open ? pr.conflicts ? <ResolveConflictsButton wsId={wsId} /> : <MergeButton wsId={wsId} pr={pr} onError={setError} /> : null}
+        {open ? pr.conflicts ? <ResolveConflictsButton wsId={wsId} /> : <MergeButton wsId={wsId} pr={pr} /> : null}
         {pr.state === 'MERGED' ? <AfterMergeButton wsId={wsId} /> : null}
         <Tip label="The PR’s page: what reviewers said, with the code they mean; reply, resolve, or ask your agent">
           <Button icon="chat" onClick={() => (openPrPage(wsId), close())}>
@@ -250,12 +253,6 @@ function PrCard({ wsId, pr, pick, refresh, close }: { wsId: string; pr: PullRequ
           </Button>
         ) : null}
       </div>
-      {error ? (
-        <div className={s.prError} role="alert">
-          <Icon name="alert" size={12} />
-          {error}
-        </div>
-      ) : null}
       {pr.state === 'MERGED' ? <div className={s.prNote}>Merged on GitHub, so this worktree is done. Archive it to put it away (its branch and conversation are kept), or Continue After Merge to keep working here with a new PR.</div> : null}
       {open && pr.conflicts ? <div className={s.prNote}>It conflicts with its base, so GitHub can’t merge it until the conflicts are resolved and pushed.</div> : null}
       {open && gap ? <div className={s.prNote}>{gap === 1 ? '1 commit' : `${gap} commits`} in this worktree {gap === 1 ? 'isn’t' : 'aren’t'} on PR #{pr.number} yet, so merging it as it is would leave {gap === 1 ? 'it' : 'them'} out. Push and Merge pushes {gap === 1 ? 'it' : 'them'} first, then merges once {gap === 1 ? 'its' : 'their'} checks pass.</div> : null}

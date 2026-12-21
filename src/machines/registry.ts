@@ -19,6 +19,7 @@ export const screenDoorOf = (session: object): ScreenDoor | undefined => doors.g
 
 export function needMachines(session: object): Machines {
   const machines = all.get(session);
-  if (!machines) throw new Error('Your computers need the Beluga daemon running.');
+  // Not running while signed out or while a copied Beluga waits for your choice (daemon/core.ts), or still starting.
+  if (!machines) throw new Error("Your computers aren't running here yet. If Beluga on this computer says Signed out, sign in first (Settings › Account), then try again.");
   return machines;
 }

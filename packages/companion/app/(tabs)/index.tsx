@@ -14,7 +14,7 @@ import { AwayBand, Screen, StatusShade, useScrolled } from '../../components/Scr
 import { UpdatePill, UpdateSheet } from '../../components/Update';
 import { UsageCard, UsageSheet } from '../../components/Usage';
 import { Card, IconBadge, Pill, Press, Section, StatusDot, T } from '../../components/ui';
-import { useLink, useSupports, useView, useAllNeeds, useComputerWords } from '../../lib/hooks';
+import { useLink, useSupports, useView, useAllHomes, useAllNeeds, useComputerWords, useComputers } from '../../lib/hooks';
 import type { ConvSummary, HomeView, PlansView } from '../../lib/link/protocol';
 import { calls } from '../../lib/link/calls';
 import { displayName } from '../../lib/names';
@@ -38,6 +38,10 @@ export default function Home() {
   const sentinelOn = useSupports('sentinel');
   const h = home?.data;
   const needs = useAllNeeds(h?.needsYou);
+  // Your other computers' running work and waiting messages beside your Mac's (BLG-1432).
+  const elsewhere = useAllHomes(h?.waiting);
+  const names = new Map(useComputers().map((c) => [c.computer.id, c.computer.name]));
+  const working = (h?.running.filter((r) => r.status === 'working').length ?? 0) + elsewhere.running.filter((r) => r.c.status === 'working').length;
   const running = plans?.data.plans.filter((p) => p.state === 'running') ?? [];
   const linked = link.phase === 'open';
   const asleep = link.phase === 'asleep';
@@ -74,7 +78,7 @@ export default function Home() {
             </T>
             <T v="callout" style={{ marginTop: 4 }}>
               {needs.length ? `${needs.length} ${needs.length === 1 ? 'thing needs' : 'things need'} you` : 'Nothing needs you'}
-              {h?.running.length ? ` · ${h.running.filter((r) => r.status === 'working').length} working` : ''}
+              {h?.running.length || elsewhere.running.length ? ` · ${working} working` : ''}
             </T>
           </Animated.View>
           <UpdatePill onPress={() => setUpdateOpen(true)} />
@@ -109,19 +113,19 @@ export default function Home() {
               <NeedsStack items={needs} />
             </Section>
 
-            {h.waiting?.length ? (
+            {elsewhere.waiting.length ? (
               <Section title="Waiting to send">
                 <View style={{ gap: 10 }}>
-                  {h.waiting.map((m) => (
+                  {elsewhere.waiting.map((m) => (
                     <Card key={m.id} style={{ marginHorizontal: 16, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                       <IconBadge Icon={Clock} tone="plain" />
                       <View style={{ flex: 1 }}>
                         <T v="heading" numberOfLines={2}>
                           {m.text}
                         </T>
-                        <T v="caption">{`Waiting for ${m.computer} · sends when it’s back`}</T>
+                        <T v="caption" numberOfLines={2}>{m.on ? `Waiting on ${names.get(m.on) ?? 'your computer'} for ${m.computer} · sends when it’s back` : `Waiting for ${m.computer} · sends when it’s back`}</T>
                       </View>
-                      <Press onPress={() => void store.call(calls.cancelWaiting(m.id), { queue: false }).catch((e: Error) => store.toast({ text: e.message, tone: 'error' }))} accessibilityRole="button" accessibilityLabel={`Cancel: ${m.text}`} hitSlop={8} style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 9, backgroundColor: color.sunken }}>
+                      <Press onPress={() => void store.call(calls.cancelWaiting(m.id), { queue: false, ...(m.on ? { on: m.on } : {}) }).catch((e: Error) => store.toast({ text: e.message, tone: 'error' }))} accessibilityRole="button" accessibilityLabel={`Cancel: ${m.text}`} hitSlop={8} style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 9, backgroundColor: color.sunken }}>
                         <T v="caption" style={{ fontWeight: '600' }}>
                           Cancel
                         </T>
@@ -132,7 +136,7 @@ export default function Home() {
               </Section>
             ) : null}
 
-            {h.running.length || running.length ? (
+            {h.running.length || running.length || elsewhere.running.length ? (
               <Section title="Running">
                 <Animated.View layout={LinearTransition.duration(180)} style={{ gap: 10 }}>
                   {running.map((p) => (
@@ -153,6 +157,9 @@ export default function Home() {
                   ))}
                   {h.running.map((c) => (
                     <ConvCard key={c.topic} c={c} />
+                  ))}
+                  {elsewhere.running.map((r) => (
+                    <ConvCard key={`${r.on.id}|${r.c.topic}`} c={r.c} on={r.on} />
                   ))}
                 </Animated.View>
               </Section>
@@ -246,7 +253,7 @@ function SignedOut({ mac }: { readonly mac: string }) {
       <View style={{ flex: 1 }}>
         <T v="heading">{`${mac} is signed out`}</T>
         <T v="caption" style={{ marginTop: 2 }}>
-          Your friends, chats and devices are kept there. Sign in on the Mac, in Settings › Account.
+          Your friends, chats and devices are kept there. Sign in on your computer, in Settings › Account.
         </T>
       </View>
     </Card>

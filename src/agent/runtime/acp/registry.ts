@@ -8,6 +8,7 @@ import { BUILTIN_ACP_AGENTS } from './catalog.js';
 import type { AcpAgents } from './agents.js';
 import { type AcpAgentEntry, acpRuntimeId } from './entry.js';
 import { forgetAcpStatus } from './status.js';
+import { tarCommand } from '../../../shared/tar.js';
 
 /**
  * The ACP Registry (agentclientprotocol.com/get-started/registry), as Beluga uses it (BLG-ACP):
@@ -231,7 +232,7 @@ export class AcpRegistry {
       if (/\.(tar\.gz|tgz|tar\.xz|tar\.bz2|tar|zip)$/i.test(url.pathname)) {
         // GNU tar (Linux) reads no .zip; macOS's and Windows' tar (bsdtar) read both.
         const zip = /\.zip$/i.test(url.pathname) && process.platform === 'linux';
-        await (this.deps.unpack ?? ((a, into) => (zip ? run('unzip', ['-q', a, '-d', into]) : run('tar', ['-xf', a, '-C', into]))))(file, staging);
+        await (this.deps.unpack ?? ((a, into) => (zip ? run('unzip', ['-q', a, '-d', into]) : run(tarCommand(), ['-xf', a, '-C', into]))))(file, staging);
         await fs.rm(file, { force: true });
       } else {
         // A bare executable (Muse's): it is the command.

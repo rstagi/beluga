@@ -16,7 +16,7 @@ import { ToolHost, type StdioServerConfig } from '../../tool-host.js';
 import type { AgentBackend, AgentRunInput, FollowUp, LiveStatus, RoomBridge, Steer } from '../../types.js';
 import { ViewShelf } from '../../view-tools.js';
 import { clampEffort } from '../codex/runner.js';
-import { INTERRUPT_TIMEOUT_MS } from '../types.js';
+import { INTERRUPT_TIMEOUT_MS, SHELL_LIMIT_MS } from '../types.js';
 import { type AcpMcpServer, type ConfigOption, type ContentBlock, type PermissionRequest, type PromptResponse, type SessionResponse, type SessionUpdate, permissionAnswer } from './acp.js';
 import { askOpenCodeBtw } from './btw.js';
 import { openCodeComplete } from './complete.js';
@@ -42,11 +42,16 @@ export interface OpenCodeBackendOptions {
   readonly resolve?: (cwd: string, env: Readonly<Record<string, string | undefined>>) => Promise<ResolvedConfig | undefined>;
   /** Where Beluga's tools are served to the run over stdio (one per daemon). */
   readonly toolHost?: ToolHost;
+  /** How often a run waiting on background work asks OpenCode whether the session moved (tests: less). */
+  readonly pollMs?: number;
 }
 
 const OPENCODE_AGENT = { runtime: 'opencode', label: 'OpenCode' } as const;
 /** A plan sent back for changes this many times: the run ends with the last plan as its answer. */
 const PLAN_ROUNDS = 5;
+/** Updates that are the agent working (not a title, a meter or its commands). */
+const WORK = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan']);
+const WAKE_NOTE = 'Beluga: background work you started reported back. Go on with it.';
 
 let sharedHost: ToolHost | undefined;
 const toolHost = (): ToolHost => (sharedHost ??= new ToolHost());
@@ -125,7 +130,7 @@ export function createOpenCodeBackend(opts: OpenCodeBackendOptions): AgentBacken
       const autoEdit = !readOnly && (place?.autoEdit ?? opts.autoEdit);
       const fixup = place?.fixup;
       const syncMain = askOnly ? place?.syncMain : undefined;
-      const policy = { cwd, roots: [cwd, ...extraDirs, ...(fixup ? [fixup] : [])], autoEdit, scope: input.scope, outsideAsks: input.outsideEdits === 'ask', guest: input.guest, boardAsks: input.boardAsks, dotenv: Boolean(input.canUseSecret) && !input.guest, yourRun: isYourRun(input), ...(input.pastes ? { pastes: input.pastes } : {}), askOnly: Boolean(askOnly), ...(syncMain ? { syncMain: syncProbes(cwd, syncMain) } : {}), ...(fixup ? { fixup } : {}), ...(place?.alsoEdit?.length ? { alsoEdit: place.alsoEdit } : {}) };
+      const policy = { cwd, roots: [cwd, ...extraDirs, ...(fixup ? [fixup] : [])], autoEdit, scope: input.scope, outsideAsks: input.outsideEdits === 'ask', guest: input.guest, boardAsks: input.boardAsks, dotenv: Boolean(input.canUseSecret) && !input.guest, yourRun: isYourRun(input), ...(input.pastes ? { pastes: input.pastes } : {}), askOnly: Boolean(askOnly), ...(syncMain ? { syncMain: syncProbes(cwd, syncMain) } : {}), ...(place?.plasticTask ? { plasticTask: place.plasticTask.pending ? ('pending' as const) : true } : {}), ...(fixup ? { fixup } : {}), ...(place?.alsoEdit?.length ? { alsoEdit: place.alsoEdit } : {}), ...(place?.movesFor?.length ? { movesFor: place.movesFor } : {}) };
       const remember = (id: string): void => (place ? place.onSession(id) : void (sessionId = id));
       const shelf = new ViewShelf();
 
@@ -143,6 +148,8 @@ export function createOpenCodeBackend(opts: OpenCodeBackendOptions): AgentBacken
       let compacting = false;
       /** OpenCode's own commands here (its built-ins, its commands, the skills it loaded). */
       let commands = new Set<string>();
+      /** Background work its tools started and not reported back yet (oldest first), by label. */
+      const owed: string[] = [];
       const events = new OpenCodeEvents(cwd, { onEvent: input.onEvent, ...(input.onStep ? { onStep: input.onStep } : {}) }, {
         onFileTouched: input.onFileTouched,
         expand: (t) => shelf.expand(t),
@@ -153,6 +160,7 @@ export function createOpenCodeBackend(opts: OpenCodeBackendOptions): AgentBacken
           if (ev && ev !== lastContext && !compacting) input.onEvent('context', (lastContext = ev));
         },
         quiet: () => compacting,
+        onBackground: (label) => void owed.push(label),
       });
       let conn: OpenCodeConnection | undefined;
       let failed = true;
@@ -171,11 +179,18 @@ export function createOpenCodeBackend(opts: OpenCodeBackendOptions): AgentBacken
 
         let sid = '';
         let options: readonly ConfigOption[] = [];
+        /** While waiting on background work: the session's updatedAt at rest (undefined: read it again), and when the last turn ended. */
+        let restAt: string | undefined;
+        let lastTurnAt = Date.now();
+        let waiting = false;
         rpc.onNotification((method, params) => {
           if (method !== 'session/update' || params.sessionId !== sid) return;
           const update = params.update as SessionUpdate;
           if (update.sessionUpdate === 'available_commands_update') commands = new Set(update.availableCommands.map((c) => c.name));
           if (update.sessionUpdate === 'config_option_update') options = update.configOptions;
+          if (update.sessionUpdate === 'session_info_update') restAt = undefined;
+          // A turn OpenCode started by itself and streams: a prompt joins it, so it ends as a turn here.
+          if (waiting && !active && WORK.has(update.sessionUpdate)) startWake();
           events.handle(update);
         });
         // Every tool call OpenCode makes: Beluga's gate decides (and you, when it asks), once each.
@@ -211,6 +226,8 @@ export function createOpenCodeBackend(opts: OpenCodeBackendOptions): AgentBacken
           if (opened && !forked) opened = { ...opened, sessionId: resume };
           if (!opened) input.onEvent('progress', 'Started a new OpenCode conversation (the last one couldn’t be opened)');
         }
+        // A conversation it couldn't open again (OpenCode files them per project: a chat that moved) goes on as a handoff, never silently fresh.
+        let lost = Boolean(resume && !forked && !opened && place?.handoff);
         opened ??= await rpc.request<SessionResponse>('session/new', { cwd, mcpServers: servers });
         sid = opened.sessionId!;
         options = opened.configOptions ?? [];
@@ -298,6 +315,8 @@ export function createOpenCodeBackend(opts: OpenCodeBackendOptions): AgentBacken
             throw err;
           } finally {
             active = undefined;
+            lastTurnAt = Date.now();
+            restAt = undefined;
           }
         };
 
@@ -360,7 +379,11 @@ export function createOpenCodeBackend(opts: OpenCodeBackendOptions): AgentBacken
           if (/^\/compact(\s|$)/.test(prompt.trim())) return compact(sink);
           const mapped = await mapOpenCodeSlash(prompt, cwd, claudeHome(), commands);
           const said = noted(mapped.notes, sink);
-          const text = mapped.prompt.startsWith('/') ? mapped.prompt : built(mapped.prompt);
+          const asked = mapped.prompt.startsWith('/') ? mapped.prompt : built(mapped.prompt);
+          // The handoff goes once, with the first message.
+          const note = lost && !asked.startsWith('/') ? place!.handoff!() : '';
+          const text = note ? `${note}\n\n${asked}` : asked;
+          if (!asked.startsWith('/')) lost = false;
           return said(answerOf(await runTurn(sink, promptBlocks(text, prompt, Boolean(link.init.agentCapabilities?.promptCapabilities?.image))), sink));
         };
 
@@ -389,10 +412,65 @@ export function createOpenCodeBackend(opts: OpenCodeBackendOptions): AgentBacken
         answers.push(answer);
         input.onAnswered?.(answer);
 
-        // Then each message that waits for a turn of its own (one sent with Send now).
+        // OpenCode goes on with background work after a turn (a script's job, a sub-agent) and starts a
+        // turn by itself when it reports back. Killing OpenCode would stop that work, so the run stays
+        // open for it, as Codex's does for its sub-agents. OpenCode often doesn't stream that turn: the
+        // session moving (session/list) says it woke, and a prompt joins its turn so its words and tool
+        // calls come through Beluga.
+        let waking: Promise<void> | undefined;
+        let wake: (() => void) | undefined;
+        let offered = false;
+        const send = (followUp: FollowUp): boolean => {
+          if (closed || aborted) return false;
+          pending.push(followUp);
+          wake?.();
+          return true;
+        };
+        function startWake(): void {
+          if (active || waking) return;
+          owed.shift();
+          waking = runTurn(original, [{ type: 'text', text: WAKE_NOTE }]).then((r) => {
+            const said = answerOf(r, original);
+            if (said) answers.push(said);
+          });
+          wake?.();
+        }
+        const movedAt = async (): Promise<string | undefined> => {
+          const list = await rpc.request<{ sessions?: Array<{ sessionId: string; updatedAt?: string }> }>('session/list', { cwd }).catch(() => undefined);
+          return list?.sessions?.find((s) => s.sessionId === sid)?.updatedAt;
+        };
+
+        // Then each message that waits for a turn of its own (one sent with Send now), and background work.
         while (!aborted) {
           const followUp = pending.shift();
-          if (!followUp) break;
+          if (!followUp) {
+            if (waking) {
+              await waking.catch((err: unknown) => {
+                if (aborted) throw err;
+              });
+              waking = undefined;
+              continue;
+            }
+            if (!owed.length) break;
+            waiting = true;
+            if (!offered) {
+              offered = true;
+              input.onFollowUps?.(send);
+            }
+            // shortcut: a result that came back inside a turn is not seen over ACP, so the run waits to this limit; needs OpenCode to report its background jobs.
+            if (Date.now() - lastTurnAt >= SHELL_LIMIT_MS) break;
+            let timer: NodeJS.Timeout | undefined;
+            await Promise.race([new Promise<void>((resolve) => ((wake = resolve), (timer = setTimeout(resolve, opts.pollMs ?? 1_000)))), stopped.promise, abort.promise]).finally(() => {
+              clearTimeout(timer);
+              wake = undefined;
+            });
+            if (active || waking || pending.length) continue;
+            const at = await movedAt();
+            // shortcut: one wake counts as one job back; two results in one wake keep the run open to its limit.
+            if (restAt !== undefined && at !== undefined && at !== restAt) startWake();
+            else restAt = at;
+            continue;
+          }
           const sink: TurnSink = { onEvent: followUp.onEvent, ...(followUp.onStep ? { onStep: followUp.onStep } : {}) };
           followUp.onStart?.();
           try {
@@ -406,6 +484,9 @@ export function createOpenCodeBackend(opts: OpenCodeBackendOptions): AgentBacken
             followUp.onError(err instanceof Error ? err.message : String(err));
           }
         }
+        waiting = false;
+        if (offered) input.onFollowUps?.(undefined);
+        for (const left of pending.splice(0)) left.onError('OpenCode finished before getting to this message');
         if (aborted) throw new Error('aborted');
         input.signal.removeEventListener('abort', onAbort);
         failed = false;

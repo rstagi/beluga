@@ -5,6 +5,7 @@ import { BRANDS } from './brands.js';
 import { machineLook } from './model.js';
 import c from './machines.module.css';
 import { maskOf } from './mask.js';
+import { hereLookNow } from './here-look.js';
 
 /**
  * A computer's mark: a brand's own, or a glyph from the app's set. A full-colour mark (AWS, Azure)
@@ -37,7 +38,11 @@ function deep(color: string): boolean {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b < 125;
 }
 
-/** A place's mark in a menu (Move To ▸, Continue On ▸): the computer's own, or a laptop for This Mac. */
-export function placeMark(machine?: Pick<MachineView, 'icon' | 'kind' | 'platform' | 'distro'>): ReactNode {
-  return machine ? <MachineMark machine={machine} size={13} /> : <Icon name="laptop" size={13} />;
+/**
+ * A place's mark (Move To ▸, Continue On ▸, Runs on): the computer's own, or This Mac's by its kind
+ * (BLG-1441: a MacBook's laptop, an iMac's, a Mac mini's), a laptop until its daemon has said.
+ */
+export function placeMark(machine?: Pick<MachineView, 'icon' | 'kind' | 'platform' | 'distro'>, size = 13): ReactNode {
+  const shown = machine ?? hereLookNow();
+  return shown ? <MachineMark machine={shown} size={size} /> : <Icon name="laptop" size={size} />;
 }

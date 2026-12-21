@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DASHBOARD_TOOL_NAMES, createDashboardToolDefs } from '../src/agent/dashboard-tools.js';
-import { ALWAYS_ASK_YOU, decideTool } from '../src/agent/policy.js';
+import { decideTool } from '../src/agent/policy.js';
 import { outputFormat, outputLook, outputRows, outputSteps, tileOutput, tileState, tileStateIn } from '../src/core/sentinel/dashboard-model.js';
 import { tileOf } from '../src/core/sentinel/dashboards.js';
 import { measureFrom, outputOf, readLine, readOutput, seriesOf } from '../src/core/sentinel/metrics.js';
@@ -154,12 +154,8 @@ describe('tiles', () => {
     expect((await call('dashboard_move_tile', { dashboard: 'Ops', tile: ops.tiles[1]!.id, index: 0 })).content[0]!.text).toMatch(/place 1 of 2/);
     expect((await call('dashboard_update', { dashboard: 'Ops', name: 'Operations', compare: 'week' })).content[0]!.text).toBe(`“Operations” (id ${ops.id}) now compares vs last week.`);
     expect((await call('dashboard_list', {})).content[0]!.text).toMatch(/an output Brief, step “Read what changed” \(st_\w+\), 6 wide, tall/);
-    for (const name of ['mcp__beluga_dashboard__dashboard_remove', 'mcp__beluga_sentinel__sentinel_remove']) {
-      expect(ALWAYS_ASK_YOU.has(name)).toBe(true);
-      expect(decideTool(name, {}, { cwd: '/tmp', roots: [], autoEdit: false })).toBe('ask');
-    }
-    expect(s.sentinels.confirmWords('mcp__beluga_dashboard__dashboard_remove', { dashboard: 'Operations' })).toEqual({ title: 'Your Claude wants to delete the dashboard “Operations”', detail: '2 tiles go; the numbers stay with their sentinels.' });
-    expect(s.sentinels.confirmWords('mcp__beluga_sentinel__sentinel_remove', { id: made.id })?.title).toBe('Your Claude wants to delete the sentinel “Brief”');
+    // Deleting just runs: no card.
+    for (const name of ['mcp__beluga_dashboard__dashboard_remove', 'mcp__beluga_sentinel__sentinel_remove']) expect(decideTool(name, {}, { cwd: '/tmp', roots: [], autoEdit: false })).toBe('allow');
     expect((await call('dashboard_remove', { dashboard: 'Operations' })).content[0]!.text).toBe('Deleted the dashboard “Operations”. Its numbers stay with their sentinels.');
     expect(s.sentinels.dashboards.get(ops.id)).toBeUndefined();
   });

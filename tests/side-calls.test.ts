@@ -1,3 +1,4 @@
+import os from 'node:os';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { CompletionError, type CompletionRequest } from '../src/agent/runtime/types.js';
@@ -36,9 +37,10 @@ describe('side calls on any runtime (a fake one here)', () => {
     const { asked, calls } = fakeRuntime((req) => (req.system.includes('worktrees') ? 'Fix Login Redirect' : 'Card checkout for launch.'));
     expect(await calls.nameTask('please fix the login redirect')).toBe('fix-login-redirect');
     expect(await calls.titlePlan('take card payments')).toBe('Card checkout for launch');
+    // Never in the room's folder: the model borrows words from that folder's name for a task that says little (B2-82).
     expect(asked.map((r) => [r.cwd, r.model, r.tools])).toEqual([
-      ['/room', 'haiku', undefined],
-      ['/room', 'haiku', undefined],
+      [os.tmpdir(), 'haiku', undefined],
+      [os.tmpdir(), 'haiku', undefined],
     ]);
   });
 

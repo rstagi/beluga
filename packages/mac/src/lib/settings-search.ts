@@ -3,7 +3,7 @@
  * lives in dialogs/settings-index.ts, the field and the jump in dialogs/SettingsSearch.tsx.
  */
 
-export type SettingsPane = 'general' | 'account' | 'appearance' | 'claude' | 'traces' | 'notifications' | 'workspaces' | 'terminal' | 'fire' | 'menubar' | 'environment' | 'people' | 'phone' | 'external' | 'computers' | 'voice' | 'keyboard' | 'advanced' | 'experimental' | 'about';
+export type SettingsPane = 'general' | 'account' | 'appearance' | 'claude' | 'starters' | 'traces' | 'notifications' | 'workspaces' | 'terminal' | 'fire' | 'menubar' | 'environment' | 'people' | 'phone' | 'external' | 'slack' | 'computers' | 'factory' | 'voice' | 'keyboard' | 'advanced' | 'experimental' | 'about';
 
 /** Find… (⌘F) while Settings is open: runCommand sends it to Settings' search, not the conversation behind. */
 export const SETTINGS_FIND_EVENT = 'beluga:settings-find';

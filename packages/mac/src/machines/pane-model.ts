@@ -72,6 +72,19 @@ export function paneViewFor(machine: string, windowView: View, paneView: View): 
   return view;
 }
 
+/**
+ * The window shows a worktree's page on `machine`: that computer loads its saved conversation, as
+ * opening it on this Mac does (workspaces.open). Without it the computer has only what was said
+ * since its Beluga started, and the rest came only once you sent something (BLG-1412).
+ * Returns the worktree asked for, if any. Loading twice is harmless: the computer loads it once.
+ */
+export function loadShownConversation(client: { call(method: 'workspaces.load', id: string): Promise<unknown> }, machine: string, windowView: View): string | undefined {
+  const { machine: shown, view } = paneOf(windowView);
+  if (shown !== machine || view.kind !== 'workspace') return undefined;
+  void client.call('workspaces.load', view.id).catch(() => undefined);
+  return view.id;
+}
+
 /** The app's socket for computer `id`: the daemon's own address with /machine/<id> (BLG-775). */
 export function machineSocketUrl(daemonUrl: string, id: string): string {
   if (!isMachineId(id)) throw new Error('That isn’t one of your computers');
@@ -89,6 +102,7 @@ export function machineSocketUrl(daemonUrl: string, id: string): string {
  */
 export const WINDOW_UI_KEYS: ReadonlySet<string> = new Set([
   'palette',
+  'paletteBeside',
   'notices',
   'settings',
   'addProject',

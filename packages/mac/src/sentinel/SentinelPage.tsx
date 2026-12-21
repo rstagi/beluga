@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ACCESS, ACCESS_INFO, type Access, CLAUDE_CHANGED, CLAUDE_CHANGED_BANNER, DEFAULT_KEEP_CHATS, KEEP_CHATS, KEEP_CHATS_INFO, type KeepChats, FIRST_SENTINEL_CHAT, sentinelChatChannel, NOTIFY_WHERE, type RunSummary, type Sentinel, type SentinelPatch, TIME_LIMITS, accessRank, runsOf, scheduleSentence } from '@beluga/core/sentinel/model.js';
+import { ACCESS, ACCESS_INFO, type Access, CLAUDE_CHANGED, CLAUDE_CHANGED_BANNER, DEFAULT_KEEP_CHATS, KEEP_CHATS, KEEP_CHATS_INFO, type KeepChats, FIRST_SENTINEL_CHAT, sentinelChatChannel, NOTIFY_WHERE, type RunSummary, type Sentinel, type SentinelPatch, TIME_LIMITS, accessRank, awayWords, runsOf, scheduleSentence } from '@beluga/core/sentinel/model.js';
 import { activityOf } from '@beluga/ui/workspace-models.js';
 import { recipeById } from '@beluga/core/sentinel/recipes.js';
 import { Icon } from '../components/Icon.js';
@@ -242,6 +242,15 @@ function AskBox({ item }: { item: Sentinel }) {
 function Banners({ item }: { item: Sentinel }) {
   const a = useSentinelActions();
   const last = useApp((st) => runsOf(st.sentinel, item.id)[0]);
+  // Kept in step from another computer of yours, without its project here (BLG-1499).
+  if (item.away) {
+    return (
+      <div className={s.banner} data-tone="info" role="status" data-testid="sentinel-away">
+        <Icon name="folder" size={14} />
+        <span className={s.bannerText}>{awayWords(item.away)}. Add the project here and it can run here too.</span>
+      </div>
+    );
+  }
   if (item.paused && item.pausedWhy === CLAUDE_CHANGED) {
     return (
       <div className={s.banner} data-tone="info" role="status" data-testid="sentinel-claude-changed">

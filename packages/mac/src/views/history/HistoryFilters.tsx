@@ -39,11 +39,12 @@ export function HistoryFilters({ filters, query, onChange, compact, onRefresh, r
   ];
   return (
     <div className={cx(s.filters, compact && s.filtersCompact)} role="group" aria-label="Filter the history">
-      <Select size="small" mono label="Branch" value={query.branch} options={branchOptions} onChange={(branch) => onChange({ ...query, branch })} searchPlaceholder="Find a branch or tag" />
+      <Select size="small" mono label="Branch" value={query.branch} options={branchOptions} onChange={(branch) => onChange({ ...query, branch })} searchPlaceholder={filters?.plastic ? 'Find a branch' : 'Find a branch or tag'} />
       <Select size="small" label="Author" value={query.author ?? EVERYONE} options={authorOptions} onChange={(a) => onChange({ ...query, author: a === EVERYONE ? undefined : a } as LogQuery)} searchPlaceholder="Find a person" />
       <label className={s.search}>
         <Icon name="search" size={12} />
-        <input className="selectable" type="search" aria-label="Path" placeholder={compact ? 'Path' : 'Path or file name'} value={path} spellCheck={false} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && path && (e.stopPropagation(), setPath(''))} />
+        {/* Plastic finds a file or folder by its path only (cm history): no part of a name. */}
+        <input className="selectable" type="search" aria-label="Path" placeholder={compact || filters?.plastic ? 'Path' : 'Path or file name'} value={path} spellCheck={false} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && path && (e.stopPropagation(), setPath(''))} />
       </label>
       {onRefresh ? <IconButton size="small" icon="refresh" label={refreshing ? 'Loading…' : 'Reload'} className={cx(refreshing && s.spinning)} onClick={onRefresh} /> : null}
     </div>

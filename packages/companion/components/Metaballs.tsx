@@ -1,8 +1,12 @@
 import { useEffect, useId } from 'react';
+import { Platform } from 'react-native';
 import Animated, { Easing, type SharedValue, useAnimatedProps, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
 import { advance, balls, hueDrift, metaPath, startAngles } from '../lib/metaballs';
 import { scheme } from '../lib/theme';
+
+/** Reanimated reads a derived value's dependencies on the web only; on a phone it follows the closure (and warns about a list). */
+const WEB = Platform.OS === 'web';
 
 /**
  * The voice's living blob (BLG-162): metaballs, a liquid made of five balls whose fields add up
@@ -25,7 +29,7 @@ export function Metaballs({ level, speaking, writing, pulses, size = 88 }: { rea
   const angles = useSharedValue<number[]>(startAngles());
   const lv = useDerivedValue(() => withSpring(level.value, { stiffness: 140, damping: 14 }));
   const sp = useDerivedValue(() => withTiming(speaking.value, { duration: 260 }));
-  const wr = useDerivedValue(() => withTiming(writing ? 1 : 0, { duration: 500, easing: Easing.inOut(Easing.cubic) }), [writing]);
+  const wr = useDerivedValue(() => withTiming(writing ? 1 : 0, { duration: 500, easing: Easing.inOut(Easing.cubic) }), WEB ? [writing] : undefined);
   const born = useSharedValue(still ? 1 : 0);
   const pulse = useSharedValue(0);
   useEffect(() => {

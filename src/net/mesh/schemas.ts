@@ -22,6 +22,8 @@ export const PresenceSchema = z.object({
   /** One emoji (a flag or a family is several code points); a Mac from before it drops it. */
   emoji: z.string().max(32).optional(),
   until: z.number().int().positive().optional(),
+  /** An Away the idle rule made (BLG-1501); a Beluga from before drops it and keeps the Away. */
+  auto: z.literal(true).optional(),
 });
 
 export const SealedSchema = z.object({ epk: b64, iv: b64, ct: b64, tag: b64 });

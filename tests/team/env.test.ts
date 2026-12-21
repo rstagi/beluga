@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { TeamEnv } from '../../src/core/team/env-share.js';
+import { TeamEnv, offerIdOf } from '../../src/core/team/env-share.js';
 import { TEAM_ENV_KEPT } from '../../src/shared/team-env.js';
 import { type Crowd, befriend, crowd, settle } from '../mesh/helpers.js';
 import { type PartsFor, type TeamMac, teamMac } from './helpers.js';
@@ -157,6 +157,51 @@ describe('a teamed project’s env', () => {
     a.team.part(TeamEnv).linkUp(k.id);
     const again = await settle(() => k.store.getState().team.envOffers?.[0]);
     expect(again.wants).toEqual([{ path: '.env', keys: ['B'] }]);
+  });
+
+  it('an offer keeps its id after a restart, so a dismissal still matches it', () => {
+    expect(offerIdOf('tl_1', '[["a"]]')).toBe(offerIdOf('tl_1', '[["a"]]'));
+    expect(offerIdOf('tl_1', '[["a"]]')).not.toBe(offerIdOf('tl_2', '[["a"]]'));
+    expect(offerIdOf('tl_1', '[["a"]]')).not.toBe(offerIdOf('tl_1', '[["a","b"]]'));
+    expect(offerIdOf('tl_1', '[["a"]]')).toMatch(/^te_[\w-]+$/);
+  });
+
+  it('Not Now stops the offer for good; a key added later is still offered', async () => {
+    const ata: Place = { root: tmp(), kept: {} };
+    const kay: Place = { root: tmp(), kept: {} };
+    writeFileSync(path.join(ata.root, '.env'), 'A=1\nB=2\n');
+    const { a, k } = await teamOfTwo(ata, kay);
+    const offer = await settle(() => k.store.getState().team.envOffers?.[0]);
+    await k.team.part(TeamEnv).skipOffer(offer.id);
+    expect(k.store.getState().team.envOffers).toEqual([]);
+    // A Not Now on an offer that is gone says so, never silently nothing.
+    await expect(k.team.part(TeamEnv).skipOffer(offer.id)).rejects.toThrow();
+
+    a.team.part(TeamEnv).linkUp(k.id);
+    await quiet();
+    expect(k.store.getState().team.envOffers).toEqual([]);
+
+    writeFileSync(path.join(ata.root, '.env'), 'A=1\nB=2\nC=3\n');
+    a.team.part(TeamEnv).linkUp(k.id);
+    const again = await settle(() => k.store.getState().team.envOffers?.[0]);
+    expect(again.wants).toEqual([{ path: '.env', keys: ['C'] }]);
+  });
+
+  it('dismissing the offer (Notification Center, phone) passes its keys like Not Now', async () => {
+    const ata: Place = { root: tmp(), kept: {} };
+    const kay: Place = { root: tmp(), kept: {} };
+    writeFileSync(path.join(ata.root, '.env'), 'A=1\n');
+    const { a, k } = await teamOfTwo(ata, kay);
+    const offer = await settle(() => k.store.getState().team.envOffers?.[0]);
+    const env = k.team.part(TeamEnv);
+    expect(await env.dismissed(`team-env-offer:${offer.id}`)).toBe(true);
+    expect(await env.dismissed('main-stuck:x:1')).toBe(false);
+    expect(await env.dismissed(`team-env-offer:${offer.id}`)).toBe(false);
+    expect(k.store.getState().team.envOffers).toEqual([]);
+
+    a.team.part(TeamEnv).linkUp(k.id);
+    await quiet();
+    expect(k.store.getState().team.envOffers).toEqual([]);
   });
 
   it('only the ticked keys are asked for, and only the ticked ones are sent', async () => {

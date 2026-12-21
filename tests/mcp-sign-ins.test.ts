@@ -135,7 +135,7 @@ describe('shareMcpSignIns elsewhere', () => {
     writeFileSync(path.join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: LOGIN }), { mode: 0o600 });
     expect(await shareMcpSignIns(dir, { platform: 'linux', mainDir })).toBe('copied');
     expect(JSON.parse(readFileSync(path.join(dir, '.credentials.json'), 'utf8'))).toEqual({ claudeAiOauth: LOGIN, mcpOAuth: { 'a|1': server('main', 10) } });
-    // Windows has no Unix modes (every file reads 0o666), so the check is for the systems that do.
+    // Windows has no file modes (a file reads as 0666 there): the mode is checked where it exists.
     if (process.platform !== 'win32') expect(statSync(path.join(dir, '.credentials.json')).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(path.join(mainDir, '.credentials.json'), 'utf8')).claudeAiOauth).toEqual({ accessToken: 'main-login' });
   });

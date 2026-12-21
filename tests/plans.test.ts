@@ -529,6 +529,20 @@ describe('running a plan', () => {
     expect(t.plans.need(t.plan.id).activity.at(-1)?.text).toMatch(/ended twice without a verdict/);
   });
 
+  it('Autopilot: a check cut off when Beluga stopped (a restart) goes on from where it was', async () => {
+    const t = await running('autopilot');
+    for (const title of ['Auth on payment routes', 'Idempotent webhooks', 'Receipts once']) t.board.update(issue(t, title).id, { status: 'in_review' }, t.claude);
+    await vi.waitFor(() => expect(t.plans.need(t.plan.id).runs.safe?.checker).toBeDefined());
+    const channel = `ws:${t.plans.need(t.plan.id).runs.safe!.checker!}`;
+    await vi.waitFor(() => expect(t.asked.some((a) => a.channel === channel)).toBe(true));
+    const first = t.asked.findIndex((a) => a.channel === channel);
+    t.run(channel, 'started', `ask-${first + 1}`);
+    t.store.dispatch({ type: 'runs_interrupted', owner: 'p-me' });
+    t.work.pilot.tick();
+    await vi.waitFor(() => expect(t.asked.filter((a) => a.channel === channel && a.prompt.includes('Beluga stopped while you were checking milestone “Safe payments”'))).toHaveLength(1));
+    expect(t.plans.need(t.plan.id).activity.some((a) => a.text.includes('was cut off when Beluga stopped: it goes on'))).toBe(true);
+  });
+
   it.each(['step', 'gated', 'autopilot'] as const)('%s: while the head Claude checks, the plan waits on Claude; it’s yours to pass only once the check is back (KLD-22)', async (autonomy) => {
     const t = await running(autonomy);
     for (const title of ['Auth on payment routes', 'Idempotent webhooks', 'Receipts once']) t.board.update(issue(t, title).id, { status: 'in_review' }, t.claude);
@@ -679,7 +693,7 @@ describe('running a plan', () => {
       const said = await tools.start(id);
       expect(said, id).toContain('Don’t call plan_start_task for it again');
     }
-    expect(await tools.start('auth')).toMatch(/already started \(idle\): nothing to do/);
+    expect(await tools.start('auth')).toMatch(/already started \(stopped without finishing \(Beluga wakes it once\)\): nothing to do/);
     expect(await tools.start('receipts')).toMatch(/can’t start yet: .*Beluga starts it by itself/);
     expect(await tools.start('refund-api')).toMatch(/can’t start yet: .*Beluga starts it by itself/);
     // Nothing was started twice.
@@ -688,8 +702,8 @@ describe('running a plan', () => {
     t.board.update(issue(t, 'Auth on payment routes').id, { status: 'done' }, t.me);
     await tick(5);
     expect(await tools.start('auth')).toMatch(/is done: nothing to start/);
-    // Still refused, saying why and not to try again: the user's task, or one that isn't there.
-    await expect(tools.start('keys')).rejects.toThrow(/the user’s.*Don’t call plan_start_task/);
+    // The user's task is said like any other; only one that isn't there is refused.
+    expect(await tools.start('keys')).toMatch(/can’t start yet: .*Don’t call plan_start_task/);
     await expect(tools.start('nope')).rejects.toThrow(/no task "nope" in this plan \(its tasks: auth, retries/);
   });
 
@@ -1799,7 +1813,7 @@ describe('a milestone waiting for a free place under the plan’s limit is queue
     const said = t.plans.need(plan.id).activity.map((a) => a.text);
     expect(said.some((x) => x.includes('“B”') && x.includes('went quiet'))).toBe(false);
     // A's Claude never does anything here, so A may be moved along (and left to you); B never is.
-    expect(said.some((x) => x.startsWith('Stuck on') && x.includes('“B”'))).toBe(false);
+    expect(said.some((x) => x.startsWith('Stuck:') && x.includes('“B”'))).toBe(false);
     expect(t.plans.need(plan.id).rescue?.['b']).toBeUndefined();
     // A's work done: its place frees up, and B starts.
     const a = t.plans.need(plan.id).body!.milestones.find((m) => m.id === 'a')!;
@@ -1894,12 +1908,96 @@ describe('soak: a long plan on Autopilot reaches the end by itself, with Claudes
     expect(Object.values(done.runs).every((r) => r?.passedAt)).toBe(true);
     // It had to be moved along, and was never left to you.
     expect(done.activity.some((a) => a.text.includes(' went quiet: '))).toBe(true);
-    expect(done.activity.some((a) => a.text.startsWith('Stuck on'))).toBe(false);
+    expect(done.activity.some((a) => a.text.startsWith('Stuck:'))).toBe(false);
     expect(Object.values(done.rescue ?? {}).some((r) => r.yours)).toBe(false);
     // Every rung was needed somewhere: sent on, woken, started over, asked again, a fresh checker, the head Claude.
     const said = done.activity.map((a) => a.text).join('\n');
     for (const rung of ['sent the Claude doing', 'woke BOB-', 'started it again', 'asked for the check of', 'to a fresh checker', 'asked the plan’s Claude to decide']) expect(said).toContain(rung);
     // Its epics followed it: every milestone's is In Review (merged into the plan with no branch here, then done once shipped).
     for (const id of Object.values(done.epics!.milestones)) expect(['in_review', 'in_plan', 'done']).toContain(t.board.need(id).status);
+  });
+});
+
+describe('a quiet check is a stall like any other, and a person’s decision settles it (BLG-1598)', () => {
+  const ONE: BodyInput = {
+    title: 'One check',
+    goal: 'Check it',
+    milestones: [{ id: 'a', title: 'A', criteria: ['A works'], dependsOn: [], tasks: [{ id: 'a1', title: 'A one' }, { id: 'a2', title: 'Try A on the real device', assignee: 'me', blockedBy: ['a1'] }] }],
+  } as BodyInput;
+
+  /** A plan whose one milestone waits on its decision task; every look a minute later on the clock. */
+  async function waiting() {
+    let clock = 1_000_000;
+    const t = setup({ rescueMs: 3 * 60_000, now: () => clock });
+    const plan = t.plans.create({ projectId: 'api', home: 'ws:main', autonomy: 'autopilot' }, t.claude);
+    t.work.forRun('ws:main', 'p-me')!.tools!.write(ONE);
+    t.work.approve(plan.id);
+    await tick(5);
+    const [a1, a2] = t.plans.need(plan.id).body!.milestones[0]!.tasks;
+    t.board.update(a1!.issueId!, { status: 'in_review' }, t.claude);
+    const minutes = async (n: number): Promise<void> => {
+      for (let i = 0; i < n; i++) {
+        clock += 60_000;
+        t.work.pilot.tick();
+        await tick(3);
+      }
+    };
+    const said = (): string[] => t.plans.need(plan.id).activity.map((e) => e.text);
+    return { t, plan, a2: a2!, minutes, said };
+  }
+
+  it('waiting on your decision holds the ladder; once answered, a check nobody runs is asked again, then a fresh checker, then the head agent', async () => {
+    const { t, plan, a2, minutes, said } = await waiting();
+    await minutes(10);
+    // Yours to answer: nothing goes quiet, nothing is moved along.
+    expect(said().some((x) => x.includes('went quiet'))).toBe(false);
+    expect(t.plans.need(plan.id).rescue?.['a']).toBeUndefined();
+
+    // You answer it: the milestone is checked, and nothing of the check runs.
+    const issue = t.board.need(a2.issueId!);
+    t.plans.note(plan.id, 'finished', `${issue.key} decided: All six passed`, t.me);
+    t.board.update(issue.id, { status: 'done' }, t.me);
+    await minutes(1);
+    const first = t.plans.need(plan.id).runs['a']?.checker;
+    expect(first).toBeDefined();
+    expect(t.plans.need(plan.id).runs['a']?.checkAsked).toBeDefined();
+
+    await minutes(16);
+    const text = said();
+    const again = text.findIndex((x) => x.includes('asked for the check of “A” again'));
+    const fresh = text.findIndex((x) => x.includes('gave the check of “A” to a fresh checker'));
+    const head = text.findIndex((x) => x.includes('asked the plan’s Claude to decide'));
+    expect(again).toBeGreaterThan(-1);
+    expect(fresh).toBeGreaterThan(again);
+    expect(head).toBeGreaterThan(fresh);
+    expect(t.archived).toContain(first);
+    expect(t.plans.need(plan.id).runs['a']?.checker).not.toBe(first);
+    expect(t.asked.some((a) => a.channel === 'ws:main' && a.prompt.includes('The plan has gone quiet'))).toBe(true);
+    // Past the head agent it's yours, said once in its conversation.
+    expect(t.plans.need(plan.id).rescue?.['a']?.yours).toBe(true);
+    t.work.stop();
+  });
+
+  it('the checker hears what the person decided, and Check Again starts the ladder over', async () => {
+    const { t, plan, a2, minutes, said } = await waiting();
+    const issue = t.board.need(a2.issueId!);
+    t.plans.note(plan.id, 'finished', `${issue.key} decided: All six passed`, t.me);
+    t.board.update(issue.id, { status: 'done' }, t.me);
+    await minutes(1);
+    const checker = `ws:${t.plans.need(plan.id).runs['a']!.checker}`;
+    const check = t.asked.find((a) => a.channel === checker)!;
+    expect(check.prompt).toContain(`${issue.key}, decided by ${t.me.kind === 'person' ? t.me.name : ''}: All six passed`);
+
+    await minutes(20);
+    expect(t.plans.need(plan.id).rescue?.['a']?.yours).toBe(true);
+    const before = said().filter((x) => x.includes('went quiet')).length;
+    // You ask for the check again: a new round, and if it goes quiet too, Beluga moves it from the bottom rung.
+    t.work.recheck(plan.id, 'a');
+    expect(t.plans.need(plan.id).rescue?.['a']).toBeUndefined();
+    await minutes(5);
+    const after = said().filter((x) => x.includes('went quiet'));
+    expect(after.length).toBeGreaterThan(before);
+    expect(after.at(-1)).toContain('asked for the check of “A” again');
+    t.work.stop();
   });
 });

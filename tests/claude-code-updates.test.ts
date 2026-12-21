@@ -8,7 +8,7 @@ import { type ClaudeCodePin, claudeCodeBinary, currentClaudeCode, newerVersion, 
 /**
  * Claude Code kept current, quietly (BLG-873): a newer Claude Code in the build's line is fetched,
  * checked with the SDK, and used from the next run, so new models (a new Opus) show without a
- * Beluga update. The pin always stays as the fallback.
+ * Beluga update. Only the one in use stays on disk (#891).
  */
 
 const pinOf = (version: string): ClaudeCodePin => ({ version, url: `https://registry.npmjs.org/x/-/x-${version}.tgz`, integrity: `sha512-${version}` });
@@ -56,14 +56,34 @@ describe('keeping Claude Code current', () => {
     expect(await updateClaudeCode({ pin: PIN, home: h, latest: async () => pinOf('0.3.319'), install: fakeInstall as never, works })).toBe('updated');
     expect(works).toHaveBeenCalledWith(claudeCodeBinary(pinOf('0.3.319'), h));
     expect(currentClaudeCode(PIN, h)?.version).toBe('0.3.319');
+    // Only one Claude Code stays on disk (#891): the pin's goes once the newer one checks out.
+    expect(existsSync(path.dirname(claudeCodeBinary(PIN, h)))).toBe(false);
     // Nothing newer: stays.
     expect(await updateClaudeCode({ pin: PIN, home: h, latest: async () => pinOf('0.3.319'), install: fakeInstall as never, works })).toBe('current');
-    // A later one replaces it; the one it moved on from goes, the pin's stays as the fallback.
-    mkdirSync(path.dirname(claudeCodeBinary(PIN, h)), { recursive: true });
+    // A later one replaces it; the one it moved on from goes.
     expect(await updateClaudeCode({ pin: PIN, home: h, latest: async () => pinOf('0.3.330'), install: fakeInstall as never, works })).toBe('updated');
     expect(currentClaudeCode(PIN, h)?.version).toBe('0.3.330');
     expect(existsSync(path.dirname(claudeCodeBinary(pinOf('0.3.319'), h)))).toBe(false);
-    expect(existsSync(path.dirname(claudeCodeBinary(PIN, h)))).toBe(true);
+    expect(existsSync(path.dirname(claudeCodeBinary(PIN, h)))).toBe(false);
+  });
+
+  it('clears a copy left behind (a pin kept by an older build, a file Windows held open) on its next check', async () => {
+    const h = home();
+    await fakeInstall(PIN, { home: h });
+    await fakeInstall(pinOf('0.3.319'), { home: h });
+    expect(await updateClaudeCode({ pin: PIN, home: h, latest: async () => pinOf('0.3.319'), install: fakeInstall as never, works: async () => true })).toBe('updated');
+    // A pin left from before #891 sits beside the one in use.
+    await fakeInstall(PIN, { home: h });
+    expect(await updateClaudeCode({ pin: PIN, home: h, latest: async () => pinOf('0.3.319'), install: fakeInstall as never, works: async () => true })).toBe('current');
+    expect(existsSync(path.dirname(claudeCodeBinary(PIN, h)))).toBe(false);
+    expect(existsSync(claudeCodeBinary(pinOf('0.3.319'), h))).toBe(true);
+  });
+
+  it('keeps the pin while it is the one in use', async () => {
+    const h = home();
+    await fakeInstall(PIN, { home: h });
+    expect(await updateClaudeCode({ pin: PIN, home: h, latest: async () => undefined, install: fakeInstall as never, works: async () => true })).toBe('current');
+    expect(existsSync(claudeCodeBinary(PIN, h))).toBe(true);
   });
 
   it('never leaves the build’s line, and never goes back', async () => {

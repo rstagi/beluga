@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { belugaHome } from '../../core/home.js';
@@ -171,24 +171,51 @@ export class GrantFile implements GrantStore {
   }
 
   private load(): void {
-    try {
-      const parsed = StoredFile.safeParse(JSON.parse(readFileSync(this.file, 'utf8')));
-      if (!parsed.success) return;
-      this.grants = parsed.data.grants.flatMap((g) => {
-        const one = Stored.safeParse(g);
-        return one.success ? [one.data] : [];
-      }).slice(0, MAX_GRANTS);
-    } catch {
-      // None yet.
+    // A daemon killed mid-write can leave the file empty or zero-filled: the copy beside it is the last good one.
+    const main = readGrants(this.file);
+    if (!main && existsSync(this.file)) {
+      try {
+        copyFileSync(this.file, `${this.file}.unreadable-${this.now()}`);
+      } catch {
+        // Can't copy: nothing more to keep.
+      }
     }
+    const grants = main ?? readGrants(`${this.file}.bak`);
+    if (!grants) return;
+    this.grants = grants.flatMap((g) => {
+      const one = Stored.safeParse(g);
+      return one.success ? [one.data] : [];
+    }).slice(0, MAX_GRANTS);
   }
 
   private save(): void {
     mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ grants: this.grants }, null, 2), { mode: 0o600 });
-    renameSync(tmp, this.file);
+    const text = JSON.stringify({ grants: this.grants }, null, 2);
+    writeDurable(this.file, text);
+    writeDurable(`${this.file}.bak`, text);
   }
+}
+
+function readGrants(file: string): unknown[] | undefined {
+  try {
+    const parsed = StoredFile.safeParse(JSON.parse(readFileSync(file, 'utf8')));
+    return parsed.success ? parsed.data.grants : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Written to disk before the rename, so a kill or power loss leaves the old file or the new one, never zeros. */
+function writeDurable(file: string, text: string): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  const fd = openSync(tmp, 'w', 0o600);
+  try {
+    writeSync(fd, text);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, file);
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');

@@ -1,10 +1,11 @@
+import type { AskedBy } from '../shared/asked-by.js';
 import type { NotifySettings } from './settings.js';
 import { type DomainState, type LogItem, type Store, isRunning } from './store.js';
 import { dndActive } from '../shared/quiet.js';
 import { isSentinelChat } from './sentinel/model.js';
 import { loudestKind, type SoundChoice, type SoundPrefs, soundFor, volumeOf } from '../shared/notify-sound.js';
 import { type Issue, issueById, issueForWorkspace } from './board/model.js';
-import { type Plan, checkerOf, planById, planForHome, planTitle } from './plans/model.js';
+import { type Plan, checkerOf, planById, planForHome, planTitle, stuckLine } from './plans/model.js';
 import { type MilestoneView, planView } from './plans/progress.js';
 import { isDecisionQid } from './plans/decisions.js';
 import { ASSISTANT_TITLE, isAssistant } from '../shared/assistant.js';
@@ -12,14 +13,16 @@ import { allNeeds, needMatches } from '../companion/needs-you.js';
 import { type AgentRef, defaultAgentOf } from '../protocol.js';
 import { isExternalRequester } from './trust.js';
 import { agentLabel, agentName } from '../shared/agent-label.js';
-import { laterUntil } from './triage/facts.js';
+import { laterUntil, mutedByLater } from './triage/facts.js';
+import { isQuietPlan } from './plans/owner.js';
 import { askedByOfChannel, ringsElsewhere } from '../machines/attention.js';
+import { decodeFailure } from '../shared/run-failure.js';
 
 /** The groups you can switch on or off in Settings → Notifications. */
 export type NoticeKind = 'done' | 'needsYou' | 'problems' | 'people' | 'pr' | 'mentions' | 'background';
 
 /** What exactly happened, when the kind alone doesn't say (screens pick an icon by it). */
-export type NoticeTag = 'approval' | 'question' | 'plan' | 'milestone' | 'conflict' | 'joined' | 'left' | 'invited' | 'mention' | 'message' | 'task' | 'test' | 'sentinel' | 'woke';
+export type NoticeTag = 'approval' | 'question' | 'plan' | 'milestone' | 'conflict' | 'joined' | 'left' | 'invited' | 'mention' | 'message' | 'task' | 'test' | 'sentinel' | 'woke' | 'ran';
 
 export interface NoticeEvent {
   readonly kind: NoticeKind;
@@ -83,12 +86,13 @@ export function presenceQuiet(state: Pick<DomainState, 'network'>): boolean {
 }
 
 /**
- * About a conversation you put off (Remind Me Later, BLG-748, BLG-770), and not something your agent
- * asks you: it goes into the inbox already read, with no sound or banner; the reminder brings it back.
+ * About a conversation you put off (Remind Me Later, BLG-748, BLG-770): it goes into the inbox already
+ * read, with no sound or banner; the reminder brings it back. Your agent asking you there too, unless
+ * Mute Chats in Later is off (BLG-74).
  */
 export function remindLaterNotice(state: DomainState, e: Pick<NoticeEvent, 'kind' | 'channel'>, now = Date.now()): boolean {
-  if (e.kind === 'needsYou' || !e.channel) return false;
-  return laterUntil(state, e.channel, now) !== undefined;
+  if (!e.channel) return false;
+  return e.kind === 'needsYou' ? mutedByLater(state, e.channel, now) : laterUntil(state, e.channel, now) !== undefined;
 }
 
 /** Where what waits for you lives (companion/needs-you.ts reads these). */
@@ -137,7 +141,9 @@ export interface PlanPlace {
 /** The plan a conversation belongs to: a task worktree's chat (the board task's plan), or the plan's home chat. */
 export function planOfChannel(state: Pick<DomainState, 'plans' | 'board'>, channel: string | undefined): PlanPlace | undefined {
   if (!channel?.startsWith('ws:')) return undefined;
-  const issue = issueForWorkspace(state.board, channel.slice(3));
+  // A milestone's worktree links all its tasks (BLG-1511): the one it's on is the one In Progress there.
+  const id = channel.slice(3);
+  const issue = state.board.issues.find((i) => i.status === 'in_progress' && i.worktrees.at(-1) === id) ?? issueForWorkspace(state.board, id);
   const plan = issue?.plan ? planById(state.plans, issue.plan.id) : undefined;
   if (issue?.plan && plan) return { plan, issue, task: issue.plan.task };
   const home = planForHome(state.plans, channel) ?? checkerOf(state.plans, channel)?.plan;
@@ -160,6 +166,8 @@ function scopeToPlan(state: Pick<DomainState, 'plans' | 'board' | 'prefs'>, e: N
   if (!place || place.plan.status === 'draft' || (!place.issue && place.plan.status !== 'active')) return e;
   const who = place.issue ? `${planTitle(place.plan)} · ${place.issue.key}` : planTitle(place.plan);
   const at = { plan: place.plan.id, ...(place.task ? { planTask: place.task } : {}) };
+  // Paused or archived (BLG-75): it goes into the inbox under the plan without a sound.
+  if (isQuietPlan(place.plan)) return { ...e, ...at, title: `${who}: ${e.title}`, quiet: true };
   if (e.kind === 'needsYou') {
     if (e.tag === 'question') return { ...e, ...at, title: `${who} ${e.ref && isDecisionQid(e.ref) ? 'needs your call' : 'asks'}: ${e.body}`, body: 'Answer it to keep the plan going' };
     if (e.tag === 'plan') return { ...e, ...at, title: `${who} has a plan`, body: e.body };
@@ -196,7 +204,7 @@ function planNews(prev: DomainState, next: DomainState): NoticeEvent[] {
       out.push({ kind: 'done', tag: 'milestone', title: `${name} is done`, body, ...at, key: `plan:${plan.id}:done:${plan.doneAt ?? 0}` });
       continue;
     }
-    if (plan.status !== 'active') continue;
+    if (plan.status !== 'active' || isQuietPlan(plan)) continue;
     const before = planView(old, prev.board);
     const after = planView(plan, next.board);
     const was = new Map(before.milestones.map((m) => [m.milestone.id, m]));
@@ -235,8 +243,8 @@ function planNews(prev: DomainState, next: DomainState): NoticeEvent[] {
     }
     for (const [unitId, r] of Object.entries(plan.rescue ?? {})) {
       if (!r.yours || old.rescue?.[unitId]?.yours) continue;
-      const what = titleOf.get(unitId);
-      out.push({ kind: 'needsYou', tag: 'milestone', title: `${name}: stuck${what ? ` on “${what}”` : ''}`, body: r.tried.length ? `Beluga tried: ${r.tried.join('; ')}` : 'Beluga couldn’t move it on by itself', ...at, need: `plan:${plan.id}:rescue:${unitId}`, key: `plan:${plan.id}:${unitId}:rescue:${r.at}` });
+      const line = stuckLine({ body: plan.body, rescue: { [unitId]: r } });
+      out.push({ kind: 'needsYou', tag: 'milestone', title: `${name} is stuck${line ? `: ${line.what}` : ''}`, body: `${r.tried.length ? `Beluga tried: ${r.tried.join('; ')}` : 'Beluga couldn’t move it on by itself'}. ${line?.todo ?? ''}`.trim(), ...at, need: `plan:${plan.id}:rescue:${unitId}`, key: `plan:${plan.id}:${unitId}:rescue:${r.at}` });
     }
   }
   return out;
@@ -261,7 +269,8 @@ function finishedRuns(prev: DomainState, next: DomainState): NoticeEvent[] {
     const who = mine ? agentName(item.agent ?? defaultAgentOf(next.self)) : agentLabel(item.agent, item.ownerName, false);
     const where = placeName(next, item.channel);
     if (item.status === 'done') out.push({ kind: 'done', title: `${who} finished in ${where}`, body: firstLine(item.text) || 'Done', channel: item.channel, ...(mine && allDone(next, item) ? { watched: true } : {}) });
-    else if (!QUIET_ERRORS.test(item.text)) out.push({ kind: 'problems', title: `${who} stopped in ${where}`, body: firstLine(item.text) || item.status, channel: item.channel });
+    // A stop in the middle of a step keeps its plain reason in midStep (shared/run-failure.ts).
+    else if (!QUIET_ERRORS.test(decodeFailure(item.text)?.midStep ?? item.text)) out.push({ kind: 'problems', title: `${who} stopped in ${where}`, body: firstLine(item.text) || item.status, channel: item.channel });
   }
   return [...out, ...finishedTasks(next, before)];
 }
@@ -484,6 +493,11 @@ export interface NotifierDeps {
    * it's linked (the daemon's door shows it on that device's screen). False: it couldn't.
    */
   readonly toDevice?: (device: string, note: DesktopNote) => boolean;
+  /**
+   * On a factory (BLG-1569): a notice in a member's item while that member has been away past the
+   * set time (gone from `askers`) is told to the admins' linked apps instead. False: none could hear it.
+   */
+  readonly toAdmins?: (by: AskedBy, note: DesktopNote) => boolean;
   /** This computer's name, said on a notice about work another device asked for (where it runs). */
   readonly hereName?: () => string;
 }
@@ -596,11 +610,17 @@ export class Notifier {
       const asked = askedBy ? { askedBy, ...(this.deps.hereName ? { runsOn: this.deps.hereName() } : {}) } : {};
       this.deps.store.dispatch({ type: 'notice_add', notice: { kind, ...(tag ? { tag } : {}), ...(ref ? { ref } : {}), title, body, channel, ...(plan ? { plan } : {}), ...(planTask ? { planTask } : {}), ...(need ? { need } : {}), ...(key ? { key } : {}), ...asked }, ...(read ? { read } : {}) });
       if (hushed) continue;
-      // Its asker is around: it rings there (once, linked now), and here it waits in the inbox without a sound.
+      // Its asker is linked: it rings there, and here it waits in the inbox without a sound. An asker
+      // whose link just went can't hear it, so it rings here after all (BLG-1426): a question never goes silent.
       const elsewhere = ringsElsewhere(state, channel);
+      // A factory member away past the set time: their admins hear that it waits.
+      if (!elsewhere && askedBy?.kind === 'member' && !e.quiet && this.deps.toAdmins) {
+        const note = combine([e], prefs, prefs.popup !== false && prefs.needsYou !== false);
+        if (this.deps.toAdmins(askedBy, { ...note, title: `Waits for ${askedBy.name}: ${note.title}` })) continue;
+      }
       if (elsewhere) {
-        if (state.askers[elsewhere.id] && !e.quiet) this.deps.toDevice?.(elsewhere.id, combine([e], prefs, prefs.popup !== false && prefs.needsYou !== false));
-        continue;
+        const sent = Boolean(state.askers[elsewhere.id]) && !e.quiet && this.deps.toDevice?.(elsewhere.id, combine([e], prefs, prefs.popup !== false && prefs.needsYou !== false)) !== false;
+        if (sent || e.quiet) continue;
       }
       // You're in Beluga, looking at another conversation: a friend's message shows in the window.
       if (state.attention.front && isNetworkMessage(e) && !e.quiet && !dndActive(prefs, this.now())) this.banners.push(e);

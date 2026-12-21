@@ -8,16 +8,16 @@ import { isSentinelView } from '../sentinel/sentinel-model.js';
  * tested on its own.
  */
 
-export type PanelTab = 'changes' | 'files' | 'terminal' | 'info' | 'history' | 'scratch' | 'background' | 'phone' | 'plan' | 'sources';
+export type PanelTab = 'changes' | 'files' | 'terminal' | 'info' | 'history' | 'scratch' | 'background' | 'phone' | 'plan' | 'sources' | 'desktop';
 
-/** Every tab in its fixed place: ⌥⌘1 is always Changes, ⌥⌘4 always Info, ⌥⌘5 History, ⌥⌘6 Scratch, ⌥⌘7 Background, ⌥⌘8 Phone. Plan and Sources (an Ask chat's, BLG-64) have no key of their own. */
-export const PANEL_TABS: readonly PanelTab[] = ['changes', 'files', 'terminal', 'info', 'history', 'scratch', 'background', 'phone', 'plan', 'sources'];
+/** Every tab in its fixed place: ⌥⌘1 is always Scratch, ⌥⌘2 Changes, ⌥⌘3 Files, ⌥⌘4 Info, ⌥⌘5 Terminal, ⌥⌘6 History, ⌥⌘7 Background, ⌥⌘8 Phone. Plan, Sources (an Ask chat's, BLG-64) and Desktop have no key of their own. */
+export const PANEL_TABS: readonly PanelTab[] = ['scratch', 'changes', 'files', 'info', 'terminal', 'history', 'background', 'phone', 'plan', 'sources', 'desktop'];
 
-export const PANEL_LABELS: Record<PanelTab, string> = { changes: 'Changes', files: 'Files', terminal: 'Terminal', info: 'Info', history: 'History', scratch: 'Scratch', background: 'Background', phone: 'Phone', plan: 'Plan', sources: 'Sources' };
+export const PANEL_LABELS: Record<PanelTab, string> = { changes: 'Changes', files: 'Files', terminal: 'Terminal', info: 'Info', history: 'History', scratch: 'Scratch', background: 'Background', phone: 'Phone', plan: 'Plan', sources: 'Sources', desktop: 'Desktop' };
 
 /**
  * The panel is a dock (Dockview): its tabs sit in groups you arrange by dragging, side by side or
- * one above the other. They start as two groups: what Claude made on top (Changes, Files, Scratch,
+ * one above the other. They start as two groups: what Claude made on top (Scratch, Changes, Files,
  * Info) and what runs below (Terminal, Background). History is Changes' second view, not a tab of its own.
  */
 export interface PanelLayout {
@@ -26,8 +26,8 @@ export interface PanelLayout {
 }
 
 /** The tabs with a place of their own (every one of them is in exactly one group). */
-export const SLOTS: readonly PanelTab[] = ['plan', 'sources', 'changes', 'files', 'scratch', 'info', 'terminal', 'background', 'phone'];
-export const DEFAULT_LAYOUT: PanelLayout = { top: ['plan', 'sources', 'changes', 'files', 'scratch', 'info', 'phone'], bottom: ['terminal', 'background'] };
+export const SLOTS: readonly PanelTab[] = ['plan', 'sources', 'scratch', 'changes', 'files', 'info', 'terminal', 'desktop', 'background', 'phone'];
+export const DEFAULT_LAYOUT: PanelLayout = { top: ['plan', 'sources', 'scratch', 'changes', 'files', 'info', 'phone'], bottom: ['terminal', 'desktop', 'background'] };
 
 /**
  * What a dock's group can show: one of the panel's tabs, or the center's own content ('main': the
@@ -132,19 +132,26 @@ export function rememberShown(map: ShownTabs, key: string, tab: DockTab): Record
   return Object.fromEntries([...rest.slice(Math.max(0, rest.length - REMEMBERED_TABS + 1)), [key, list]]);
 }
 
+/** The tabs a group opens on when you haven't picked one there yet, first that it has wins. */
+export const OPENS_ON: readonly PanelTab[] = ['scratch', 'changes', 'files', 'info'];
+
 /**
- * The tab a group shows: the one of its tabs you showed last here, else Changes when there are
- * changes, else Info, else its first. `group` is the group's tabs; `available` what the view has.
+ * The tab a group shows: the one of its tabs you showed last here, else the first of OPENS_ON it
+ * has (Scratch, then Changes, Files, Info), else its first. `group` is the group's tabs; `available` what the view has.
  */
-export function shownIn(group: readonly PanelTab[], recent: readonly DockTab[], available: readonly PanelTab[], hasChanges: boolean): PanelTab | undefined;
-export function shownIn(group: readonly DockTab[], recent: readonly DockTab[], available: readonly PanelTab[], hasChanges: boolean): DockTab | undefined;
-export function shownIn(group: readonly DockTab[], recent: readonly DockTab[], available: readonly PanelTab[], hasChanges: boolean): DockTab | undefined {
+export function shownIn(group: readonly PanelTab[], recent: readonly DockTab[], available: readonly PanelTab[]): PanelTab | undefined;
+export function shownIn(group: readonly DockTab[], recent: readonly DockTab[], available: readonly PanelTab[]): DockTab | undefined;
+export function shownIn(group: readonly DockTab[], recent: readonly DockTab[], available: readonly PanelTab[]): DockTab | undefined {
   const views = group.flatMap((t) => viewsOf(t, available));
   for (let i = recent.length - 1; i >= 0; i--) if (views.includes(recent[i]!)) return recent[i];
   // Beside the chat, the chat shows until you pick a tab.
   if (views.includes(MAIN)) return MAIN;
-  if (hasChanges && views.includes('changes')) return 'changes';
-  return views.includes('info') ? 'info' : views[0];
+  // A project's page has History in Changes' place: it counts as Changes.
+  for (const t of OPENS_ON) {
+    const v = views.find((x) => x !== MAIN && slotOf(x) === t);
+    if (v) return v;
+  }
+  return views[0];
 }
 
 /** How many arrangements are kept (the panel's and the center's, per set of tabs; the oldest are forgotten). */
@@ -210,8 +217,10 @@ type WsKind = 'chat' | 'main' | 'worktree' | string;
  * you. Not beside a project's chats: nothing there is about the phone. A project chat with plans
  * of its own (`plan`: chatPlans on) has its Plan tab first.
  */
-export function panelTabsFor(view: View, wsKind?: WsKind, phone = false, plan = false, ask = false): PanelTab[] {
-  const tabs = tabsOfView(view, wsKind);
+export function panelTabsFor(view: View, wsKind?: WsKind, phone = false, plan = false, ask = false, desktop = false): PanelTab[] {
+  const viewTabs = tabsOfView(view, wsKind);
+  // On a Linux computer's page (BLG-1535): its desktop, beside the terminal.
+  const tabs: PanelTab[] = desktop && viewTabs.includes('terminal') ? [...viewTabs, 'desktop'] : viewTabs;
   if (plan && view.kind === 'workspace' && wsKind === 'chat') return ['plan', ...tabs];
   // An Ask chat of Your Mac (BLG-64): the chats its answer used, first.
   const asked: PanelTab[] = ask && view.kind === 'assistant' ? ['sources', ...tabs] : tabs;
@@ -221,16 +230,16 @@ export function panelTabsFor(view: View, wsKind?: WsKind, phone = false, plan = 
 function tabsOfView(view: View, wsKind?: WsKind): PanelTab[] {
   // Scratch: what Claude saves to the workspace's .beluga/scratch/ while it works, live.
   // Background: the commands Claude and its agents run there in the background (dev servers, tests), live.
-  if (view.kind === 'workspace') return wsKind === 'chat' ? ['files', 'terminal', 'info', 'scratch', 'background'] : PANEL_TABS.filter((t) => t !== 'phone' && t !== 'sources' && t !== 'plan');
+  if (view.kind === 'workspace') return wsKind === 'chat' ? ['scratch', 'files', 'info', 'terminal', 'background'] : PANEL_TABS.filter((t) => t !== 'phone' && t !== 'sources' && t !== 'plan' && t !== 'desktop');
   // A project's home (and its History page): its main folder's Files, and the project's history too.
-  if (view.kind === 'project') return ['files', 'terminal', 'info', 'history'];
+  if (view.kind === 'project') return ['history', 'files', 'info', 'terminal'];
   // A plan's page is the plan and its chat, side by side; the Tasks board, a task's page and the plans have the whole window.
   if (!panelFits(view)) return [];
   // A shared workspace's shell is its owner's (its Scratch you see, read over the link); the Terminal view is already all shells.
-  if (view.kind === 'shared') return ['info', 'scratch'];
+  if (view.kind === 'shared') return ['scratch', 'info'];
   if (view.kind === 'terminal') return ['info'];
   // Your Mac's chat: its scratch folder too, which all its chats share (BLG-704).
-  if (view.kind === 'assistant') return ['terminal', 'info', 'scratch'];
+  if (view.kind === 'assistant') return ['scratch', 'info', 'terminal'];
   return ['terminal', 'info'];
 }
 

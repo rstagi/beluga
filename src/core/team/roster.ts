@@ -12,7 +12,9 @@ import { readJson, writeJson } from '../../net/mesh/files.js';
  * whole team (Leave Team). A Mac is the only one who says it's on; one leaving is said by them, or
  * by a teammate they told. A teammate can claim anything about others (teammates are trusted friends).
  *
- * File: `team-roster.json` (each project's members as this Mac knows them).
+ * Kept per repository (BLG-1484), the same on every computer of yours (account.ts keeps it in step).
+ *
+ * File: `team-roster.json` (each team's members as this Mac knows them, by repository).
  */
 
 export interface Member {
@@ -30,15 +32,19 @@ export interface Member {
 
 export type Roster = Readonly<Record<string, Member>>;
 
+/** Me: the running network's id, or every id of mine (own-ids.ts, BLG-1478). */
+export type Me = string | ReadonlySet<string>;
+const isMe = (me: Me, peerId: string): boolean => (typeof me === 'string' ? peerId === me : me.has(peerId));
+
 /** Whether `x` wins over `y`: the newer line, and on a tie, leaving. */
 export const newerMember = (x: Member, y: Member | undefined): boolean => !y || x.at > y.at || (x.at === y.at && !x.on && y.on);
 
-/** Take in a teammate's lines (never one about me: I say whether I'm on). → the roster, and the lines that won. */
-export function mergeRoster(mine: Roster, theirs: readonly Member[], self: string): { readonly roster: Roster; readonly won: readonly Member[] } {
+/** Take in a teammate's lines (never one about me, under any id of mine: I say whether I'm on). → the roster, and the lines that won. */
+export function mergeRoster(mine: Roster, theirs: readonly Member[], self: Me): { readonly roster: Roster; readonly won: readonly Member[] } {
   const next: Record<string, Member> = { ...mine };
   const won: Member[] = [];
   for (const m of theirs) {
-    if (m.peerId === self || !newerMember(m, next[m.peerId])) continue;
+    if (isMe(self, m.peerId) || !newerMember(m, next[m.peerId])) continue;
     // A name only travels with a line that's newer: keep the one we had if theirs is blank.
     next[m.peerId] = { ...m, name: m.name || next[m.peerId]?.name || 'Teammate' };
     won.push(next[m.peerId]!);
@@ -48,6 +54,8 @@ export function mergeRoster(mine: Roster, theirs: readonly Member[], self: strin
 
 export class TeamRosters {
   private rosters: Record<string, Roster> = {};
+  /** The file was from before BLG-1484: keyed by project, not by repository (account.ts moves it over). */
+  legacy = false;
 
   constructor(private readonly dir: string | null) {
     this.load();
@@ -57,10 +65,10 @@ export class TeamRosters {
     return this.rosters[projectId] ?? {};
   }
 
-  /** Members on the team now (not me), oldest first. */
-  members(projectId: string, self: string): Member[] {
+  /** Members on the team now (not me, under any id of mine), oldest first. */
+  members(projectId: string, self: Me): Member[] {
     return Object.values(this.of(projectId))
-      .filter((m) => m.on && m.peerId !== self)
+      .filter((m) => m.on && !isMe(self, m.peerId))
       .sort((a, b) => a.since - b.since);
   }
 
@@ -74,13 +82,84 @@ export class TeamRosters {
     return true;
   }
 
-  merge(projectId: string, theirs: readonly Member[], self: string): readonly Member[] {
+  merge(projectId: string, theirs: readonly Member[], self: Me): readonly Member[] {
     const { roster, won } = mergeRoster(this.of(projectId), theirs, self);
     if (won.length) {
       this.rosters = { ...this.rosters, [projectId]: roster };
       this.save();
     }
     return won;
+  }
+
+  /** Drop the lines about my former ids (`own` but not `self`): I was never my own teammate (BLG-1478). */
+  dropOwn(own: ReadonlySet<string>, self: string): void {
+    let changed = false;
+    const next: Record<string, Roster> = {};
+    for (const [projectId, roster] of Object.entries(this.rosters)) {
+      const kept = Object.values(roster).filter((m) => m.peerId === self || !own.has(m.peerId));
+      changed ||= kept.length !== Object.keys(roster).length;
+      next[projectId] = Object.fromEntries(kept.map((m) => [m.peerId, m]));
+    }
+    if (!changed) return;
+    this.rosters = next;
+    this.save();
+  }
+
+  /** One line as another computer of yours has it (account.ts decided it's newer). */
+  set(key: string, m: Member): void {
+    this.rosters = { ...this.rosters, [key]: { ...this.of(key), [m.peerId]: m } };
+    this.save();
+  }
+
+  /** Every team's key. */
+  keys(): string[] {
+    return Object.keys(this.rosters);
+  }
+
+  /** Every key written another way (a file from before BLG-1484, account.ts). */
+  rekey(fn: (key: string) => string): void {
+    this.legacy = false;
+    this.rosters = Object.fromEntries(Object.entries(this.rosters).map(([p, r]) => [fn(p), r]));
+    this.save();
+  }
+
+  /** Move one team's lines to another key (a team-up from before found its repository): the newer line of each wins. */
+  move(from: string, to: string): boolean {
+    const had = this.rosters[from];
+    if (!had || from === to) return false;
+    const next: Record<string, Member> = { ...this.of(to) };
+    for (const m of Object.values(had)) {
+      const cur = next[m.peerId];
+      if (!cur || m.at > cur.at || (m.at === cur.at && !m.on && cur.on)) next[m.peerId] = m;
+    }
+    const { [from]: _gone, ...rest } = this.rosters;
+    this.rosters = { ...rest, [to]: next };
+    this.save();
+    return true;
+  }
+
+  /**
+   * A teammate's identity moved (BLG-1477): their lines go to the new id, unless one there is newer.
+   * Not one of my ids: they're the same teammate, under their new id. → whether anything changed.
+   */
+  movePeer(from: string, to: string): boolean {
+    let changed = false;
+    const next: Record<string, Roster> = {};
+    for (const [projectId, roster] of Object.entries(this.rosters)) {
+      const old = roster[from];
+      if (!old) {
+        next[projectId] = roster;
+        continue;
+      }
+      changed = true;
+      const { [from]: _gone, ...rest } = roster;
+      const moved: Member = { ...old, peerId: to };
+      next[projectId] = newerMember(moved, rest[to]) ? { ...rest, [to]: { ...moved, since: Math.min(old.since, rest[to]?.since ?? old.since) } } : rest;
+    }
+    if (!changed) return false;
+    this.rosters = next;
+    this.save();
+    return true;
   }
 
   /** Not on that team any more: forget who was. */
@@ -93,8 +172,9 @@ export class TeamRosters {
 
   private load(): void {
     if (!this.dir) return;
-    const saved = readJson(path.join(this.dir, 'team-roster.json')) as { rosters?: unknown } | undefined;
+    const saved = readJson(path.join(this.dir, 'team-roster.json')) as { rosters?: unknown; v?: unknown } | undefined;
     if (!saved?.rosters || typeof saved.rosters !== 'object') return;
+    this.legacy = saved.v !== 2;
     for (const [projectId, list] of Object.entries(saved.rosters as Record<string, unknown>)) {
       if (!Array.isArray(list)) continue;
       const ok = (list as Member[]).filter((m) => m && typeof m.peerId === 'string' && typeof m.name === 'string' && typeof m.at === 'number' && typeof m.on === 'boolean');
@@ -105,7 +185,7 @@ export class TeamRosters {
   private save(): void {
     if (!this.dir) return;
     try {
-      writeJson(path.join(this.dir, 'team-roster.json'), { rosters: Object.fromEntries(Object.entries(this.rosters).map(([p, r]) => [p, Object.values(r)])) });
+      writeJson(path.join(this.dir, 'team-roster.json'), { v: 2, rosters: Object.fromEntries(Object.entries(this.rosters).map(([p, r]) => [p, Object.values(r)])) });
     } catch {
       // Best effort: it's in memory, and written again on the next change.
     }

@@ -175,7 +175,7 @@ describe('the decision card', () => {
 });
 
 describe('a task of yours in a running plan', () => {
-  it('never makes a worktree: a card waits in the plan’s conversation, and Start says so', async () => {
+  it('makes no worktree by itself: a card waits in the plan’s conversation, and Start starts it like any task', async () => {
     const t = setup();
     const plan = await approved(t);
     await tick(10);
@@ -185,9 +185,11 @@ describe('a task of yours in a running plan', () => {
     expect(cards.every((q) => q.channel === plan.home)).toBe(true);
     // The pilot told us once each (its forYou hook), and no Claude took them.
     expect([...t.forYou].sort()).toEqual(['keys', 'providers']);
-    await expect(t.work.startTask(plan.id, 'providers')).rejects.toThrow(/plan’s conversation/);
     const said = t.store.getState().log.filter((l) => l.type === 'system' && l.channel === plan.home).map((l) => (l as { text: string }).text);
     expect(said.some((s) => s.includes('“Pick the providers” is yours'))).toBe(true);
+    await t.work.startTask(plan.id, 'providers');
+    await tick(10);
+    expect(t.made.length).toBe(1);
   });
 
   it('your answer goes on the task, the task is done, what waited on it starts, and the head Claude hears it', async () => {

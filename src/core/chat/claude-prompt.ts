@@ -101,7 +101,7 @@ export const speaker = (m: Pick<MessageView, 'name' | 'mine' | 'claude'>, owner:
 };
 
 /** Text from the chat or a file can't open or close the prompt's own sections (<chat>, <message>, <file>). */
-export const fence = (text: string): string => text.replace(/<(\/?)(chat|message|file)\b/gi, '‹$1$2');
+export const fence = (text: string): string => text.replace(/<(\/?)(chat|message|file|task)\b/gi, '‹$1$2');
 
 function line(m: MessageView, owner: string): string {
   const files = m.files?.length ? ` [attached: ${m.files.map((f) => `${f.name} (${sizeLabel(f.size)})`).join(', ')}]` : '';
@@ -243,7 +243,7 @@ export interface PromptFile {
   readonly missing?: string;
 }
 
-export function userPrompt(opts: { history: readonly string[]; ask: MessageView; asker: string; files: readonly PromptFile[]; since: readonly string[]; earlier?: boolean; notesHint?: string }): string {
+export function userPrompt(opts: { history: readonly string[]; ask: MessageView; asker: string; files: readonly PromptFile[]; since: readonly string[]; earlier?: boolean; notesHint?: string; tasks?: string }): string {
   const parts: string[] = [];
   // Calls in this chat (BLG-715): that they exist and how to look, never what was said.
   if (opts.notesHint) parts.push(opts.notesHint);
@@ -257,6 +257,8 @@ export function userPrompt(opts: { history: readonly string[]; ask: MessageView;
   if (withText.length) parts.push(`Files attached to the message:\n${withText.map((f) => `<file name="${fence(f.file.name).replace(/"/g, "'")}">\n${fence(f.text ?? '')}\n</file>`).join('\n')}`);
   const missing = opts.files.filter((f) => f.missing);
   if (missing.length) parts.push(`Attached but not included here: ${missing.map((f) => `${f.file.name} (${f.missing})`).join(', ')}.`);
+  // Tasks it names, as the board has them (BLG-1454: chat/named-tasks.ts).
+  if (opts.tasks) parts.push(opts.tasks);
   parts.push(`The message to answer, from ${opts.asker}:\n<message>\n${fence(opts.ask.text.trim()) || (opts.files.length ? '(no text: just the attached files)' : '(no text: they asked you to read the conversation above and answer what is being discussed or still open)')}\n</message>`);
   if (opts.since.length) parts.push(`Written since (the latest; other agents may have answered already):\n<chat>\n${opts.since.map(fence).join('\n')}\n</chat>`);
   return parts.join('\n\n');

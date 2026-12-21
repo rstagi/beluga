@@ -14,6 +14,8 @@ export type NetSheet =
   /** Add friends to a group you run. */
   | { readonly kind: 'add_people'; readonly groupId: string }
   | { readonly kind: 'remove_friend'; readonly peerId: string }
+  /** Fold a chat with someone no longer a friend into this friend's, on this Mac (BLG-1480). */
+  | { readonly kind: 'merge_chat'; readonly peerId: string }
   | { readonly kind: 'leave_group'; readonly groupId: string }
   /** Delete a channel you're no longer in from this Mac. */
   | { readonly kind: 'delete_group'; readonly groupId: string }

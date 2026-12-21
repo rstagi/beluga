@@ -145,3 +145,29 @@ describe('a message your agent sends on outside the chat tools (a plan’s messa
     expect(checkSend(state, ask({ source: 'x', target: 'y' })).decision).toEqual({ allow: false, code: 'chain_limit' });
   });
 });
+
+describe('sends between your own chats', () => {
+  it('have no pair or target rate, and count in no rate window', () => {
+    // Each its own chain, as each message the user types starts one (ChatLinksHost.chainOf).
+    const state = sends(NO_SENDS, MAX_TARGET_MESSAGES + 5, (i) => ({ chainId: `c${i}`, own: true }));
+    expect(state.sent).toEqual([]);
+    expect(checkSend(state, ask({ chainId: 'n', own: true })).decision).toMatchObject({ allow: true });
+    // Another person's send to the same chat is still counted from zero, and still limited.
+    const shared = sends(state, MAX_PAIR_MESSAGES, (i) => ({ chainId: `p${i}` }));
+    expect(checkSend(shared, ask({ chainId: 'n' })).decision).toMatchObject({ allow: false, code: 'pair_rate' });
+  });
+
+  it('a chat another person shares still has its rate limits', () => {
+    const state = sends(NO_SENDS, MAX_TARGET_MESSAGES, (i) => ({ chainId: `c${i}`, source: `s${i}` }));
+    expect(checkSend(state, ask({ chainId: 'n', source: 'x' })).decision).toMatchObject({ allow: false, code: 'target_rate' });
+  });
+
+  it('still stop a loop at the hop and chain limits, and at a full queue', () => {
+    const hops = sends(NO_SENDS, MAX_HOPS, (i) => ({ source: i % 2 ? 'b' : 'a', target: i % 2 ? 'a' : 'b', hop: i, own: true }));
+    expect(checkSend(hops, ask({ hop: MAX_HOPS, own: true })).decision).toEqual({ allow: false, code: 'hop_limit' });
+    const count = sends(NO_SENDS, MAX_CHAIN_MESSAGES, () => ({ own: true }));
+    expect(checkSend(count, ask({ own: true })).decision).toEqual({ allow: false, code: 'chain_limit' });
+    expect(checkSend(NO_SENDS, ask({ own: true, source: 'b' })).decision).toEqual({ allow: false, code: 'self' });
+    expect(checkSend(NO_SENDS, ask({ own: true, queued: MAX_QUEUED_PER_TARGET })).decision).toEqual({ allow: false, code: 'queue_full' });
+  });
+});

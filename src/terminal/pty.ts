@@ -17,8 +17,10 @@
  */
 import { accessSync, chmodSync, constants, existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import type { IPty } from '@lydell/node-pty';
+import { windowsTerminalShell } from './windows-terminal.js';
 
 export type { IPty };
 
@@ -74,15 +76,38 @@ export function spawnPty(opts: SpawnOptions): IPty {
   });
 }
 
-/** `$SHELL` if it exists, else zsh, else sh. On Windows: PowerShell 7, else Windows PowerShell, else cmd. */
-export function defaultShell(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, exists: (file: string) => boolean = existsSync): string {
+/** The login shell your account has (/etc/passwd), for a daemon started without `$SHELL` (launchd, systemd). */
+function accountShell(): string | undefined {
+  try {
+    return os.userInfo().shell ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface DefaultShellLookups {
+  /** Windows Terminal's default profile's program (windows-terminal.ts). */
+  readonly windowsTerminal?: (env: NodeJS.ProcessEnv, exists: (file: string) => boolean) => string | undefined;
+  /** Your account's login shell. */
+  readonly account?: () => string | undefined;
+}
+
+/**
+ * This computer's own shell, the one its own terminal opens (BLG-1443). On a Mac and Linux:
+ * `$SHELL`, else your account's login shell, else zsh, bash, sh. On Windows: Windows Terminal's
+ * default profile, else PowerShell 7, else Windows PowerShell, else cmd.
+ */
+export function defaultShell(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, exists: (file: string) => boolean = existsSync, lookups: DefaultShellLookups = {}): string {
   if (platform === 'win32') {
     const system = env.SystemRoot ?? 'C:\\Windows';
+    const terminal = (lookups.windowsTerminal ?? windowsTerminalShell)(env, exists);
+    if (terminal) return terminal;
     const candidates = [`${env.ProgramFiles ?? 'C:\\Program Files'}\\PowerShell\\7\\pwsh.exe`, `${system}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`];
     for (const c of candidates) if (exists(c)) return c;
     return env.ComSpec ?? env.COMSPEC ?? `${system}\\System32\\cmd.exe`;
   }
-  const candidates = [env.SHELL, '/bin/zsh', '/bin/bash'];
+  const account = platform === process.platform ? (lookups.account ?? accountShell)() : lookups.account?.();
+  const candidates = [env.SHELL, account, '/bin/zsh', '/bin/bash'];
   for (const c of candidates) if (c && exists(c)) return c;
   return '/bin/sh';
 }

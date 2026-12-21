@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { type CopyChoice, type CopyKind, copyKindLabel } from '@beluga/shared/worktree-copy.js';
+import { PLASTIC_INSTANT } from '@beluga/shared/copy-choice.js';
 import { Select } from '../components/Select.js';
 import { Tip } from '../components/ui.js';
 import { useApi, useApp } from '../lib/beluga.js';
@@ -17,8 +18,10 @@ export function useCopyChoice(projectId: string | undefined): CopyChoice | undef
   const [choice, setChoice] = useState<CopyChoice | undefined>(projectId ? known.get(projectId) : undefined);
   // Asked again when the project's setting changes (Project Settings, Work in the Main Folder…).
   const set = useApp((st) => {
-    const copy = st.projects.find((p) => p.id === projectId)?.scripts?.copy;
-    return copy ? `${copy.mode}:${copy.source}` : 'auto';
+    const project = st.projects.find((p) => p.id === projectId);
+    const copy = project?.scripts?.copy;
+    // And when its tasks change between Plastic and git worktrees: what a new one is made as changes with it.
+    return `${project?.plastic?.native ? 'plastic' : 'git'}:${copy ? `${copy.mode}:${copy.source}` : 'auto'}`;
   });
   useEffect(() => {
     if (!projectId) return;
@@ -59,7 +62,8 @@ export function CopyField({ projectId, copy, onChange }: { projectId: string; co
   // Turns in the main folder: no worktree to pick a copy for (the box says where it works instead).
   if (!choice || choice.turns || !(choice.instantPossible || choice.leanPossible) || (choice.use === 'full' && choice.mode === 'auto' && !copy)) return null;
   // What can be made here: instant copies where the disk clones, code only where it's worth it.
-  const offered = OPTIONS.filter((o) => (o.value === 'instant' || o.value === 'cached' ? choice.instantPossible : o.value === 'lean' ? choice.leanPossible : true));
+  // A Plastic task's instant copy is one kind: it always brings what Plastic ignores.
+  const offered = OPTIONS.filter((o) => (o.value === 'cached' && choice.plastic ? false : o.value === 'instant' || o.value === 'cached' ? choice.instantPossible : o.value === 'lean' ? choice.leanPossible : true));
   const value = copy ?? choice.use;
   const devDrive = choice.devDriveHelps ? ' A Dev Drive would make instant copies here: see Project Settings.' : '';
   const tip = copy && copy !== choice.use ? `Just this worktree. ${choice.why}${devDrive} Change it for every new worktree in Project Settings.` : `${choice.why}${devDrive} Change it for every new worktree in Project Settings.`;
@@ -67,7 +71,7 @@ export function CopyField({ projectId, copy, onChange }: { projectId: string; co
     <label className={s.field}>
       <span className={s.fieldLabel}>Copy</span>
       <Tip label={tip}>
-        <Select className={s.select} size="small" label="Copy" value={value} onChange={onChange} options={offered.map((o) => ({ ...o, label: copyKindLabel(o.value) }))} searchable={false} />
+        <Select className={s.select} size="small" label="Copy" value={value} onChange={onChange} options={offered.map((o) => ({ ...o, ...(choice.plastic && o.value === 'instant' ? { description: PLASTIC_INSTANT } : {}), label: copyKindLabel(o.value) }))} searchable={false} />
       </Tip>
     </label>
   );

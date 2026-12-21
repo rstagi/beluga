@@ -55,6 +55,12 @@ export const FEATURE_NAMES = {
   'friend.search': 'finding friends of friends',
   /** May be found by name by friends of friends, through this Mac's friends (BLG-1042). */
   'friend.findable': 'being found by friends of friends',
+  /** Is one of several computers of one account, and links to each of a friend's (BLG-1482, net/mesh/devices.ts). */
+  'account.devices': 'several computers',
+  /** Compares a direct thread with a friend's computer and fills what either lacks (BLG-1483, net/mesh/dm-fill.ts). */
+  'dm.fill': 'catching up a chat from a friend',
+  /** Keeps sealed updates between your computers while one is off: said only to a friend this Mac holds them for (BLG-1483, net/mesh/held-updates.ts). */
+  'account.hold': 'keeping updates for your computers',
 } as const;
 
 export type Feature = keyof typeof FEATURE_NAMES;
@@ -66,7 +72,7 @@ export const SHARE_FEATURES: readonly Feature[] = ['share.project', 'share.folde
 export const TEAM_FEATURES: readonly Feature[] = ['team.board', 'team.plans', 'team.context', 'team.knock', 'team.env'];
 
 /** What the network itself always does. */
-export const MESH_FEATURES: readonly Feature[] = ['chat.files', 'chat.claude', 'profile.avatar', 'call.voice', 'call.rang', 'call.bridge', 'stats.board', 'friend.ask'];
+export const MESH_FEATURES: readonly Feature[] = ['chat.files', 'chat.claude', 'profile.avatar', 'call.voice', 'call.rang', 'call.bridge', 'stats.board', 'friend.ask', 'account.devices', 'dm.fill'];
 
 /** What a Mac says while its friend search settings are on (BLG-1042): both are, unless you turn them off. */
 export const FIND_FEATURES = { answer: 'friend.search', findable: 'friend.findable' } as const satisfies Record<string, Feature>;

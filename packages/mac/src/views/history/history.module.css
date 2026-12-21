@@ -71,6 +71,32 @@
 .incomingDot {
   fill: var(--bg);
 }
+
+/* The line between commits only here and commits already on the upstream. */
+.unpushed {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 12px;
+}
+.unpushedLabel {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: color-mix(in srgb, var(--warn) 75%, var(--text));
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+.unpushedRule {
+  flex: 1;
+  height: 0;
+  border-top: 1px dashed color-mix(in srgb, var(--warn) 40%, var(--hairline));
+}
 .list_compact .incomingDot {
   fill: var(--bg-sunken);
 }
@@ -161,7 +187,8 @@
 .row_compact {
   gap: 7px;
 }
-.row_full {
+.row_full,
+.unpushed_full {
   padding-left: 6px;
 }
 

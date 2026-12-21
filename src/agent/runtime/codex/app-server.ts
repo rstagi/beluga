@@ -104,7 +104,8 @@ export function findCodex(env: Readonly<Record<string, string | undefined>> = pr
     const shims = dirs.map((dir) => p.join(dir, 'codex.cmd'));
     return [...exes, ...shims].find(runs);
   }
-  const apps = ['/Applications/Codex.app/Contents/Resources/codex', p.join(home, 'Applications/Codex.app/Contents/Resources/codex')];
+  // The Codex app keeps its binary in Resources/codex, or (newer versions) in Resources/codex-cli's own app bundle.
+  const apps = ['/Applications', p.join(home, 'Applications')].flatMap((dir) => [p.join(dir, 'Codex.app/Contents/Resources/codex'), p.join(dir, 'Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex')]);
   const extra = ['/opt/homebrew/bin', '/usr/local/bin', p.join(home, '.local/bin'), ...nodeGlobalBinDirs(env, home, platform, fs)].filter((d) => !dirs.includes(d));
   return [...apps, ...[...dirs, ...extra].map((dir) => p.join(dir, 'codex'))].find(runs);
 }

@@ -130,7 +130,6 @@ describe('store reduce wires work actions', () => {
     s = reduce(s, { type: 'pr', id: 'w', pr });
     s = reduce(s, { type: 'setup', id: 'w', run: { status: 'done', command: 'x' } });
     s = reduce(s, { type: 'search', search: { query: 'q' } });
-    s = reduce(s, { type: 'templates', templates: [{ id: 't', name: 'n', prompt: 'p' }] });
     s = reduce(s, { type: 'terminal', id: 'w', title: 'sh' });
     s = reduce(s, { type: 'pr_custom', custom: true });
     s = reduce(s, { type: 'gh', ok: true });
@@ -141,7 +140,6 @@ describe('store reduce wires work actions', () => {
       prs: { w: pr },
       setup: { w: { status: 'done' } },
       search: { query: 'q' },
-      templates: [{ id: 't' }],
       terminals: { w: 'sh' },
       prCustom: true,
       gh: true,

@@ -122,7 +122,7 @@ const tokensOf = (w: Workspace): number => (w.usage ? w.usage.input + w.usage.ou
 
 /**
  * Every workspace's disk space and Claude usage side by side, as bars, biggest first.
- * Archiving a worktree frees its space (the branch and conversation are kept).
+ * Archiving a worktree frees its space (its work and conversation are kept).
  */
 export function usageModel(state: AppState, width: number): Model {
   const lines: Line[] = [];
@@ -141,7 +141,7 @@ export function usageModel(state: AppState, width: number): Model {
     { text: totalTokens ? `${formatTokens(totalTokens)} tokens` : 'nothing yet', color: theme.text, bold: true },
     { text: totalCost ? ` (≈ $${totalCost.toFixed(2)})` : '', color: theme.muted },
   ]);
-  lines.push(plain('Archive a worktree to free its space; its branch and conversation are kept.', { color: theme.muted }));
+  lines.push(plain('Archive a worktree to free its space; its work and conversation are kept.', { color: theme.muted }));
   lines.push([]);
   if (!rows.length) {
     lines.push(plain('Measuring… sizes show up in a few seconds.', { color: theme.muted }));
@@ -183,7 +183,7 @@ export function usageModel(state: AppState, width: number): Model {
 
 // ---------------------------------------------------------------- drafts
 
-/** A new worktree or chat: what happens, then templates to start from (click one). */
+/** A new worktree or chat: what happens. */
 export function draftModel(state: AppState, width: number, kind: 'worktree' | 'chat'): Model {
   const lines: Line[] = [];
   const zones: Zone[] = [];
@@ -196,15 +196,6 @@ export function draftModel(state: AppState, width: number, kind: 'worktree' | 'c
     lines.push(plain('Type your first message below to start.', { color: theme.muted }));
   }
   lines.push(plain('Esc goes back without creating anything.', { color: theme.muted }));
-  lines.push([]);
-  lines.push(plain('Or start from a template:', { color: theme.text, bold: true }));
-  for (const t of state.templates.slice(0, 12)) {
-    const y = lines.length;
-    lines.push(truncate([{ text: `  ${glyph.arrow} ` , color: theme.accent }, { text: t.name, color: theme.text, bold: true }, { text: t.plan ? '  plans first' : '', color: theme.info }, { text: `  ${t.prompt.replace(/\s+/g, ' ')}`, color: theme.muted }], width));
-    zones.push({ x0: 0, x1: width - 1, y, action: { type: 'template', id: t.id }, hint: `Fill the box with "${t.name}"` });
-  }
-  const y = lines.length;
-  lines.push(buttons([{ label: 'Manage templates…', action: { type: 'templates_menu' }, hint: 'Remove yours, or save new ones', color: theme.muted }], y, zones, 2));
   return { lines, zones };
 }
 

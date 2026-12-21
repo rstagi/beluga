@@ -170,6 +170,7 @@ export function Recap({ state, stats, now, title, pass, onShare, onClose }: { st
     <motion.div
       ref={box}
       className={s.recap}
+      data-recap=""
       role="dialog"
       aria-modal="true"
       aria-label="Your recap"

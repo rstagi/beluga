@@ -10,7 +10,7 @@ import { readAccountFile } from '../src/account/file.js';
 import { enrolHere, thisDeviceKey } from '../src/account/lease-read.js';
 import { placeSignedIn } from '../src/account/second-device.js';
 import { DeviceBook, deviceId } from '../src/companion/devices.js';
-import { CompanionHost, pinCompanionSeed } from '../src/companion/host.js';
+import { CompanionHost } from '../src/companion/host.js';
 import { type SwappableIdentity, swappableIdentity } from '../src/core/identity.js';
 import { type DesktopNote, Notifier } from '../src/core/notify.js';
 import { ShareService } from '../src/core/shares.js';
@@ -18,17 +18,16 @@ import { Store, initialState } from '../src/core/store.js';
 import { WorkspaceController } from '../src/core/workspace-controller.js';
 import { DaemonServer } from '../src/daemon/server.js';
 import { SocketClient } from '../src/ipc/socket-client.js';
-import { AlwaysOn } from '../src/machines/always-on.js';
 import { AskerPresence } from '../src/machines/asker-presence.js';
 import { checkCopy, copyViewOf, startUnlessCopied } from '../src/machines/copy-check.js';
 import { makeItMine } from '../src/machines/copy-choice.js';
 import { IDENTITY_FILE, STANDBY_IDENTITY, identitiesAtStart } from '../src/machines/identity-load.js';
-import { LeaseKeeper, dhtLeaseBoard } from '../src/machines/lease.js';
+import { netStart } from '../src/machines/net-start.js';
+import { readWhere, writeWhere } from '../src/machines/where.js';
 import { Machines } from '../src/machines/machines.js';
 import { attachMachines } from '../src/machines/registry.js';
 import { generateIdentity, saveIdentity } from '../src/net/crypto.js';
 import type { AskedBy } from '../src/shared/asked-by.js';
-import type { Settings } from '../src/shared/settings-schema.js';
 import { TerminalManager } from '../src/terminal/pty-host.js';
 import { WorkspaceManager } from '../src/workspaces/manager.js';
 import { WorkspaceStore } from '../src/workspaces/store.js';
@@ -36,17 +35,18 @@ import { waitFor } from './helpers.js';
 
 /**
  * The whole story of one you on every device (BLG-1349), with real installs in one process: each a
- * daemon server, companion host, device set, Always On and lease keeper over a local DHT, and a small
- * git project of its own.
+ * daemon server, companion host and device set over a local DHT, and a small git project of its own.
  *
  *  1. The Studio has your identity and friends. Its ~/.beluga is copied whole to the Air (Migration
  *     Assistant): the Air's hardware differs, so it is held offline.
  *  2. Make It One of My Devices: the Air gets its own key and address, and the two list each other.
  *  3. Each starts a worktree on the other; each host says who asked.
  *  4. Asked work rings on the asker: an approval in the Air's worktree reaches the Studio's screen.
- *  5. The Studio holds the lease; it stops cleanly, and the Air takes your network over.
+ *  5. Every one of them goes on your friends network with the account's key, each at its own address
+ *     (BLG-1486), and the Air says where it is dialed (where.ts).
  *  6. The Studio saves an account file, signs out (parked) and signs in (restored): nothing lost.
- *  7. A third install, the iMac, signs in with the file and becomes one more peer, never a second you.
+ *  7. A third install, the iMac, signs in with the file, finds the Air from where it said it is, and
+ *     becomes one more computer of yours.
  */
 
 let testnet: Testnet;
@@ -127,7 +127,6 @@ async function run(d: Device) {
   const session = { store, workspaces: ctl, nameTask: async () => undefined, intents: { subscribe: () => () => undefined }, attend: () => undefined, detach: () => undefined };
   const server = new DaemonServer({ session: session as never, token: TOKEN, version: '0.9.0', terminals });
   let host!: CompanionHost;
-  let ao!: AlwaysOn;
   const machines = new Machines({
     dir,
     identity: you.identity,
@@ -143,7 +142,6 @@ async function run(d: Device) {
     removePhone: (id) => void host.removeDevice(id),
     onChange: () => host.machinesChanged(),
     adopt: (socket, hello, dev) => server.adoptMachine(socket, hello, dev),
-    alwaysOn: { serve: (socket, cert, hello) => ao.serve(socket, cert, hello), at: () => ao.at(), net: () => undefined, mirror: () => undefined },
     backoffMs: [100, 200, 400],
     retryMs: 300,
     pollMs: 60_000,
@@ -165,26 +163,6 @@ async function run(d: Device) {
     coalesceMs: 50,
     machines,
   });
-  // Your friends network, as on and off as a handover turns it.
-  const net: boolean[] = [];
-  let settings = { name: 'kayra' } as Settings;
-  ao = new AlwaysOn({
-    dir,
-    machines,
-    you,
-    network: () => ({ set: async (on) => void net.push(on), rename: () => undefined }),
-    settings: { load: () => settings, save: (patch) => void (settings = { ...settings, ...patch }) },
-    pinAddress: (identity) => pinCompanionSeed(seedFile, identity),
-    phones: () => [],
-    stepMs: 15_000,
-  });
-  const keeper = new LeaseKeeper({
-    host: ao,
-    board: dhtLeaseBoard(() => host.dhtNode()),
-    self: () => ({ id: machines.runOnDevice().id, name, address: host.address() }),
-    heard: (id) => machines.lastHeard(id),
-    reachable: (id) => machines.reach(id),
-  });
   // Notices, and which askers are around (daemon/main.ts wires them the same way).
   const desktop: DesktopNote[] = [];
   const notifier = new Notifier({ store, burstMs: 0, desktop: (n) => void desktop.push(n), toDevice: (dev, n) => server.notifyDevice(dev, [n]), hereName: () => name });
@@ -204,7 +182,7 @@ async function run(d: Device) {
   cleanup.push(stop);
   await host.start();
   machines.start();
-  return { name, dir, store, you, machines, server, host, ao, keeper, net, desktop, notifier, port, stop };
+  return { name, dir, store, you, machines, server, host, desktop, notifier, port, stop };
 }
 type Running = Awaited<ReturnType<typeof run>>;
 
@@ -278,16 +256,20 @@ function accountFiles(dir: string): Record<string, string> {
   return out;
 }
 
-/** Never two of you: of the installs running, exactly one is you on the network. */
-function oneYou(peerId: string, running: readonly Running[]): Running {
-  const holders = running.filter((r) => r.ao.holding() && r.you.current().peerId === peerId);
-  expect(holders.map((r) => r.name)).toHaveLength(1);
-  for (const r of running) if (r !== holders[0]) expect(r.you.current().peerId).not.toBe(peerId);
-  return holders[0]!;
+/** Every computer of yours is on your friends network as itself (BLG-1486): the account's key, an address of its own. */
+function everyOneIsYou(peerId: string, running: readonly Running[]): void {
+  const devs = running.map((r) => {
+    const start = netStart(r.dir, { local: r.you.current(), screen: () => true, standbyComputers: [] });
+    if ('why' in start) throw new Error(`${r.name} stays off the network: ${start.why}`);
+    expect(start.identity.peerId).toBe(peerId);
+    expect(start.device.app).toBe(true);
+    return start.device.dev;
+  });
+  expect(new Set(devs).size).toBe(running.length);
 }
 
 describe('one you on every device: the whole story', () => {
-  it('copy, Make It One of My Devices, each drives the other, asked work rings on the asker, the holder moves, sign out and in, a third device signs in', async () => {
+  it('copy, Make It One of My Devices, each drives the other, asked work rings on the asker, every one is you on the network, sign out and in, a third device signs in', async () => {
     const me = generateIdentity();
 
     // ---- The Studio: your identity, your friends, its hardware written down.
@@ -315,13 +297,13 @@ describe('one you on every device: the whole story', () => {
     expect(gate.at(-1)).toMatch(/copied from Studio/);
     expect(copyViewOf(airSession)).toMatchObject({ copied: true, from: 'Studio' });
 
-    // ---- 2. Make It One of My Devices: its own key and address; your network stays on the Studio.
+    // ---- 2. Make It One of My Devices: its own key and address, your account's identity kept.
     const chosen = await makeItMine(airSession, airBox.dir, { name: 'Air', platform: 'macos', mark: MARK_AIR });
-    expect(chosen).toMatchObject({ copied: false, network: { name: 'Studio' } });
+    expect(chosen).toMatchObject({ copied: false, next: { name: 'Studio' } });
     expect(airOnline).toBe(1);
     expect(gate.at(-1)).toBeUndefined();
     const air = await run(airBox);
-    expect(air.you.current().peerId).not.toBe(me.peerId);
+    expect(air.you.current().peerId).toBe(me.peerId);
     expect(air.host.address()).not.toBe(studioAddress);
     expect(idOf(air)).not.toBe(idOf(studio));
     // The Air's first sync reaches the Studio at its address, and each lists the other as a peer.
@@ -329,7 +311,7 @@ describe('one you on every device: the whole story', () => {
     await waitFor(() => names(studio).includes('Air') && names(air).includes('Studio'), 30_000);
     expect(studio.machines.set.isPeer).toBe(true);
     expect(air.machines.set.isPeer).toBe(true);
-    oneYou(me.peerId, [studio, air]);
+    everyOneIsYou(me.peerId, [studio, air]);
 
     // ---- 3. Each drives the other: a worktree started on each from the other's screen.
     const rangOnStudio: unknown[] = [];
@@ -346,26 +328,11 @@ describe('one you on every device: the whole story', () => {
     expect(air.desktop).toEqual([]);
     expect(air.store.getState().inbox.find((n) => n.channel === `ws:${onAir}`)).toMatchObject({ askedBy: askerOf(studio), runsOn: 'Air' });
 
-    // ---- 5. The lease: the Studio holds it, the Air mirrors; the Studio stops cleanly and the Air takes over.
-    await studio.keeper.tick();
-    const board = dhtLeaseBoard(async () => testnet.nodes[0]!);
-    await until(async () => (await board.read(me))?.holder === idOf(studio), 15_000);
-    await air.keeper.tick();
-    expect(air.ao.at()).toBe(idOf(studio));
-    expect(await air.ao.refreshStandby()).toBe(true);
-    // The Studio's poll heard the Air just now: it is the peer to hand your network to.
-    await studio.machines.poll();
-    expect(studio.machines.lastHeard(idOf(air))).toBeDefined();
-    expect(await studio.ao.release()).toBe('Air');
-    expect(air.ao.holding()).toBe(true);
-    expect(air.you.current().peerId).toBe(me.peerId);
-    expect(air.net.at(-1)).toBe(true);
-    expect(readFileSync(path.join(air.dir, 'friends.json'), 'utf8')).toContain('mia');
-    expect(studio.ao.at()).toBe(idOf(air));
-    expect(studio.net.at(-1)).toBe(false);
-    await air.keeper.tick();
-    await until(async () => (await board.read(me))?.holder === idOf(air), 15_000);
-    oneYou(me.peerId, [studio, air]);
+    // ---- 5. Both are on your friends network as themselves; the Air says where it is dialed, as every Mac or PC of yours does.
+    everyOneIsYou(me.peerId, [studio, air]);
+    const dht = testnet.nodes[0]!;
+    await writeWhere(dht, me, { holder: idOf(air), name: 'Air', at: Date.now(), address: air.host.address(), relays: [] });
+    await until(async () => (await readWhere(dht, me))?.holder === idOf(air), 15_000);
 
     // ---- 6. The Studio saves an account file, signs out and signs in: parked, then as it was.
     const studioEngine = (): AccountEngine =>
@@ -382,7 +349,7 @@ describe('one you on every device: the whole story', () => {
     const file = studioEngine().save();
     expect(readAccountFile(file).identity.peerId).toBe(me.peerId);
     const before = accountFiles(studioBox.dir);
-    expect(Object.keys(before)).toEqual(expect.arrayContaining([IDENTITY_FILE, STANDBY_IDENTITY, 'device-set.json', 'machines.json', 'always-on.json']));
+    expect(Object.keys(before)).toEqual(expect.arrayContaining([IDENTITY_FILE, 'device-set.json', 'machines.json']));
     const out = await studioEngine().signOut();
     expect(out).toMatchObject({ signedIn: false });
     expect(out.accounts.map((a) => a.peerId)).toEqual([me.peerId]);
@@ -391,12 +358,11 @@ describe('one you on every device: the whole story', () => {
     const back = await studioEngine().signIn({ peerId: me.peerId });
     expect(back).toMatchObject({ signedIn: true, peerId: me.peerId });
     expect(accountFiles(studioBox.dir)).toEqual(before);
-    // Back up, the Studio is a mirror of the Air as before, lists it, and drives it.
-    expect(studio.ao.at()).toBe(idOf(air));
+    // Back up, the Studio lists the Air as before, and drives it.
     expect(names(studio)).toContain('Air');
     await startOn(await screenOn(studio, air), studio, air, 'after signing in again');
 
-    // ---- 7. The iMac signs in with the file: the account is live on the Air, so it becomes one more peer.
+    // ---- 7. The iMac signs in with the file: the account is live on your other computers, so it becomes one more, and finds the Air where it said.
     const imacBox = await device('iMac');
     const imacEngine = new AccountEngine({
       home: imacBox.dir,
@@ -405,22 +371,20 @@ describe('one you on every device: the whole story', () => {
       here: 'This Mac',
       stopAccount: async () => undefined,
       startAccount: async () => undefined,
-      placeFromFile: (identity, roster) => placeSignedIn({ readLease: (id) => board.read(id), enrol: enrolHere(imacBox.dir, { name: 'iMac', platform: 'macos', mark: MARK_IMAC }), selfDevice: () => thisDeviceKey(imacBox.dir) }, identity, roster),
+      placeFromFile: (identity, roster) => placeSignedIn({ readLease: async () => undefined, readWhere: (id) => readWhere(dht, id), enrol: enrolHere(imacBox.dir, { name: 'iMac', platform: 'macos', mark: MARK_IMAC }), selfDevice: () => thisDeviceKey(imacBox.dir) }, identity, roster),
     });
     const signedIn = await imacEngine.signIn({ file });
     expect(signedIn).toMatchObject({ signedIn: true, peerId: me.peerId, placed: { kind: 'peer', holder: { name: 'Air' } } });
     const imac = await run(imacBox);
-    expect(imac.you.current().peerId).not.toBe(me.peerId);
+    expect(imac.you.current().peerId).toBe(me.peerId);
     expect(idOf(imac)).not.toBe(idOf(studio));
     expect(idOf(imac)).not.toBe(idOf(air));
-    expect(imac.ao.at()).toBe(idOf(air));
     await imac.machines.poll();
     await waitFor(() => names(air).includes('iMac') && names(imac).includes('Air'), 30_000);
     expect(imac.machines.set.isPeer).toBe(true);
     await startOn(await screenOn(imac, air), imac, air, 'from the iMac');
 
-    // Never two of you: one holder, the Air, from start to end.
-    oneYou(me.peerId, [studio, air, imac]);
-    expect((await board.read(me))?.holder).toBe(idOf(air));
+    // Every one of them is you on the network, each at its own address.
+    everyOneIsYou(me.peerId, [studio, air, imac]);
   }, 300_000);
 });

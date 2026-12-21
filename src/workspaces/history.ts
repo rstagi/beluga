@@ -27,6 +27,13 @@ export interface CommitInfo {
   readonly refs: readonly CommitRef[];
   /** On the upstream but not in the checkout yet (what "N behind" means). Only with branch "current". */
   readonly incoming?: boolean;
+  /** Here but not on the upstream yet (what "N ahead" means): not pushed. Only with branch "current" or "default". */
+  readonly outgoing?: boolean;
+  /**
+   * In the project's local main (or master) but not on its upstream: merged on this Mac, not pushed.
+   * Only with branch "current" or "default", when the project's refs are known.
+   */
+  readonly localMain?: boolean;
 }
 
 export interface LogOptions {
@@ -45,6 +52,8 @@ export interface LogPage {
   readonly commits: readonly CommitInfo[];
   /** Pass as `before` for the next page; unset: that was all. */
   readonly next?: string;
+  /** The upstream the incoming and outgoing marks compare with ("origin/main"); unset: none. */
+  readonly upstream?: string;
 }
 
 export const MAX_LOG_PAGE = 300;
@@ -110,6 +119,11 @@ const safeRef = (ref: string): boolean => Boolean(ref) && !ref.startsWith('-') &
 export interface DefaultRefs {
   readonly branch: string;
   readonly upstream?: string;
+  /**
+   * The commit a worktree's pull request merged at: a squash merge keeps its commits off the
+   * upstream, but they went out, so it and what it holds don't count as not pushed.
+   */
+  readonly shipped?: string;
 }
 
 /** The revisions for a branch choice. */
@@ -131,9 +145,33 @@ async function revisions(dir: string, branch: string, defaults?: DefaultRefs): P
   return [branch];
 }
 
-/** Commits on the upstream not in the branch yet (for "incoming" rows), capped. */
-async function incomingSet(dir: string, range: string): Promise<Set<string>> {
-  const out = await tryGit(dir, ['rev-list', '--max-count=1000', range]);
+/** Both sides of the branch and its upstream, for the incoming and outgoing marks. */
+interface Compare {
+  readonly upstream: string;
+  /** On the upstream, not here (rev-list arguments). */
+  readonly incoming: readonly string[];
+  /** Here, not on the upstream (rev-list arguments). */
+  readonly outgoing: readonly string[];
+}
+
+/** What the history compares with: HEAD and @{upstream} ("current"), or main and origin/main ("default"). */
+async function compareOf(dir: string, branch: string, defaults?: DefaultRefs): Promise<Compare | undefined> {
+  if (branch === 'default' && defaults?.upstream) {
+    const local = `refs/heads/${defaults.branch}`;
+    const here = await tryGit(dir, ['rev-parse', '--verify', '--quiet', local]);
+    if (!here) return undefined;
+    return { upstream: defaults.upstream, incoming: [`${local}..${defaults.upstream}`], outgoing: [`${defaults.upstream}..${local}`] };
+  }
+  if (branch !== 'current') return undefined;
+  const upstream = (await tryGit(dir, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']))?.trim();
+  if (!upstream) return undefined;
+  const shipped = defaults?.shipped && isHash(defaults.shipped) && (await tryGit(dir, ['rev-parse', '--verify', '--quiet', `${defaults.shipped}^{commit}`])) ? [`^${defaults.shipped}`] : [];
+  return { upstream, incoming: ['HEAD..@{upstream}'], outgoing: ['@{upstream}..HEAD', ...shipped] };
+}
+
+/** Commits in a range (for the "incoming" and "outgoing" marks), capped. */
+async function commitSet(dir: string, range: readonly string[]): Promise<Set<string>> {
+  const out = await tryGit(dir, ['rev-list', '--max-count=1000', ...range, '--']);
   return new Set((out ?? '').split('\n').filter(Boolean));
 }
 
@@ -169,10 +207,12 @@ export async function log(dir: string, opts: LogOptions = {}, defaults?: Default
   }
   const all = parseLog(out);
   const page = all.slice(0, limit);
-  const range = branch === 'current' ? 'HEAD..@{upstream}' : branch === 'default' && defaults?.upstream ? `refs/heads/${defaults.branch}..${defaults.upstream}` : undefined;
-  const incoming = range ? await incomingSet(dir, range) : undefined;
-  const commits = incoming?.size ? page.map((c) => (incoming.has(c.hash) ? { ...c, incoming: true } : c)) : page;
-  return { commits, ...(all.length > limit ? { next: String(skip + limit) } : {}) };
+  const compare = await compareOf(dir, branch, defaults);
+  const [incoming, outgoing] = compare ? await Promise.all([commitSet(dir, compare.incoming), commitSet(dir, compare.outgoing)]) : [new Set<string>(), new Set<string>()];
+  // Merged into main here, not pushed: a task merged on this Mac only isn't shipped yet (BLG-1392).
+  const localMain = compare && defaults?.upstream ? await commitSet(dir, [`refs/heads/${defaults.branch}`, `^${defaults.upstream}`]) : new Set<string>();
+  const commits = incoming.size || outgoing.size ? page.map((c) => (incoming.has(c.hash) ? { ...c, incoming: true } : outgoing.has(c.hash) ? { ...c, outgoing: true, ...(localMain.has(c.hash) ? { localMain: true } : {}) } : c)) : page;
+  return { commits, ...(all.length > limit ? { next: String(skip + limit) } : {}), ...(compare ? { upstream: compare.upstream } : {}) };
 }
 
 export interface CommitFile {
@@ -197,8 +237,8 @@ export interface CommitDetail {
 }
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
-const MAX_DIFF_BYTES = 1_500_000;
-const MAX_FILE_DIFF_BYTES = 200_000;
+export const MAX_DIFF_BYTES = 1_500_000;
+export const MAX_FILE_DIFF_BYTES = 200_000;
 const MAX_FILES = 500;
 
 /** `git diff` output split per file, keyed by the file's (new) path. */
@@ -285,6 +325,8 @@ export interface HistoryFilters {
   readonly tags: readonly string[];
   /** People who committed recently, the most active first. */
   readonly authors: ReadonlyArray<{ readonly name: string; readonly email: string; readonly commits: number }>;
+  /** Plastic changesets (history-plastic.ts): no path filter, no tags. */
+  readonly plastic?: true;
 }
 
 /** The choices for History's filters: branches, tags and recent authors. */

@@ -34,7 +34,7 @@ test('a picture written again shows its new self when opened in full', async ({ 
   if (!(await row.isVisible())) await sidebar(page).getByRole('button', { name: 'bob-api' }).first().click({ position: { x: 60, y: 10 } });
   await row.click();
   await expect(composer(page)).toHaveAttribute('placeholder', /webhook-retries/);
-  await page.keyboard.press('Meta+Alt+6');
+  await page.keyboard.press('Meta+Alt+1');
   await expect(tab(page, 'Scratch')).toHaveAttribute('aria-selected', 'true');
   const dir = (await panel(page).getByRole('button', { name: 'Show in Finder' }).getAttribute('title'))!;
   expect(dir).toMatch(/\/\.beluga\/scratch$/);
@@ -73,7 +73,7 @@ test("a picture in a friend's shared worktree's Scratch opens in full, and Esc c
   await payments.click();
   await expect(page.getByText(/retries keep double-charging/)).toBeVisible();
 
-  if (!(await tab(page, 'Scratch').isVisible())) await page.keyboard.press('Meta+Alt+6');
+  if (!(await tab(page, 'Scratch').isVisible())) await page.keyboard.press('Meta+Alt+1');
   await tab(page, 'Scratch').click();
   const files = panel(page).getByRole('listbox', { name: 'Scratch files' });
   await files.getByRole('option', { name: /checkout-error\.png/ }).click();

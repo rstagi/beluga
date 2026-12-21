@@ -1,3 +1,4 @@
+import { shortBranch } from '../shared/branch-label.js';
 import path from 'node:path';
 import type { Session } from '../core/session.js';
 import { reviewMerge } from '../workspaces/merge-review.js';
@@ -30,11 +31,11 @@ export function worktreeOf(s: Session, topic: string): string {
 
 /** What merging would do, and what stands in the way, in the Mac's own words (folders left out). */
 export function mergeCheckOf(p: MergePreview): MergeCheckView {
-  const plain: MergePreview = { ...p, folderChanges: named(p.folderChanges), ...(p.conflicts ? { conflicts: named(p.conflicts) } : {}) };
+  const plain: MergePreview = { ...p, folderChanges: named(p.folderChanges), ...(p.folderOverlap ? { folderOverlap: named(p.folderOverlap) } : {}), ...(p.conflicts ? { conflicts: named(p.conflicts) } : {}) };
   const review = reviewMerge(plain);
   return {
     from: clip(p.from, 200),
-    into: clip(p.into, 200),
+    into: clip(shortBranch(p.into), 200),
     commits: p.commitCount,
     files: p.files,
     subjects: p.commits.slice(0, 5).map((c) => clip(plainLine(c.subject, 300), 300)),
@@ -60,27 +61,30 @@ export async function mergeCheck(s: Session, topic: string): Promise<MergeCheckV
 export async function merge(s: Session, book: MergeBook, topic: string): Promise<MergeView> {
   const id = worktreeOf(s, topic);
   book.set(id, { phase: 'merging', at: Date.now() });
-  const result = await s.workspaces!.merge(id).catch(() => undefined);
+  // What stopped it is told as the PC tells it (a Plastic merge refuses in words: a file locked, a binary changed on both sides) (B2-83).
+  let threw = '';
+  const result = await s.workspaces!.merge(id).catch((err: unknown) => void (threw = (err instanceof Error ? err.message : String(err)).split('\n')[0]!.trim()));
   const at = Date.now();
   const done: MergeView = !result
-    ? { phase: 'blocked', at, why: `It couldn’t merge: check it on ${YOUR_COMPUTER}` }
+    ? { phase: 'blocked', at, why: threw ? clip(`It couldn’t merge: ${threw}`, 500) : `It couldn’t merge: check it on ${YOUR_COMPUTER}` }
     : result.ok
       ? { phase: 'merged', at }
       : result.reason === 'conflict'
         ? { phase: 'conflicts', at, conflicts: named(result.files) }
         : result.reason === 'wrong_branch'
           ? { phase: 'blocked', at, why: `Your main folder is on ${result.current}, not ${result.expected}. Switch it back first.` }
-          : { phase: 'blocked', at, why: `Your main folder has uncommitted changes (${named(result.files).slice(0, 3).join(', ')}). Commit or stash them there first.` };
+          : { phase: 'blocked', at, why: `Your main folder has uncommitted changes that clash with this merge (${named(result.files).slice(0, 3).join(', ')}). Nothing was merged. Move them to a worktree on ${YOUR_COMPUTER} first.` };
   book.set(id, done);
   return done;
 }
 
 /** Claude merges it in that worktree's conversation and resolves the conflicts (Solve merge conflict). */
-export function resolve(s: Session, book: MergeBook, topic: string): MergeView {
+export async function resolve(s: Session, book: MergeBook, topic: string): Promise<MergeView> {
   const id = worktreeOf(s, topic);
   const files = s.store.getState().conflicts[id] ?? book.get(id)?.conflicts ?? [];
-  s.workspaces!.askClaudeToMerge(id, files);
-  const view: MergeView = { phase: 'resolving', at: Date.now(), ...(files.length ? { conflicts: named(files) } : {}) };
+  // A Plastic task's agent can't always be asked (it is working, or Plastic can't bring the branch in): the phone says why (B2-78).
+  const why = await s.workspaces!.askClaudeToMerge(id, files);
+  const view: MergeView = why ? { phase: 'blocked', at: Date.now(), why: clip(`Your agent wasn’t asked: ${why}`, 500) } : { phase: 'resolving', at: Date.now(), ...(files.length ? { conflicts: named(files) } : {}) };
   book.set(id, view);
   return view;
 }

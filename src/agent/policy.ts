@@ -7,7 +7,12 @@ import { isReadOnlyCommand } from './read-only.js';
 import { withoutSearchPatterns } from './search-pattern.js';
 import { SourceSchema } from '../shared/view-spec.js';
 import { type ScriptPlan, planScript } from '../core/views/scripts.js';
-import { SYNC_MAIN_REASON, type SyncScope, isSyncMainCommand } from './sync-main.js';
+import { PLASTIC_MAIN_REASON, SYNC_MAIN_REASON, type SyncScope } from './sync-main.js';
+
+/** Tools that run a shell command in `input.command`: Claude Code's PowerShell tool (CLAUDE_CODE_USE_POWERSHELL_TOOL, Windows) is judged as Bash is. */
+const SHELL_TOOLS: ReadonlySet<string> = new Set(['Bash', 'PowerShell']);
+/** An admin's agent's changes to a factory (agent/factory-admin-tools.ts). */
+const FACTORY_ADMIN_CHANGES: ReadonlySet<string> = new Set(['factory_install', 'factory_add_project', 'factory_sign_in', 'factory_set_variable', 'factory_set_limits', 'factory_invite'].map((n) => `mcp__beluga__${n}`));
 
 /** Read-only tools and the input field that names their target path. */
 const READ_TOOLS: Readonly<Record<string, string>> = {
@@ -32,8 +37,8 @@ const ALWAYS_OK = new Set([
   'ToolSearch',
   // A skill only loads its instructions; every tool it then uses is gated as usual.
   'Skill',
-  // continue_in_worktree is only offered in main folders, and decides who must confirm itself.
-  ...['send_chat', 'list_peers', 'list_peer_files', 'read_peer_file', 'write_report', 'continue_in_worktree'].map((n) => `mcp__beluga__${n}`),
+  // work_in_project is only offered in chats, and decides who must confirm itself.
+  ...['send_chat', 'list_peers', 'list_peer_files', 'read_peer_file', 'write_report', 'work_in_project'].map((n) => `mcp__beluga__${n}`),
   // set_project_setup: only your own worktree runs have it, and what it sets asks you before it first runs by itself.
   'mcp__beluga__set_project_setup',
   // end_dialogue: only a chaired dialogue's turn has it (core/dialogues); it only ends that dialogue.
@@ -43,23 +48,25 @@ const ALWAYS_OK = new Set([
   // The task board: your own runs, and a friend's you trust (BLG-701: only its repo's board, and a
   // Trusted friend's changes ask you, see boardAsks); each change is in the task's activity.
   // task_start refuses a friend's run (core/board/work.ts): it starts a worktree on this Mac.
-  ...['task_define', 'task_get', 'task_list', 'task_create', 'task_start', 'board_create', 'task_update', 'task_brief_edit', 'task_note', 'task_relate', 'task_attach_proof'].map((n) => `mcp__beluga_board__${n}`),
-  // Sentinels (core/sentinel): only your own runs have them; a new one starts paused until you turn it on,
-  // and a change to what one can do pauses it. sentinel_remove and sentinel_delete_runs aren't here: deleting asks you.
+  // task_archive and task_delete: only your own runs have them (never a friend's, an external agent's or a sentinel run's).
+  ...['task_define', 'task_get', 'task_list', 'task_create', 'task_start', 'board_create', 'task_update', 'task_brief_edit', 'task_note', 'task_relate', 'task_attach_proof', 'task_archive', 'task_delete'].map((n) => `mcp__beluga_board__${n}`),
+  // Sentinels (core/sentinel): only your own runs have them; a new one starts paused until it's turned on,
+  // and a change to what one can do from a sentinel run pauses it. Deleting one, or its runs, just runs.
   // sentinel_test and sentinel_try_source only read: a database read-only, a file, an address without your
   // variables; a command (or an address carrying a $VAR) waits for your yes.
-  ...['sentinel_stop', 'sentinel_list', 'sentinel_get', 'sentinel_create', 'sentinel_update', 'sentinel_run', 'sentinel_test', 'sentinel_try_source', 'sentinel_pause', 'sentinel_runs'].map((n) => `mcp__beluga_sentinel__${n}`),
+  ...['sentinel_stop', 'sentinel_list', 'sentinel_get', 'sentinel_create', 'sentinel_update', 'sentinel_run', 'sentinel_test', 'sentinel_try_source', 'sentinel_pause', 'sentinel_resume', 'sentinel_runs', 'sentinel_remove', 'sentinel_delete_runs'].map((n) => `mcp__beluga_sentinel__${n}`),
   // Dashboards and numbers (core/sentinel, §10): only your own runs have them; they arrange your
   // dashboards' tiles and read the numbers (a tile removed takes nothing kept with it).
-  // dashboard_remove isn't here: deleting a dashboard asks you.
-  ...['sentinel_measure', 'dashboard_list', 'dashboard_create', 'dashboard_update', 'dashboard_add_tile', 'dashboard_update_tile', 'dashboard_move_tile', 'dashboard_remove_tile', 'metric_list', 'metric_read'].map((n) => `mcp__beluga_dashboard__${n}`),
+  ...['sentinel_measure', 'dashboard_list', 'dashboard_create', 'dashboard_update', 'dashboard_add_tile', 'dashboard_update_tile', 'dashboard_move_tile', 'dashboard_remove_tile', 'metric_list', 'metric_read', 'dashboard_remove'].map((n) => `mcp__beluga_dashboard__${n}`),
   // Other chats (core/chat-links): only your own runs have them. core/chat-links/access.ts decides each read and send,
   // and guard.ts limits sends. A message approves nothing in the chat that reads it. settle_chat only sorts the run's own chat, and you can un-settle it.
-  ...['list_chats', 'read_chat', 'search_chats', 'send_to_chat', 'wait_for_chat', 'settle_chat'].map((n) => `mcp__beluga_chats__${n}`),
+  // merge_worktree and set_autopilot: Beluga controls itself, in runs you asked for only (core/chat-links/self-control.ts).
+  ...['list_chats', 'read_chat', 'search_chats', 'send_to_chat', 'wait_for_chat', 'settle_chat', 'merge_worktree', 'set_autopilot'].map((n) => `mcp__beluga_chats__${n}`),
   // A plan's tools: only its home conversation has them (core/plans); changes to an approved plan wait for you.
   ...['plan_get', 'plan_write', 'plan_update', 'plan_gate', 'plan_review', 'plan_start_task', 'plan_message_task', 'plan_stop_task', 'plan_pause', 'plan_open', 'plan_close'].map((n) => `mcp__beluga_plan__${n}`),
-  // Child threads (core/threads): only your own runs have them, with the flag on. They start and follow your own chats, under limits; no tool archives or deletes one.
-  ...['thread_start', 'thread_status', 'thread_message', 'thread_stop'].map((n) => `mcp__beluga_threads__${n}`),
+  // Child threads (core/threads): only your own runs have them, with the flag on. They start, follow, archive
+  // and delete your own chats' threads, under limits; a delete that would lose work needs discard.
+  ...['thread_start', 'thread_status', 'thread_message', 'thread_stop', 'thread_archive', 'thread_delete'].map((n) => `mcp__beluga_threads__${n}`),
   // A friend's task only has these when its owner allowed them for that request (core/gateway/serve.ts).
   ...['screenshot', 'device_info'].map((n) => `mcp__beluga_task__${n}`),
   // "Your Mac": only its own conversation has these, in your own runs (core/assistant). They look at
@@ -81,13 +88,6 @@ const ALWAYS_OK = new Set([
 /** The board tools that only look. */
 const BOARD_LOOKS = new Set(['mcp__beluga_board__task_get', 'mcp__beluga_board__task_list']);
 const asksForBoard = (toolName: string, asks: 'writes' | 'all'): boolean => toolName.startsWith('mcp__beluga_board__') && (asks === 'all' || !BOARD_LOOKS.has(toolName));
-
-/**
- * Tools that delete something of yours for good (a sentinel, a dashboard, docs/sentinel.md §12):
- * your own Claude asks you first even when it otherwise never asks (Approvals › Never), once, with
- * no Always. The card reaches the phone as any approval does.
- */
-export const ALWAYS_ASK_YOU: ReadonlySet<string> = new Set(['mcp__beluga_sentinel__sentinel_remove', 'mcp__beluga_sentinel__sentinel_delete_runs', 'mcp__beluga_dashboard__dashboard_remove']);
 
 /**
  * Shell commands that mention credential stores are refused outright. A name counts when it isn't
@@ -189,6 +189,11 @@ export interface PolicyContext {
    */
   readonly plans?: string;
   /**
+   * A Plastic task's run: the cm commands that move its workspace or branches are Beluga's own (runsTaskCm).
+   * 'pending': pending changes mode (workspaces/plastic-pending.ts), where a check-in is refused too.
+   */
+  readonly plasticTask?: boolean | 'pending';
+  /**
    * Someone else's run (scope 'folder'): an edit outside the shared folders asks the owner instead
    * of being refused (Settings › People & access, "Edits outside shared folders"). Never for a guest.
    */
@@ -199,7 +204,63 @@ export interface PolicyContext {
    * Read; other files in Beluga's folder stay secret (BLG-1248).
    */
   readonly pastes?: ReadonlySet<string>;
+  /**
+   * A chat with no project: the main folders of your projects. It changes none of them: it moves
+   * itself a worktree of one first (work_in_project).
+   */
+  readonly movesFor?: readonly string[];
 }
+
+/**
+ * The only cm commands a Plastic task's agent may run: looking, adding to its own check-in, and (CM_UNDO, `cm lock list`) taking back its own
+ * changes and seeing locks. Beluga switches, updates, merges and makes branches, labels and shelves.
+ */
+const TASK_CM_OK = new Set(['status', 'diff', 'add', 'mv', 'rm', 'find', 'checkin', 'ci', 'cat', 'log', 'history', 'ls', 'annotate', 'blame', 'fileinfo']);
+/** Undo pending changes: only for paths in the task's own folder, and never in pending changes mode (the owner's pending work is in that folder too). */
+const CM_UNDO = new Set(['undo', 'unco', 'undocheckout']);
+/** cm (also by its full path, cm.exe, quoted), the word after it, and the rest of that command. */
+const CM_CALL = /(?:^|[\s;&|(`'"\\/])cm(?:\.exe)?['"]?\s+['"]?([^\s'";&|()`]+)([^;&|\n)`]*)/gi;
+/** True when cm `verb` with `rest` is not the agent's to run. `cwd`: the task's folder, where undo may act; without it, undo is refused. */
+const cmRefused = (verb: string, rest: string, noCheckin: boolean, cwd: string | undefined): boolean => {
+  if (verb === 'lock') return !/^\s*(list|ls)\b/i.test(rest);
+  if (CM_UNDO.has(verb))
+    return noCheckin || !cwd || (rest.match(SHELL_WORD) ?? []).map((word) => word.replace(/['"]/g, '')).some((word) => !word.startsWith('-') && !within(cwd, path.resolve(cwd, word)));
+  return !TASK_CM_OK.has(verb) || (noCheckin && CM_CHECKIN.has(verb));
+};
+/**
+ * True when a shell command runs cm with a command that is not the agent's, also through quoting tricks like `"cm" switch`.
+ * shortcut: a word match, also inside an echo, and undo's paths are taken from the folder the run started in (a `cd` first is not followed);
+ * refusing too much here only costs a retry.
+ */
+export const runsTaskCm = (command: string, noCheckin = false, cwd?: string): boolean => {
+  const calls = (c: string) => [...c.matchAll(CM_CALL)].map((m) => ({ verb: m[1]!.toLowerCase(), rest: m[2] ?? '' }));
+  const undos = (cs: { verb: string }[]) => cs.filter((c) => CM_UNDO.has(c.verb)).length;
+  const unquoted = command.replace(/['"]/g, '');
+  const kept = [calls(command), calls(unquoted)];
+  // Without backslashes `c\m` shows as cm, but paths are no longer paths: undo's paths are checked in the forms above, and an undo only this form sees is refused.
+  const bare = calls(unquoted.replace(/\\/g, ''));
+  return (
+    kept.some((cs) => cs.some((c) => cmRefused(c.verb, c.rest, noCheckin, cwd))) ||
+    bare.some((c) => !CM_UNDO.has(c.verb) && cmRefused(c.verb, c.rest, noCheckin, cwd)) ||
+    undos(bare) > undos(kept[1]!)
+  );
+};
+/** What `cm diff` compares and prints as text: changesets, branches, labels and shelves. A file or a revision opens Plastic's diff window. */
+const CM_DIFF_TEXT = /^(cs|changeset|br|branch|lb|label|sh|shelve):/i;
+const CM_DIFF = /(?:^|[\s;&|(`'"\\/])cm(?:\.exe)?['"]?\s+diff\b((?:[^;&|\n)`'"]|"[^"]*"|'[^']*')*)/gi;
+/** A shell word, with its quoted parts kept whole (`--format="{status} {path}"` is one word). */
+const SHELL_WORD = /(?:[^\s"']+|"[^"]*"|'[^']*')+/g;
+/**
+ * True when a shell command runs `cm diff` in a form that opens Plastic's diff window, where the turn
+ * would wait until someone closes it (B2-106): anything but changesets, branches, labels or shelves.
+ */
+export const opensCmWindow = (command: string): boolean =>
+  [...command.matchAll(CM_DIFF)].some((m) => {
+    const what = (m[1]!.match(SHELL_WORD) ?? []).map((word) => word.replace(/['"]/g, '')).filter((word) => !word.startsWith('-'));
+    return !what.length || what.some((word) => !CM_DIFF_TEXT.test(word));
+  });
+/** What sends work to the Plastic server: refused in pending changes mode, where only the owner checks in. */
+const CM_CHECKIN = new Set(['checkin', 'ci']);
 
 /** A Write or Edit of a plan file in Claude Code's plan folder (`ctx.plans`): where it really is, or undefined. */
 export function planFileOf(toolName: string, input: Record<string, unknown>, ctx: Pick<PolicyContext, 'cwd' | 'plans' | 'scope'>): string | undefined {
@@ -637,7 +698,7 @@ export function decideTool(toolName: string, input: Record<string, unknown>, ctx
  * command naming a secret other than Beluga's own files (file tools on a key stay refused).
  */
 function touchesDotenv(toolName: string, input: Record<string, unknown>, ctx: PolicyContext, opened: OpenedSecrets | undefined): boolean {
-  if (toolName === 'Bash') return typeof input.command === 'string' && mentionsAskableSecret(input.command);
+  if (SHELL_TOOLS.has(toolName)) return typeof input.command === 'string' && mentionsAskableSecret(input.command);
   const field = READ_TOOLS[toolName] ?? WRITE_TOOLS[toolName];
   if (field !== undefined && isDotenvPath(resolveTarget(ctx.cwd, input[field]))) return true;
   if (READ_TOOLS[toolName] !== undefined && namesOf(toolName, input).some(isDotenvPath)) return true;
@@ -658,7 +719,9 @@ const namesOf = (toolName: string, input: Record<string, unknown>): string[] =>
 function decideToolPlain(toolName: string, input: Record<string, unknown>, ctx: PolicyContext, opened: OpenedSecrets | undefined): Decision {
   // Your own Claude's .env: judged as any file there, then it asks you (decideTool).
   const dotenv = ctx.dotenv === true && touchesDotenv(toolName, input, ctx, opened);
+  if (ctx.plasticTask && SHELL_TOOLS.has(toolName) && typeof input.command === 'string' && (runsTaskCm(input.command, ctx.plasticTask === 'pending', ctx.cwd) || opensCmWindow(input.command))) return 'deny';
   if (ctx.askOnly && changesMain(toolName, input, ctx)) return 'deny';
+  if (writesInProject(toolName, input, ctx)) return 'deny';
   // Claude Code's own plan, in its plan folder: no project's file, so it never needs anyone's yes (#607).
   if (planFileOf(toolName, input, ctx)) return 'allow';
   // Your own Claude on one credential file: you're asked, once (a main folder's run changes nothing, there too).
@@ -678,9 +741,21 @@ function decideToolPlain(toolName: string, input: Record<string, unknown>, ctx: 
   }
   // A direct message to a friend goes out in your name: your own run sends it, anyone else's asks you.
   if (toolName === 'mcp__beluga__message_person') return ctx.yourRun ? 'allow' : 'ask';
+  // What your factories did (BLG-1541): your own runs read it; nobody else's run does.
+  if (toolName === 'mcp__beluga__factory_queue' || toolName === 'mcp__beluga__factory_item_ending') return ctx.yourRun ? 'allow' : 'deny';
+  // Setting up a factory you're an admin of (BLG-1557): your own runs only; a change asks you as your agent's changes do. The factory checks your role again.
+  if (toolName === 'mcp__beluga__factory_setup_status') return ctx.yourRun ? 'allow' : 'deny';
+  if (FACTORY_ADMIN_CHANGES.has(toolName)) return ctx.yourRun ? 'ask' : 'deny';
+  // Moving this chat to another computer (BLG-1536): only your own run does it; nobody else's moves your work.
+  if (toolName === 'mcp__beluga__continue_on') return ctx.yourRun ? 'allow' : 'deny';
+  // run_there (BLG-1538): a copy of your worktree runs one command on your factory, as you; your own run only, never a secret.
+  if (toolName === 'mcp__beluga__run_there') return !ctx.yourRun || (typeof input.command === 'string' && mentionsSecret(input.command)) ? 'deny' : 'allow';
+  // Switching this chat's model or Runs With by saying so (BLG-1571): your own run, and the tools check the turn's owner again.
+  if (toolName === 'mcp__beluga__run_options') return 'allow';
+  if (toolName === 'mcp__beluga__set_model' || toolName === 'mcp__beluga__set_runs_with') return ctx.yourRun ? 'allow' : 'deny';
   // Commands on a friend's computer: their Beluga decides; secrets are refused on both ends.
   if (toolName === 'mcp__beluga__run_on_peer' || toolName === 'mcp__beluga__run_on') return typeof input.command === 'string' && mentionsSecret(input.command) ? 'deny' : 'ask';
-  if (toolName === 'Bash') return typeof input.command === 'string' && mentionsSecret(input.command) && !dotenv ? 'deny' : 'ask';
+  if (SHELL_TOOLS.has(toolName)) return typeof input.command === 'string' && mentionsSecret(input.command) && !dotenv ? 'deny' : 'ask';
   if (toolName === 'mcp__beluga_view__show') return decideShow(input, ctx);
   const readField = READ_TOOLS[toolName];
   if (readField) {
@@ -766,9 +841,10 @@ function changesMain(toolName: string, input: Record<string, unknown>, ctx: Poli
     const target = resolveTarget(ctx.cwd, input[writeField]);
     // Claude Code's plan file is outside the project: planning from a main folder writes it (#607).
     if (planFileOf(toolName, input, ctx)) return false;
-    return !(ctx.fixup && inside(path.resolve(ctx.fixup), target)) && !ctx.syncMain?.conflicted?.(target);
+    return ctx.syncMain === undefined && !(ctx.fixup && inside(path.resolve(ctx.fixup), target));
   }
-  if (toolName === 'Bash') return !(typeof input.command === 'string' && (isReadOnlyCommand(input.command) || (ctx.syncMain !== undefined && isSyncMainCommand(input.command, ctx.syncMain))));
+  // Syncing main is your own run: any command (push, reset --hard, clean included).
+  if (SHELL_TOOLS.has(toolName)) return ctx.syncMain === undefined && !(typeof input.command === 'string' && isReadOnlyCommand(input.command));
   // A view whose command could change something (so the refusal says why, not "credential files").
   if (toolName === 'mcp__beluga_view__show') {
     const view = input.view && typeof input.view === 'object' ? (input.view as Record<string, unknown>) : {};
@@ -781,6 +857,22 @@ function changesMain(toolName: string, input: Record<string, unknown>, ctx: Poli
   if (toolName === 'mcp__beluga__get_peer_file') return typeof input.save_to === 'string' && within(ctx.cwd, resolveTarget(ctx.cwd, expandHome(input.save_to)));
   return false;
 }
+
+/** A chat with no project writing a file in one of your projects' main folders (see movesFor). */
+function writesInProject(toolName: string, input: Record<string, unknown>, ctx: PolicyContext): boolean {
+  if (!ctx.movesFor?.length) return false;
+  const field = WRITE_TOOLS[toolName];
+  const raw = field ? input[field] : toolName === 'mcp__beluga__get_peer_file' && typeof input.save_to === 'string' ? expandHome(input.save_to) : undefined;
+  if (raw === undefined) return false;
+  const target = resolveTarget(ctx.cwd, raw);
+  return ctx.movesFor.some((root) => within(root, target));
+}
+
+/** Why a chat with no project can't change a project, and what to do instead. */
+export const MOVE_REASON =
+  "Beluga blocked this: a project's main folder is never changed directly. " +
+  'Call mcp__beluga__work_in_project with the task and `project` (its name) first: this chat gets a new worktree of that project, ' +
+  'with the whole conversation, and you make the change there in your next turn. Use `new_project: true` when the work clearly fits no project; leave both out when you are not sure: Beluga asks the user.';
 
 /** A file tool on a credential file: the file is the cause, never the folder it is in. */
 export const DENY_REASON =
@@ -801,14 +893,31 @@ export const SECRET_DECLINED =
   'The machine owner did not allow this. It names a .env file or a credential file. Do not try another way to read that file. If you need a value from a .env file, ask them in chat: ' +
   'they can add it in Settings › Environment (your commands and database views get it without you seeing it).';
 
+/** Why a Plastic task's agent can't run that cm command. */
+export const PLASTIC_PENDING_REASON =
+  'Beluga blocked this: this task never checks in itself. Leave your changes as they are in this folder and end your turn: Beluga takes them ' +
+  'from there (into the owner’s main folder as pending changes, or, for a task going straight to its branch, checked in on that branch). You may run cm status, diff, add, mv, rm, find, cat, log, history, ls, annotate, fileinfo and lock list. ' +
+  'To take a change back, edit the file back.';
+
+/** How a Plastic task's agent sees a file's difference as text (the prompt says the same). */
+export const CM_TEXT_DIFF = '`cm cat <file> | diff - <file>` (what is checked in against the file now), `cm diff cs:<a> cs:<b>` (the files two changesets differ in) and `cm cat <file>#cs:<n>` (the file at a changeset)';
+
+export const PLASTIC_DIFF_REASON = `Beluga blocked this: \`cm diff\` with a file or a revision opens Plastic’s diff window, and nobody is there to close it. As text: ${CM_TEXT_DIFF}.`;
+
+export const PLASTIC_TASK_REASON =
+  'Beluga blocked this: in a Plastic task, Beluga switches, updates, merges and makes branches, labels and shelves itself. Instead: ' +
+  'stay on your branch, and see another branch or changeset with `cm diff cs:<a> cs:<b>`, `cm cat <file>#cs:<n>` or `cm log`; ' +
+  'Beluga merges your branch when the task lands; to keep work, check it in on your branch; to name a changeset, say so in your last answer and the owner labels it. ' +
+  'You may run cm status, diff, add, mv, rm, find, checkin, cat, log, history, ls, annotate, fileinfo, lock list, and undo for paths in this folder. If you need one of the others, stop and say why.';
+
 /** Why an ask-only run can't do it, and what to do instead. */
 export const ASK_ONLY_REASON =
   "Beluga blocked this: you're in the project's main folder, which is read-only (questions only; work happens in worktrees). " +
   "Don't try another way to change it here. " +
   // The runs differ in their tools, and a refusal must not name one as there when it is not: hence the conditions.
   'If you are a read-only thread, start nothing: say in your report what change is necessary, and end your turn. The chat that started you gets the report. If you are not: ' +
-  'If you have mcp__beluga_threads__thread_start, start a thread for the change, with `project` and where=worktree. This chat stays open. ' +
-  'If you do not have mcp__beluga_threads__thread_start, or the user wants this conversation itself to move, call mcp__beluga__continue_in_worktree with the task. ' +
+  'If you have mcp__beluga__work_in_project, call it with the task: this chat gets a new worktree and you make the change there. ' +
+  'Start a thread (mcp__beluga_threads__thread_start) instead only for work that should run in parallel to this chat. ' +
   'If you have neither tool, tell the user what change is necessary and ask them to continue in a new worktree.';
 
 /** A write outside the folders this request may change (not a credential file): say so, and what to do (BLG-348). */
@@ -828,6 +937,11 @@ export const BELUGA_FOLDER_REASON =
   "Beluga blocked this: that file is in Beluga's own folder (~/.beluga), outside the shared folders this request may read. " +
   "Don't try another way to read it. A task's proof images and files sent in chats there can be read by your own runs; for anything else, ask the machine owner in chat.";
 
+/** A write to Beluga's own folder that holds no credential: say where it is, not "credential file". */
+export const BELUGA_FOLDER_WRITE_REASON =
+  "Beluga blocked this: that file is in Beluga's own folder (~/.beluga), where no request may write. " +
+  "Don't try another way to write it. Write it in your working folder or its scratch folder (.beluga/scratch) instead. If it must go there, ask the machine owner in chat.";
+
 /** Someone else's edit outside the shared folders (scope 'folder'): the file, where it is meant to go. */
 export function outsideEditOf(toolName: string, input: Record<string, unknown>, ctx: Pick<PolicyContext, 'cwd' | 'roots' | 'scope'>): string | undefined {
   const field = WRITE_TOOLS[toolName];
@@ -842,7 +956,11 @@ export const declinedReason = (toolName: string, input: Record<string, unknown>,
 
 /** The reason to give Claude for a denied tool call. */
 export function denyReason(toolName: string, input: Record<string, unknown>, ctx: PolicyContext): string {
-  if (ctx.askOnly && changesMain(toolName, input, ctx)) return ctx.syncMain ? SYNC_MAIN_REASON : ASK_ONLY_REASON;
+  if (ctx.plasticTask && SHELL_TOOLS.has(toolName) && typeof input.command === 'string' && !runsTaskCm(input.command, ctx.plasticTask === 'pending', ctx.cwd) && opensCmWindow(input.command)) return PLASTIC_DIFF_REASON;
+  if (ctx.plasticTask === 'pending' && SHELL_TOOLS.has(toolName) && typeof input.command === 'string' && runsTaskCm(input.command, true, ctx.cwd)) return PLASTIC_PENDING_REASON;
+  if (ctx.plasticTask && SHELL_TOOLS.has(toolName) && typeof input.command === 'string' && runsTaskCm(input.command, false, ctx.cwd)) return PLASTIC_TASK_REASON;
+  if (ctx.askOnly && changesMain(toolName, input, ctx)) return ctx.syncMain ? (ctx.syncMain.native ? PLASTIC_MAIN_REASON : SYNC_MAIN_REASON) : ASK_ONLY_REASON;
+  if (writesInProject(toolName, input, ctx)) return MOVE_REASON;
   if (ctx.guest && toolName.startsWith('mcp__beluga__')) return GUEST_TOOL_REASON;
   const named = secretNameIn(commandOf(toolName, input, ctx.cwd) ?? '');
   if (named) return secretCommandReason(named);
@@ -850,20 +968,24 @@ export function denyReason(toolName: string, input: Record<string, unknown>, ctx
   if (writeField) {
     const target = resolveTarget(ctx.cwd, input[writeField]);
     if (!secretAt(target) && ctx.scope !== 'full' && !ctx.roots.some((r) => within(r, target))) return OUTSIDE_REASON;
+    if (onlyBelugaPrivate([target, realOf(target)])) return BELUGA_FOLDER_WRITE_REASON;
   }
   const readField = READ_TOOLS[toolName];
   if (readField) {
     const target = resolveTarget(ctx.cwd, input[readField]);
     const real = realOf(target);
     const names = namesOf(toolName, input);
-    if (!names.some(isSecretPath) && [target, real].some(isOnlyBelugaPrivate) && ![target, real].some((p) => isSecretPath(p) && !isOnlyBelugaPrivate(p))) return BELUGA_FOLDER_REASON;
+    if (!names.some(isSecretPath) && onlyBelugaPrivate([target, real])) return BELUGA_FOLDER_REASON;
   }
   return DENY_REASON;
 }
 
+/** A file refused only for being in Beluga's own folder: one of its forms is there, and none is a credential by itself. */
+const onlyBelugaPrivate = (forms: readonly string[]): boolean => forms.some(isOnlyBelugaPrivate) && !forms.some((p) => isSecretPath(p) && !isOnlyBelugaPrivate(p));
+
 /** The command or script a tool call runs, here, on a friend's computer or for a view. */
 function commandOf(toolName: string, input: Record<string, unknown>, cwd: string): string | undefined {
-  if (toolName === 'Bash' || toolName === 'mcp__beluga__run_on' || toolName === 'mcp__beluga__run_on_peer') return typeof input.command === 'string' ? input.command : undefined;
+  if (SHELL_TOOLS.has(toolName) || toolName === 'mcp__beluga__run_on' || toolName === 'mcp__beluga__run_on_peer') return typeof input.command === 'string' ? input.command : undefined;
   if (toolName !== 'mcp__beluga_view__show' || !input.view || typeof input.view !== 'object') return undefined;
   const { source } = input.view as Record<string, unknown>;
   const parsed = SourceSchema.safeParse(source);

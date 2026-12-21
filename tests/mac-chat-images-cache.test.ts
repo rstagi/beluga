@@ -6,7 +6,7 @@ vi.mock('@beluga/core/attachment-share.js', () => ({ ATTACHMENT_SCHEME: 'beluga-
 /** A fake core: every image is a tiny PNG; counts the reads. `versions`: a file's size and time (missing: it can't be told). */
 const reads: string[] = [];
 const versions = new Map<string, { size: number; mtime: number }>();
-const api = {
+const older = {
   session: { localLocation: async (p: string) => ({ owner: '', share: '', path: p }) },
   files: {
     readImageFile: async (at: { path: string }) => (reads.push(at.path), { data: btoa('png'), mediaType: 'image/png' }),
@@ -17,6 +17,19 @@ const api = {
     },
   },
   attachments: { read: async () => ({ data: btoa('png'), mime: 'image/png' }) },
+};
+/** This Mac's core (BLG-1515): one trip, and no bytes for a version the window already has. */
+const api = {
+  ...older,
+  files: {
+    ...older.files,
+    localImage: async (p: string, have?: { size: number; mtime: number }) => {
+      const v = versions.get(p) ?? { size: 0, mtime: 0 };
+      if (have && have.size === v.size && have.mtime === v.mtime) return { same: true, ...v };
+      reads.push(p);
+      return { ...v, data: btoa('png'), mediaType: 'image/png' };
+    },
+  },
 } as never;
 /** Through a variable: the root typecheck can't follow the Mac app's @beluga paths (its own tsc checks the file). */
 const MODULE = '../packages/mac/src/chat/images.js';
@@ -120,5 +133,16 @@ describe('a picture rewritten under the same name shows the new one (BLG-749)', 
     const first = await loadImage(api, img(1), 'thumb');
     expect(await loadImage(api, img(1), 'thumb')).toBe(first);
     expect(reads).toHaveLength(1);
+  });
+});
+
+describe('a computer from before files.localImage (BLG-1515)', () => {
+  it('still shows its pictures, read the old way', async () => {
+    const { loadImage } = await images();
+    const old = { ...older, files: { ...older.files, localImage: async () => Promise.reject(new Error('Unknown method files.localImage')) } } as never;
+    versions.set('/shots/1.png', { size: 100, mtime: 1000 });
+    const first = await loadImage(old, img(1), 'thumb');
+    expect(await loadImage(old, img(1), 'thumb')).toBe(first);
+    expect(reads).toEqual(['/shots/1.png']);
   });
 });

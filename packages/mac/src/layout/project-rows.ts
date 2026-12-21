@@ -12,7 +12,7 @@ import { isOutside } from './outside-model.js';
  */
 export function hasRowsInside(state: HolderSource, p: Project, sessions: readonly CcSession[], origins: readonly AgentOrigin[] = []): boolean {
   const holders = rowHolders(state);
-  const live = p.workspaces.filter((w) => !w.archived && !holders.has(w.id));
+  const live = p.workspaces.filter((w) => !w.archived && (!holders.has(w.id) || w.chat !== undefined));
   if (live.some((w) => w.kind !== 'main' && worktreeOrigin(w) === 'beluga')) return true;
   if (live.some((w) => isOutside(w) && !isAgentWorktree(w))) return true;
   const main = live.find((w) => w.kind === 'main');
