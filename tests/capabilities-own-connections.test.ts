@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,25 +8,19 @@ import { SIGN_IN_FILE, SignInFile } from '../src/capabilities/adapters/sign-in-f
 import type { McpServer } from '../src/capabilities/domain/server.js';
 import { OwnConnections } from '../src/capabilities/own-connections.js';
 import { SignIns } from '../src/capabilities/sign-ins.js';
-import { type Experiment, experimentOn } from '../src/shared/experiments.js';
 import { type HttpFixture, httpFixture } from './mcp-http-fixture.js';
 import { type OAuthFixture, oauthFixture } from './mcp-oauth-fixture.js';
 
-/** Beluga's own connections as Settings drives them (BLG-10): the switch, the rows, the accounts. */
+/** Beluga's own connections as Settings drives them (BLG-10): the rows, the accounts. */
 
 let web: OAuthFixture;
 let open: HttpFixture;
 let file: string;
-let on: boolean;
-let toggled: () => void;
-let asked: number;
 const made: OwnConnections[] = [];
 
 beforeEach(async () => {
   [web, open] = await Promise.all([oauthFixture(), httpFixture()]);
   file = path.join(mkdtempSync(path.join(os.tmpdir(), 'own-')), SIGN_IN_FILE);
-  on = true;
-  asked = 0;
 });
 afterEach(async () => {
   for (const m of made.splice(0)) m.close();
@@ -38,11 +32,9 @@ function own(more: readonly McpServer[] = []): OwnConnections {
   const signIns = new SignIns(new SignInFile(file));
   const servers = [at('web', web.url), at('web', web.url, { runtime: 'codex' }), at('open', open.url, { except: ['grow'] }), at('gone', 'http://127.0.0.1:1/mcp'), at('quiet', `${open.url}/off`, { off: true }), ...more];
   const made1 = new OwnConnections({
-    on: () => on,
-    watch: (listener) => ((toggled = listener), () => undefined),
     folders: () => [],
     signIns,
-    sources: { servers: async () => (asked++, servers), accounts: (url) => signIns.accounts(url) },
+    sources: { servers: async () => servers, accounts: (url) => signIns.accounts(url) },
     open: mcpLinks({ vars: () => process.env, home: os.tmpdir(), fetchFor: (s) => signIns.fetchFor(s), secretsFor: (s) => signIns.secretsFor(s) }),
   });
   made.push(made1);
@@ -93,20 +85,6 @@ describe('Beluga’s own connections', () => {
     expect(await rowOf(o, 'web')).toMatchObject({ account: { name: 'Work' }, status: 'connected' });
   });
 
-  it('turned off while a sign-in registers: no page opens, and no token is on disk', async () => {
-    const o = own();
-    const { id } = await rowOf(o, 'web');
-    let go!: () => void;
-    web.hold = { path: '/register', until: new Promise<void>((resolve) => (go = resolve)) };
-    const started = o.signIn(id);
-    expect((await o.view()).rows.find((r) => r.name === 'web')).toMatchObject({ signingIn: true });
-    on = false;
-    toggled();
-    go();
-    expect(await started).toHaveProperty('error');
-    expect([web.exchanges(), existsSync(file)]).toEqual([0, false]);
-  });
-
   it('offers no sign-in where the settings have their own key, and says that the key was refused', async () => {
     const o = own([at('keyed', web.url, { reach: { kind: 'http', url: web.url, headers: { Authorization: 'Bearer old' } } })]);
     const row = await rowOf(o, 'keyed');
@@ -114,37 +92,23 @@ describe('Beluga’s own connections', () => {
     expect(await o.signIn(row.id)).toHaveProperty('error');
   });
 
-  it('turned off: every connection closes and the sign-ins stay, until you remove them', async () => {
+  it('closed: every connection closes and the sign-ins stay, until you remove them', async () => {
     const o = own();
     await signIn(o, (await rowOf(o, 'web')).id);
     expect(open.sessions() + web.sessions()).toBe(2);
     const waiting = await o.signIn((await rowOf(o, 'web')).id);
-    on = false;
-    toggled();
-    expect(await o.view()).toEqual({ on: false, rows: [], signIns: 1, busy: false });
-    expect(o.connections).toBeUndefined();
+    o.close();
+    expect(await o.view()).toEqual({ rows: [], signIns: 1, busy: false });
     // The page it was waiting for has nowhere to come back to.
     await expect(fetch((waiting as { url: string }).url).then((r) => r.text())).rejects.toThrow();
-    on = true;
-    expect(await rowOf(o, 'web')).toMatchObject({ status: 'connected', account: { name: 'ann@example.com' } });
-    on = false;
-    toggled();
-    o.removeAll();
-    expect((await o.view()).signIns).toBe(0);
+    const next = own();
+    expect(await rowOf(next, 'web')).toMatchObject({ status: 'connected', account: { name: 'ann@example.com' } });
+    next.removeAll();
+    expect((await next.view()).signIns).toBe(0);
     expect(readFileSync(file, 'utf8')).not.toContain('access-');
   });
 
-  it('off, it asks no agent and reaches no server', async () => {
-    on = false;
-    const o = own();
-    await o.view(true);
-    expect(await o.signIn('x')).toHaveProperty('error');
-    expect([asked, open.seen.length, web.seen.length, o.connections]).toEqual([0, 0, 0, undefined]);
-  });
-
-  it('is off on a new install, and no agent turns it on or signs in by itself', () => {
-    expect(experimentOn(undefined, 'mcpGateway' satisfies Experiment)).toBe(false);
-    expect(EXTERNAL_ACCESS['session.setPrefs']).toBe('gated');
+  it('no agent signs in by itself', () => {
     expect(EXTERNAL_ACCESS['capabilities.signIn']).toHaveProperty('refused');
   });
 });

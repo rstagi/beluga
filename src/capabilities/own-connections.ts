@@ -8,14 +8,9 @@ import type { OpenLink } from './ports/server-link.js';
 import type { SignIns } from './sign-ins.js';
 
 /**
- * Beluga's own connections, as the experiment switches them: nothing exists until it's on, and
- * turning it off ends all of it at once. Sign-ins stay until the owner removes them.
+ * Beluga's own connections to your MCP servers, as Settings shows them, and the sign-ins they use.
  */
 export interface OwnConnectionsDeps {
-  /** The experiment is on now. */
-  readonly on: () => boolean;
-  /** Told when `on` may have changed. Returns how to stop. */
-  readonly watch: (listener: () => void) => () => void;
   /** Your projects' folders. */
   readonly folders: () => readonly string[];
   readonly signIns: SignIns;
@@ -34,49 +29,43 @@ interface Running {
 }
 
 export class OwnConnections {
-  private running?: Running;
-  private readonly stops: ReadonlyArray<() => void>;
+  private readonly running: Running;
+  private readonly stop: () => void;
+  private closed = false;
 
   constructor(private readonly deps: OwnConnectionsDeps) {
-    this.stops = [
-      deps.watch(() => {
-        if (this.running && !deps.on()) this.end();
-        else if (!this.running && deps.on()) void this.prepare();
-      }),
-      deps.signIns.onChange((url) => this.again(url)),
-    ];
+    const connections = new ServerConnections(deps.open, deps.times ? { times: deps.times } : {});
+    this.running = { connections, catalog: new ServerCatalog(deps.sources, connections), list: [] };
+    this.stop = deps.signIns.onChange((url) => this.again(url));
   }
 
-  /** What your agents' servers are reached through; undefined while the experiment is off. */
-  get connections(): ServerConnections | undefined {
-    return this.start()?.connections;
+  /** What your agents' servers are reached through. */
+  get connections(): ServerConnections {
+    return this.running.connections;
   }
 
   async view(fresh?: boolean): Promise<ConnectionsView> {
     const { signIns } = this.deps;
-    const now = this.start();
-    const off: ConnectionsView = { on: false, rows: [], signIns: signIns.count, busy: false };
-    if (!now) return off;
+    const now = this.running;
     const list = await now.catalog.servers(this.deps.folders(), fresh);
-    // Turned off meanwhile.
-    if (this.running !== now) return { ...off, signIns: signIns.count };
+    if (this.closed) return { rows: [], signIns: signIns.count, busy: false };
     now.list = list;
     if (fresh) for (const c of list) if (c.state.error) now.connections.reset(c.server);
     void now.catalog.warm(list.filter((c) => !c.server.off));
     this.compare(list);
     const rows = list.map((c) => this.row({ ...c, state: now.connections.state(c.server) }));
-    return { on: true, rows, signIns: signIns.count, busy: rows.some((r) => r.status === 'starting' || r.signingIn) || Boolean(this.deps.gateway?.busy) };
+    return { rows, signIns: signIns.count, busy: rows.some((r) => r.status === 'starting' || r.signingIn) || Boolean(this.deps.gateway?.busy) };
   }
 
   /** Know your servers and compare them before a chat needs them. */
   async prepare(): Promise<void> {
-    const now = this.start();
-    if (!now || !this.deps.gateway) return;
+    const now = this.running;
+    if (!this.deps.gateway) return;
     const list = await now.catalog.servers(this.deps.folders()).catch(() => []);
-    if (this.running !== now) return;
+    if (this.closed) return;
     now.list = list;
     await now.catalog.warm(list.filter((c) => !c.server.off));
-    if (this.running === now) this.compare(list);
+    if (!this.closed) this.compare(list);
   }
 
   async signIn(id: string, account?: string): Promise<McpSignIn> {
@@ -104,28 +93,15 @@ export class OwnConnections {
 
   /** Beluga is going away. */
   close(): void {
-    for (const stop of this.stops) stop();
-    this.end();
-  }
-
-  private start(): Running | undefined {
-    if (!this.deps.on()) return undefined;
-    if (!this.running) {
-      const connections = new ServerConnections(this.deps.open, this.deps.times ? { times: this.deps.times } : {});
-      this.running = { connections, catalog: new ServerCatalog(this.deps.sources, connections), list: [] };
-    }
-    return this.running;
-  }
-
-  private end(): void {
+    this.closed = true;
+    this.stop();
     this.deps.signIns.close();
-    this.running?.connections.closeAll();
-    this.running = undefined;
+    this.running.connections.closeAll();
   }
 
   /** A sign-in there came, went or was refused: what was open with the old one closes. */
   private again(url: string): void {
-    for (const c of this.running?.list ?? []) if (addressOf(c) && webAddress(addressOf(c)!) === url) this.running!.connections.reset(c.server);
+    for (const c of this.running.list) if (addressOf(c) && webAddress(addressOf(c)!) === url) this.running.connections.reset(c.server);
   }
 
   /** Each agent's own copies are asked where that agent would start them: a project's in its folder. */
@@ -136,7 +112,7 @@ export class OwnConnections {
   }
 
   private find(id: string): Connection | undefined {
-    return this.running?.list.find((c) => c.id === id);
+    return this.running.list.find((c) => c.id === id);
   }
 
   private row(c: Connection): ConnectionRow {

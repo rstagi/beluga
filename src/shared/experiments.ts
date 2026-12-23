@@ -4,7 +4,7 @@
  * that explains each one). Browser-safe: data only.
  */
 
-export const EXPERIMENTS = ['previews', 'mcpGateway'] as const;
+export const EXPERIMENTS = ['previews'] as const;
 export type Experiment = (typeof EXPERIMENTS)[number];
 
 /** Experiments that are on by default: the switch stays, as an off switch. */
@@ -42,21 +42,6 @@ export const EXPERIMENT_INFO: Readonly<Record<Experiment, ExperimentInfo>> = {
     ],
     keywords: 'preview component react render storybook page html props live',
     cost: 'Each preview is built on this computer when it scrolls into view, which takes a moment of CPU and some memory. Previews from earlier in a chat rest as their last picture (kept in the worktree’s scratch folder) until you show them live. Beluga lets them go when you look away, and while this is off nothing of it runs at all.',
-  },
-  mcpGateway: {
-    id: 'mcpGateway',
-    title: 'Beluga connects to your MCP servers',
-    summary: 'Your agents reach your MCP servers through Beluga, with one sign-in for all of them.',
-    changes: [
-      // agent-wording: claude (the two agents this is for, by name)
-      'In your own Claude and Codex chats, Beluga makes the calls to a server. The tools keep their names, and you are asked about them as before.',
-      'You sign in to a server here, once for both agents. Claude’s and Codex’s own sign-ins stay, and Beluga never changes them.',
-      'A server stays with its agent when Beluga can’t reach it, isn’t signed in, or gets other tools than the agent’s own copy. The list below says which, and why.',
-      'The first chat after you turn this on, or after a server changes its tools, still uses the agent’s own copy while Beluga compares the two.',
-      'Your claude.ai connectors, the terminal view, other agents and your friends’ requests work as before.',
-    ],
-    keywords: 'mcp server gateway connection account sign in oauth tools own connections',
-    cost: 'Beluga keeps a connection open to each server that a chat uses. To compare, it starts your agents’ own copies of your servers once, in the background. A server that runs on this computer starts once more for that. Your sign-ins are kept in one file only you can read (~/.beluga/mcp-sign-ins.json). Turning this off gives each server back to its agent from the next message, and keeps the sign-ins until you remove them.',
   },
 };
 

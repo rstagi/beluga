@@ -40,14 +40,13 @@ interface Setup {
 
 function setup({ servers, own = () => ({}), times, slowMs, file }: Setup) {
   const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'relay-')));
-  let on = true;
   let now = Date.now();
   const signIns = new SignIns(new SignInFile(file ?? path.join(home, SIGN_IN_FILE)), { now: () => now });
   const links: McpLinkOptions = { vars: () => process.env, home, fetchFor: (s) => signIns.fetchFor(s), secretsFor: (s) => signIns.secretsFor(s) };
   const connections = new ServerConnections(mcpLinks(links), { times: { retryMs: 0, ...times } });
   const relay = new Relay({ wayTo: (s, lost) => wayTo(s, links, lost), serve: { command: 'beluga', args: [] }, keys: path.join(home, 'run-keys'), failed: (s, p) => connections.found(s, p) });
   const compared: string[][] = [];
-  const gateway = new McpGateway({ on: () => on, connections: () => connections, accounts: (url) => signIns.accounts(url), copiesFor: async () => servers(), ownTools: async (_r, _f, names) => (compared.push([...names]), own(names)), relay, home, now: () => now, ...(slowMs ? { slowMs } : {}) });
+  const gateway = new McpGateway({ connections: () => connections, accounts: (url) => signIns.accounts(url), copiesFor: async () => servers(), ownTools: async (_r, _f, names) => (compared.push([...names]), own(names)), relay, home, now: () => now, ...(slowMs ? { slowMs } : {}) });
   signIns.onChange((url) => servers().forEach((s) => s.reach.kind === 'http' && s.reach.url === url && signIns.accounts(url).forEach((a) => connections.reset({ ...s, account: a }))));
   closing.push(() => signIns.close(), () => connections.closeAll(), () => relay.kill());
   const run: GatewayRun = { runtime: 'claude', cwd: home, vars: process.env, env: process.env };
@@ -63,7 +62,6 @@ function setup({ servers, own = () => ({}), times, slowMs, file }: Setup) {
     gateway, connections, signIns, calls, compared, open, questions, home,
     say: (yes: boolean) => void (answer = yes),
     later: (ms: number) => void (now += ms),
-    turnOff: () => void (on = false),
     /** After the comparison that the first run starts. */
     settled: async (): Promise<MountedGateway | undefined> => {
       (await open())?.close();
@@ -375,7 +373,5 @@ describe('a server stays with its agent, and says why', () => {
     expect(servers.map((s) => side.gateway.standing(s).why)).toEqual([undefined, 'failed', 'slow', 'off', 'accounts', 'kept', 'kept']);
     wake();
     await waitFor(() => side.gateway.standing(servers[2]!).served);
-    side.turnOff();
-    expect(await side.open()).toBeUndefined();
   });
 });
