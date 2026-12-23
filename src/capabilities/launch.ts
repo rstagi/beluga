@@ -3,7 +3,6 @@ import os from 'node:os';
 import { belugaHome } from '../core/home.js';
 import type { Session } from '../core/session.js';
 import type { Store } from '../core/store.js';
-import { experimentOn } from '../shared/experiments.js';
 import type { OpenGateway } from '../agent/mcp-gateway.js';
 import { selfServeCommand } from '../agent/tool-host.js';
 import { claudeServers, underYourClaudeRules } from './adapters/claude-servers.js';
@@ -29,17 +28,16 @@ interface Running {
 }
 const running = new WeakMap<object, Running>();
 
-/** Beluga's own connections to your MCP servers (Settings › Experimental). */
+/** Beluga's own connections to your MCP servers (Settings › Agent › MCP servers through Beluga). */
 export function ownConnectionsOf(session: object): OwnConnections {
   const here = running.get(session);
   if (!here) throw new Error('Beluga’s own connections live in the Beluga desktop app (its daemon).');
   return here.own;
 }
 
-/** The way to your MCP servers for a run of yours; undefined while the experiment is off, or where no daemon runs it. */
+/** The way to your MCP servers for a run of yours; undefined where no daemon runs it. */
 export function mcpGatewayOf(session: object): OpenGateway | undefined {
-  const here = running.get(session);
-  return here?.own.connections ? here.gateway.open : undefined;
+  return running.get(session)?.gateway.open;
 }
 
 interface Host {
@@ -97,12 +95,9 @@ interface Reached {
 }
 
 function start(host: Host, signIns: SignIns, sources: CatalogSources, { links, copiesFor, ownTools, open = (real) => real }: Reached): Running {
-  const on = (): boolean => experimentOn(host.store.getState().prefs.experiments, 'mcpGateway');
-  const relay = new Relay({ wayTo: (s, lost) => wayTo(s, links, lost), serve: selfServeCommand(), keys: path.join(belugaHome(), 'run-keys'), failed: (s, problem) => own.connections?.found(s, problem) });
-  const gateway = new McpGateway({ on, connections: () => own.connections, accounts: sources.accounts, copiesFor, ownTools, relay, home: links.home });
+  const relay = new Relay({ wayTo: (s, lost) => wayTo(s, links, lost), serve: selfServeCommand(), keys: path.join(belugaHome(), 'run-keys'), failed: (s, problem) => own.connections.found(s, problem) });
+  const gateway = new McpGateway({ connections: () => own.connections, accounts: sources.accounts, copiesFor, ownTools, relay, home: links.home });
   const own: OwnConnections = new OwnConnections({
-    on,
-    watch: (listener) => host.store.subscribe(listener),
     folders: () => host.store.getState().projects.filter((p) => p.root).map((p) => p.root),
     signIns,
     sources,

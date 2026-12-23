@@ -41,9 +41,6 @@
   margin: 0;
   line-height: 1.5;
 }
-.rows > * {
-  border-top: 0.5px solid var(--hairline);
-}
 .why {
   margin-top: 2px;
   color: var(--text-2);

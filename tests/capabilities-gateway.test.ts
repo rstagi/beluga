@@ -59,7 +59,6 @@ function gatewayFor(backend: AgentBackend): { gateway: McpGateway; connections: 
   const connections = new ServerConnections(mcpLinks(links));
   const relay = new Relay({ wayTo: (s, lost) => wayTo(s, links, lost), serve: CLI, keys: path.join(home, 'beluga', 'run-keys'), failed: (s, p) => connections.found(s, p) });
   const gateway = new McpGateway({
-    on: () => true,
     connections: () => connections,
     accounts: (url) => signIns.accounts(url),
     copiesFor: async (run) => (run.runtime === 'claude' ? claudeServers(run.cwd, { vars: run.vars, home, managed: path.join(home, 'none') }) : codexServers(run.entries ?? [], run.vars, home)),

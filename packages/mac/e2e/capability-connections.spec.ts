@@ -4,9 +4,8 @@ import { type OAuthFixture, oauthFixture } from '../../../tests/mcp-oauth-fixtur
 import { expect, test, type Locator, type Page } from './fixtures.js';
 
 /**
- * Beluga's own connections (Settings › Experimental, BLG-10): off until you turn them on, then each
- * server once, a sign-in to a real (fixture) OAuth server, a second account beside it, and off again
- * with the sign-ins kept until they're removed. The other servers are the demo's made-up ones.
+ * Beluga's own connections (Settings › Agent, BLG-10): each server once, a sign-in to a real
+ * (fixture) OAuth server, a second account beside it, and the sign-ins removed. The other servers are the demo's made-up ones.
  */
 
 let web: OAuthFixture;
@@ -22,14 +21,14 @@ test.afterAll(() => web.close());
 const settingsOf = (page: Page): Locator => page.getByRole('dialog', { name: 'Settings' });
 const server = (page: Page, name: string): Locator => settingsOf(page).getByRole('group', { name, exact: true });
 
-async function openExperimental(page: Page): Promise<Locator> {
+async function openConnections(page: Page): Promise<void> {
   await page.goto('/');
   await page.getByRole('navigation', { name: 'Sidebar' }).waitFor();
   await page.keyboard.press('Meta+,');
   const settings = settingsOf(page);
   await settings.getByRole('combobox', { name: 'Search settings' }).fill('own connections');
   await page.keyboard.press('Enter');
-  return settings.getByRole('switch', { name: 'Beluga connects to your MCP servers' });
+  await expect(settings.getByText('MCP servers through Beluga', { exact: true })).toBeVisible();
 }
 /** The page opens in your browser, the server sends it back to Beluga, and it says so. */
 async function inBrowser(page: Page, press: () => Promise<void>): Promise<void> {
@@ -38,14 +37,9 @@ async function inBrowser(page: Page, press: () => Promise<void>): Promise<void> 
   await tab.close();
 }
 
-test('turn it on, sign in, add an account, and turn it off', async ({ page }) => {
-  const toggle = await openExperimental(page);
+test('sign in, add an account, and remove all sign-ins', async ({ page }) => {
+  await openConnections(page);
   const settings = settingsOf(page);
-  await expect(toggle).toHaveAttribute('aria-checked', 'false');
-  await expect(settings).toContainText('mcp-sign-ins.json');
-  await expect(server(page, 'context7')).toHaveCount(0);
-  await toggle.click();
-
   // One entry for what Claude and Codex both have, and why one doesn't connect.
   await expect(server(page, 'context7')).toHaveCount(1);
   await expect(server(page, 'context7')).toContainText('Claude and Codex');
@@ -78,9 +72,6 @@ test('turn it on, sign in, add an account, and turn it off', async ({ page }) =>
   await page.getByRole('menuitem', { name: 'Remove Account' }).click();
   await expect(server(page, 'notes')).toContainText('ann@example.com · Connected');
 
-  // Off: no server, and the sign-in is still kept until it's removed.
-  await toggle.click();
-  await expect(server(page, 'notes')).toHaveCount(0);
   await expect(settings).toContainText('1 account kept on this computer');
   await settings.getByRole('button', { name: 'Remove All…' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Remove All' }).click();

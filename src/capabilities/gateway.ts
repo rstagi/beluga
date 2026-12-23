@@ -16,8 +16,7 @@ import { ServerError } from './ports/server-link.js';
 type Runtime = GatewayRun['runtime'];
 
 export interface GatewayDeps {
-  readonly on: () => boolean;
-  readonly connections: () => ServerConnections | undefined;
+  readonly connections: () => ServerConnections;
   readonly accounts: (url: string) => readonly KnownAccount[];
   /** The servers this run's agent would start itself, with its own limits on them. */
   readonly copiesFor: (run: GatewayRun) => Promise<readonly McpServer[]>;
@@ -61,7 +60,6 @@ export class McpGateway {
   /** For a run of yours, before its agent starts. Undefined: the agent keeps all its servers. */
   readonly open: OpenGateway = async (run, calls) => {
     const connections = this.deps.connections();
-    if (!this.deps.on() || !connections) return undefined;
     const copies = await this.deps.copiesFor(run);
     const looked = await Promise.all(copies.map((copy) => this.look(copy, connections)));
     // What isn't known yet is asked behind the run, and compared for the next one.
@@ -70,8 +68,6 @@ export class McpGateway {
       this.preparing--;
       this.compare(run.cwd, copies);
     });
-    // Turned off meanwhile.
-    if (!this.deps.on() || this.deps.connections() !== connections) return undefined;
     return this.mount(run, looked, calls);
   };
 
@@ -147,7 +143,7 @@ export class McpGateway {
 
   /** Ask the agent's own copies in the background. The run that asked goes on with those; the next one is served. */
   private compareSoon(runtime: Runtime, folder: string, looked: readonly Looked[]): void {
-    if (!looked.length || !this.deps.on()) return;
+    if (!looked.length) return;
     if (this.comparing.has(runtime)) return void this.next.set(JSON.stringify([runtime, folder]), () => this.compareSoon(runtime, folder, looked));
     const now = this.now();
     const due = looked.flatMap(({ copy, server, standing }) => {

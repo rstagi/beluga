@@ -138,6 +138,7 @@ export const SETTINGS: readonly Entry[] = [
     ['Codex', 'Your own flags for codex.', 'flags arguments cli'],
   ]),
   group('claude', 'MCP servers', 'The servers your agent uses.', 'mcp tools servers connectors'),
+  group('claude', 'MCP servers through Beluga', 'One sign-in for all your agents.', 'mcp server gateway connection account sign in oauth tools own connections'),
   ...rows('claude', 'Local models', [['Run on your own models', 'Ollama or another server on your computer.', 'ollama lm studio local llm offline']]),
   group('claude', 'ACP agents', 'Antigravity, Cursor, Gemini CLI and other Agent Client Protocol agents, added by you.', 'acp agent client protocol antigravity cursor gemini qwen kimi goose grok kiro registry'),
   ...rows('claude', 'ACP agents', [

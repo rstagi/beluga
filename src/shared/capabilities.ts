@@ -1,5 +1,5 @@
 /**
- * Beluga's own connections to your MCP servers (Settings › Experimental, src/capabilities): each
+ * Beluga's own connections to your MCP servers (Settings › Agent, src/capabilities): each
  * server once, whichever agents have it. Never an address, a command or a token. Browser-safe: no Node imports.
  */
 export interface ConnectionRow {
@@ -40,7 +40,6 @@ export interface Standing {
 }
 
 export interface ConnectionsView {
-  readonly on: boolean;
   readonly rows: readonly ConnectionRow[];
   /** Sign-ins Beluga keeps, those of servers no longer set up too. */
   readonly signIns: number;

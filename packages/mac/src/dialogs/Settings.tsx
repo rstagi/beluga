@@ -45,6 +45,7 @@ import { ChatLimitSettings } from './ChatLimitSettings.js';
 import { AutopilotWaitSettings } from './AutopilotWaitSettings.js';
 import { PlanDefaultsSettings } from './PlanDefaultsSettings.js';
 import { ArchiveSettledRow } from './ArchiveSettledRow.js';
+import { ConnectionsSettings } from './ConnectionsSettings.js';
 import { McpSettings } from './McpSettings.js';
 import { ExternalAgentsSettings } from './ExternalAgentsSettings.js';
 import { LaunchFlagsSettings } from './LaunchFlagsSettings.js';
@@ -583,6 +584,7 @@ function AgentPane() {
       <SubscriptionsSettings />
       <LaunchFlagsSettings />
       <McpSettings />
+      <ConnectionsSettings />
       <div id={LOCAL_MODELS_ID}>
         <LocalModelsSettings />
       </div>

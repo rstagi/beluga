@@ -7,7 +7,7 @@ import { toast, useBeluga } from '../lib/beluga.js';
 import { useConnections } from '../lib/connections.js';
 import { MCP_FROM } from '../lib/mcp.js';
 import { openExternal } from '../lib/system.js';
-import { Row } from './settings-controls.js';
+import { Group, Row } from './settings-controls.js';
 import s from './settings.module.css';
 import x from './experimental.module.css';
 
@@ -36,13 +36,13 @@ const STAYS: Readonly<Record<NonNullable<Standing['why']>, string>> = {
 };
 
 /**
- * Settings › Experimental › Beluga connects to your MCP servers: Beluga's own connection to each of
+ * Settings › Agent › MCP servers through Beluga: Beluga's own connection to each of
  * your MCP servers, once, whichever agents have it (src/capabilities/own-connections.ts), and which
- * agent uses it. Sign in, add an account, name it and remove it. The sign-ins can be removed with the experiment off too.
+ * agent uses it. Sign in, add an account, name it and remove it.
  */
-export function ConnectionsSettings({ on }: { on: boolean }) {
+export function ConnectionsSettings() {
   const { client } = useBeluga();
-  const { view, failed, load } = useConnections(on);
+  const { view, failed, load } = useConnections();
   const [removing, setRemoving] = useState(false);
   const kept = view?.signIns ?? 0;
   const act = (work: Promise<unknown>): void => void work.catch((err: unknown) => toast(client, err instanceof Error ? err.message : String(err), 'error')).finally(() => load());
@@ -58,19 +58,16 @@ export function ConnectionsSettings({ on }: { on: boolean }) {
   };
 
   return (
-    <div className={x.rows} role="group" aria-label="Your servers">
-      {on ? (
-        // agent-wording: claude (the two agents whose settings are read, by name)
-        <Row label="Your servers" detail="From your Claude and your Codex, each one once. Turned off in only one of them, a server stays on here. Turn it off in both, or deny it in one: then Beluga never uses it.">
-          <Button variant="quiet" icon="refresh" disabled={view?.busy ?? true} onClick={() => load(true)}>
-            {view?.busy ? 'Checking…' : 'Check Again'}
-          </Button>
-        </Row>
-      ) : null}
-      {on && !view?.on ? <div className={s.note}>{failed ? 'Beluga couldn’t list your servers. Close Settings and open it again.' : 'Looking at your servers…'}</div> : null}
-      {on && view?.on && view.rows.length === 0 ? <div className={s.note}>None yet. Add one in Claude Code (claude mcp add) or in Codex (codex mcp add).</div> : null}
-      {on && view?.on
-        ? view.rows.map((row) => (
+    <Group title="MCP servers through Beluga">
+      {/* agent-wording: claude (the two agents whose settings are read, by name) */}
+      <Row label="Your servers" detail="From your Claude and your Codex, each one once. Turned off in only one of them, a server stays on here. Turn it off in both, or deny it in one: then Beluga never uses it.">
+        <Button variant="quiet" icon="refresh" disabled={view?.busy ?? true} onClick={() => load(true)}>
+          {view?.busy ? 'Checking…' : 'Check Again'}
+        </Button>
+      </Row>
+      {!view ? <div className={s.note}>{failed ? 'Beluga couldn’t list your servers. Close Settings and open it again.' : 'Looking at your servers…'}</div> : null}
+      {view?.rows.length === 0 ? <div className={s.note}>None yet. Add one in Claude Code (claude mcp add) or in Codex (codex mcp add).</div> : null}
+      {view?.rows.map((row) => (
             <Server
               key={row.account?.id ?? row.id}
               row={row}
@@ -79,8 +76,7 @@ export function ConnectionsSettings({ on }: { on: boolean }) {
               onRename={(name) => act(client.api.capabilities.renameAccount({ account: row.account!.id, name }))}
               onRemove={() => act(client.api.capabilities.removeAccount({ account: row.account!.id }))}
             />
-          ))
-        : null}
+          ))}
       {kept > 0 ? (
         <Row label="Beluga’s sign-ins" detail={`${kept} ${kept === 1 ? 'account' : 'accounts'} kept on this computer. Your agents’ own sign-ins are separate and stay.`}>
           <Button onClick={() => setRemoving(true)}>Remove All…</Button>
@@ -95,7 +91,7 @@ export function ConnectionsSettings({ on }: { on: boolean }) {
           onCancel={() => setRemoving(false)}
         />
       ) : null}
-    </div>
+    </Group>
   );
 }
 

@@ -12,8 +12,8 @@ export interface Connections {
   readonly load: (fresh?: boolean) => void;
 }
 
-/** Beluga's own connections to your MCP servers, kept up to date while something is on its way. `on`: the experiment, so a switch shows at once. */
-export function useConnections(on: boolean): Connections {
+/** Beluga's own connections to your MCP servers, kept up to date while something is on its way. */
+export function useConnections(): Connections {
   const api = useApi();
   const [got, setGot] = useState<{ readonly view?: ConnectionsView; readonly failed: boolean }>({ failed: false });
   const load = useCallback(
@@ -25,7 +25,7 @@ export function useConnections(on: boolean): Connections {
     },
     [api],
   );
-  useEffect(() => load(), [load, on]);
+  useEffect(() => load(), [load]);
   useEffect(() => {
     if (!got.view?.busy) return;
     const t = setTimeout(load, SOON_MS);
