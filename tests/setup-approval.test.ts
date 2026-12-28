@@ -543,9 +543,11 @@ describe('Full Autopilot’s stand-in answers the card of a command that your ow
     expect(here.workspaces.yourScripts(here.id).setupForeign).toBe(true);
   });
 
-  /** A terminal whose setup ends with an error, once for each start. */
-  const failing = (o: Owner): void => {
-    (o.bench as unknown as { openSession: unknown }).openSession = (_k: string, _w: unknown, _c: string, _s: unknown, extra: { title: string }) => (o.starts.push(extra.title), { exited: { code: 1 }, onData: () => () => undefined, onExit: () => () => undefined, backlog: () => 'no such file' });
+  /** Terminals whose setup ends with an error when the test says so: as a real one, outside the call that started it. */
+  const failing = (o: Owner): Array<(exited: { code: number }) => void> => {
+    const ends: Array<(exited: { code: number }) => void> = [];
+    (o.bench as unknown as { openSession: unknown }).openSession = (_k: string, _w: unknown, _c: string, _s: unknown, extra: { title: string }) => (o.starts.push(extra.title), { onData: () => () => undefined, onExit: (end: (exited: { code: number }) => void) => (ends.push(end), () => undefined), backlog: () => 'no such file' });
+    return ends;
   };
 
   it.each([['', {}], [', also after a start from scratch', { ...PKG, 'package-lock.json': JSON.stringify({ name: 'app', lockfileVersion: 3, packages: { '': { name: 'app' }, 'node_modules/a': { version: '1.0.0' } } }), '.gitignore': 'node_modules\n' }]])('a setup that an external agent started and that failed is repaired only with the owner’s yes%s', async (_what, files) => {
@@ -561,8 +563,12 @@ describe('Full Autopilot’s stand-in answers the card of a command that your ow
     o.bench.setScript(o.id, 'setup', './mine.sh');
     const s = standIn(o, YES);
     const ws = await s.wt();
-    failing(o);
+    const ends = failing(o);
     asActingAgent(GROK, () => o.bench.runSetup(ws.id, true, ws));
+    for (let n = 0; n < ('package.json' in files ? 2 : 1); n++) {
+      await waitFor(() => ends.length > n);
+      ends[n]!({ code: 1 });
+    }
     await waitFor(() => s.lines(ws.id).length === 1);
     expect([s.asked, o.starts]).toEqual([[], 'package.json' in files ? ['./mine.sh', './mine.sh'] : ['./mine.sh']]);
     // Allowed by the owner, it is still not your own agent's.
