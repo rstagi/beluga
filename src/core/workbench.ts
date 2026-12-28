@@ -2317,8 +2317,9 @@ export class Workbench {
   }
 
   /**
-   * Whether work here is, or can be, an external agent's (at any trust): one has it done now or started the
-   * worktree, or another computer did. That one's name comes along from its link, not on whose behalf it asks.
+   * Whether work here is, or can be, an external agent's (at any trust): one has it done now, started the
+   * worktree or worked in it, or another computer did or had it before. That one's name comes along from its
+   * link, not on whose behalf it asks.
    */
   private causedElsewhere(ws?: Workspace): boolean {
     if (actingVia() || currentAsker()) return true;
@@ -2326,7 +2327,7 @@ export class Workbench {
     if (!now) return false;
     const chat = now.chat ? this.manager.find(now.chat) : undefined;
     const parent = now.forkedFrom ? this.manager.find(now.forkedFrom) : undefined;
-    return [now, chat].some((w) => Boolean(w?.startedByAgent ?? w?.askedBy)) || Boolean(parent && this.causedElsewhere(parent));
+    return [now, chat].some((w) => Boolean(w?.elsewhere ?? w?.startedByAgent ?? w?.askedBy ?? w?.continuedFrom)) || Boolean(parent && this.causedElsewhere(parent));
   }
 
   /** An external agent's name, when it is below Full trust. */
@@ -2390,6 +2391,7 @@ export class Workbench {
     // Kept on the worktree itself: its chat, or what it was forked from, can be deleted.
     const who = this.whose(ws, actingVia());
     if (who && !ws.othersFiles) this.manager.setOthersFiles(ws.id, who);
+    if (this.causedElsewhere(ws)) this.manager.setElsewhere(ws.id);
     // Still there (not deleted while Claude looked): the list, or its folder if the list is mid-refresh.
     const setup = (): void => {
       if (!this.deps.store.getState().prefs.autoSetup || !(this.manager.find(ws.id) || existsSync(ws.path))) return;

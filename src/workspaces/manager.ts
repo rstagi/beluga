@@ -2647,6 +2647,13 @@ export class WorkspaceManager {
     this.patchRecord(id, { othersFiles: who });
   }
 
+  /** An external agent or another computer had a part in it (WorkspaceRecord.elsewhere). */
+  setElsewhere(id: string): void {
+    const ws = this.find(id);
+    if (ws?.elsewhere || ws?.kind === 'main') return;
+    this.patchRecord(id, { elsewhere: true });
+  }
+
   /** An external agent started this chat. */
   setStartedBy(id: string, agent: { readonly id: string; readonly name: string }): void {
     this.require(id);

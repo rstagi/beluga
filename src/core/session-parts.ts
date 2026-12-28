@@ -374,6 +374,7 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
       callNotes: () => callNotesToolsOf(session),
       phoneUse: () => companionOf(session)?.control.useLevel() ?? 'off',
       setup: (channel) => workbench?.setupForRun(channel.slice(3)),
+      externalRuns: (channel) => void (channel.startsWith('ws:') && workspaces?.manager.setElsewhere(channel.slice(3))),
       terminalDriving: (channel) => agentTerms?.driving(channel) ?? false,
       // An answer's pictures from this Mac reach the friends who read it (they saw only names before).
       shareImages: answerImages({

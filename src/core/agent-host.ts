@@ -232,6 +232,8 @@ export interface AgentHostDeps {
   /** How freely Claude may use the phone now (off · ask · use · full), for the owner-approval gate. */
   /** Your own worktree runs: the project's setup, and Claude's tool to correct it (core/workbench). */
   readonly setup?: (channel: string) => import('../agent/types.js').SetupTools | undefined;
+  /** An external agent's run starts in this conversation. */
+  readonly externalRuns?: (channel: string) => void;
   readonly phoneUse?: () => 'off' | 'ask' | 'use' | 'full';
   /** The agent's own terminal is driving this conversation now (BLG-534): the chat waits until you take over. */
   readonly terminalDriving?: (channel: string) => boolean;
@@ -2153,6 +2155,7 @@ export class AgentHost {
     let nightStuck: string | undefined;
     let nightIdle: NodeJS.Timeout | undefined;
     const external = this.agentOf(from, body);
+    if (external) this.deps.externalRuns?.(body.channel);
     lane.runAgent = external;
     const requesterName = this.requesterOf(from, body);
     /** Below full, an external agent's run has your tools and its cards, and not what only you may hand out. */

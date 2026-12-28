@@ -15,10 +15,12 @@ import { Store, initialState } from '../src/core/store.js';
 import { externalRequester } from '../src/core/trust.js';
 import { WORK_ROWS } from '../src/external/adapters/tools/work.js';
 import { unread } from '../packages/mac/src/chat/read-whole.js';
+import { worktreeMover } from '../src/core/worktree-move.js';
 import { deriveKeys, generateSecret } from '../src/net/crypto.js';
 import { PeerClient } from '../src/net/peer-client.js';
 import { TerminalManager } from '../src/terminal/index.js';
 import { WorkspaceManager } from '../src/workspaces/manager.js';
+import { canClone } from '../src/workspaces/clone-tree.js';
 import { WorkspaceStore } from '../src/workspaces/store.js';
 import type { Workspace } from '../src/workspaces/types.js';
 import { waitFor } from './helpers.js';
@@ -489,6 +491,106 @@ describe('Full Autopilot’s stand-in answers the card of a command that your ow
     void when(o, ws, () => (o.bench as unknown as { retrySetup: (ws: unknown, command: string, code: number, output: string) => Promise<void> }).retrySetup(ws, './mine.sh', 1, 'no such file'));
     await waitFor(() => s.lines(ws.id).length === 1);
     expect([s.asked, o.starts.length, o.cards.at(-1)?.command]).toEqual([[], had, './fixed.sh']);
+  });
+
+  const patch = (o: Owner, id: string, more: object): void => (o.workspaces as unknown as { patchRecord: (id: string, more: object) => void }).patchRecord(id, more);
+  it.each<[string, (o: Owner, ws: Workspace) => Promise<void> | void]>([
+    ['its chat is an external agent’s', async (o, ws) => { const { ws: chat } = await o.found('./own.sh'); o.workspaces.setStartedBy(chat.id, GROK); patch(o, ws.id, { chat: chat.id }); }],
+    ['it is a fork of an external agent’s', async (o, ws) => { const { ws: of } = await o.found('./own.sh'); o.workspaces.setStartedBy(of.id, GROK); patch(o, ws.id, { forkedFrom: of.id }); }],
+    ['it came from another computer', (o, ws) => patch(o, ws.id, { continuedFrom: 'Studio' })],
+  ])('what your agent sets in a worktree is not its own when %s', async (_what, mark) => {
+    const o = await owner({}, { grok: 'full' });
+    const { ws } = await o.found('./own.sh');
+    expect(o.workspaces.yourScripts(o.id).setupOwn).toBe(true);
+    await mark(o, ws);
+    o.bench.setupForRun(ws.id)!.set('./x.sh', 'it was missing');
+    expect(o.workspaces.yourScripts(o.id)).toMatchObject({ setup: './x.sh', setupForeign: true });
+    expect(o.workspaces.yourScripts(o.id).setupOwn).toBeUndefined();
+  });
+
+  it('what your agent sets after an external agent worked in the chat is not its own', async () => {
+    let runs = 0;
+    const o = await owner({}, { grok: 'full', agent: { run: async () => (runs++, 'ok') } });
+    const { ws } = await o.found('./own.sh');
+    o.session.host.runExternal(externalRequester(GROK.id), `ws:${ws.id}`, 'save it as the setup next time');
+    await waitFor(() => runs === 1);
+    o.bench.setupForRun(ws.id)!.set('./x.sh', 'it was missing');
+    expect(o.workspaces.yourScripts(o.id)).toMatchObject({ setup: './x.sh', setupForeign: true });
+  });
+
+  it('a worktree keeps that an external agent had it made, when what it was forked from is gone', async () => {
+    const o = await owner({}, { grok: 'full' });
+    const { ws: of } = await o.found('./own.sh');
+    o.workspaces.setStartedBy(of.id, GROK);
+    const ws = await o.workspaces.createWorktree(o.id, 'fork');
+    patch(o, ws.id, { forkedFrom: of.id });
+    o.bench.onWorktreeCreated(o.workspaces.find(ws.id)!);
+    patch(o, ws.id, { forkedFrom: 'gone' });
+    o.bench.setupForRun(ws.id)!.set('./x.sh', 'it was missing');
+    expect(o.workspaces.yourScripts(o.id).setupForeign).toBe(true);
+  });
+
+  it('pulled here from another computer, what your agent sets there is not its own', async () => {
+    const [there, here] = [await owner(), await owner()];
+    const root = (o: Owner) => o.workspaces.list.find((p) => p.root)!.root;
+    execFileSync('git', ['fetch', '-q', root(there), 'main'], { cwd: root(here) });
+    execFileSync('git', ['reset', '-q', '--hard', 'FETCH_HEAD'], { cwd: root(here) });
+    const { ws } = await there.found('./own.sh');
+    const [from, to] = [worktreeMover(there.store, there.session.workspaces!), worktreeMover(here.store, here.session.workspaces!)];
+    const packed = await from.packOut(ws.id, { to: 'here', noPush: true });
+    for (let n = 0; n < packed.chunks; n++) to.receive(packed.token, n, packed.chunks, from.chunk(packed.token, n));
+    here.bench.setupForRun(await to.landIn(packed.token, here.id, 'there'))!.set('./x.sh', 'it was missing');
+    expect(here.workspaces.yourScripts(here.id).setupForeign).toBe(true);
+  });
+
+  /** A terminal whose setup ends with an error, once for each start. */
+  const failing = (o: Owner): void => {
+    (o.bench as unknown as { openSession: unknown }).openSession = (_k: string, _w: unknown, _c: string, _s: unknown, extra: { title: string }) => (o.starts.push(extra.title), { exited: { code: 1 }, onData: () => () => undefined, onExit: () => () => undefined, backlog: () => 'no such file' });
+  };
+
+  it.each([['', {}], [', also after a start from scratch', { ...PKG, 'package-lock.json': JSON.stringify({ name: 'app', lockfileVersion: 3, packages: { '': { name: 'app' }, 'node_modules/a': { version: '1.0.0' } } }), '.gitignore': 'node_modules\n' }]])('a setup that an external agent started and that failed is repaired only with the owner’s yes%s', async (_what, files) => {
+    const o = await owner(files, { grok: 'full', agent: { fixSetup: async () => ({ command: './fixed.sh' }) } });
+    const root = o.workspaces.list.find((p) => p.root)!.root;
+    if ('package.json' in files) {
+      // Packages are reused only where the disk clones (a Mac always does; Linux on btrfs or XFS).
+      if (!(await canClone(root, o.home)).ok) return expect(process.platform).not.toBe('darwin');
+      mkdirSync(path.join(root, 'node_modules/a'), { recursive: true });
+      writeFileSync(path.join(root, 'node_modules/a/index.js'), '1;\n');
+      writeFileSync(path.join(root, 'node_modules/.package-lock.json'), JSON.stringify({ packages: { 'node_modules/a': { version: '1.0.0' } } }));
+    }
+    o.bench.setScript(o.id, 'setup', './mine.sh');
+    const s = standIn(o, YES);
+    const ws = await s.wt();
+    failing(o);
+    asActingAgent(GROK, () => o.bench.runSetup(ws.id, true, ws));
+    await waitFor(() => s.lines(ws.id).length === 1);
+    expect([s.asked, o.starts]).toEqual([[], 'package.json' in files ? ['./mine.sh', './mine.sh'] : ['./mine.sh']]);
+    // Allowed by the owner, it is still not your own agent's.
+    o.answer('yes');
+    await waitFor(() => o.starts.at(-1) === './fixed.sh');
+    expect(o.workspaces.yourScripts(o.id)).toMatchObject({ setup: './fixed.sh', setupForeign: true });
+  });
+
+  it('another package manager’s install in a worktree that another computer started is the owner’s to allow', async () => {
+    const o = await owner({ ...PKG, 'pnpm-lock.yaml': '' });
+    o.bench.setScript(o.id, 'setup', 'npm ci');
+    const s = standIn(o, YES);
+    const ws = await s.wt();
+    fromAnother(() => o.bench.runSetup(ws.id, true, ws));
+    await waitFor(() => s.lines(ws.id).length === 1);
+    expect([s.asked, o.starts]).toEqual([[], []]);
+    o.answer('yes');
+    await waitFor(() => o.starts.length === 1);
+    expect(o.workspaces.yourScripts(o.id)).toMatchObject({ setup: 'pnpm install', setupForeign: true });
+  });
+
+  it('a repair found as another computer had the project made ready is not your own agent’s', async () => {
+    const o = await owner({}, { agent: { fixSetup: async () => ({ command: './fixed.sh' }) } });
+    const fixed = fromAnother(() => o.bench.fixSetupFor(o.id, './mine.sh', 'no', 'macOS'));
+    await waitFor(() => o.cards.length === 1);
+    o.answer('yes');
+    await fixed;
+    expect(o.workspaces.yourScripts(o.id)).toMatchObject({ setup: './fixed.sh', setupForeign: true });
   });
 
   it('a command of your own agent runs in a worktree that another computer started, once the stand-in says yes', async () => {

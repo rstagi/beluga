@@ -182,6 +182,8 @@ export interface WorkspaceRecord {
   readonly mainWrites?: MainWrites;
   /** An external agent started it: its grant's id and name, for the label and for what it may do here. */
   readonly startedByAgent?: { readonly id: string; readonly name: string };
+  /** An external agent (at any trust) or another computer had a part in it: a setup your agent finds here isn't surely its own (Workbench.causedElsewhere). */
+  readonly elsewhere?: true;
   /** Who below Full trust its files came from, by name (a friend's handoff or fork, a fork's pull request, who can write in it), kept by a fork of it. */
   readonly othersFiles?: string;
   /** A mention of Beluga in Slack started it (BLG-1512): where it was asked ("#general", or a direct message), for its row's mark. */
